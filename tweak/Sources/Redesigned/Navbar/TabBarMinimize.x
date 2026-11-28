@@ -18,9 +18,18 @@ static __weak UIScrollView *sg_page, *sg_other;
 static SGRMinimizeTrack sg_track;
 static BOOL sg_waitForTouch;
 
+static char kInContainerKey;
+
+// Walked once per scroll view and kept on it: with only one "other" slot, a page of sideways shelves walked the
+// responder chain again each time a different shelf scrolled. The answer is kept for the view's life.
 static BOOL inContainer(UIView *view) {
-    for (UIResponder *r = view.nextResponder; r; r = r.nextResponder) if ([r isKindOfClass:sg_containerClass]) return YES;
-    return NO;
+    NSNumber *known = objc_getAssociatedObject(view, &kInContainerKey);
+    if (known) return known.boolValue;
+    BOOL inside = NO;
+    for (UIResponder *r = view.nextResponder; r && !inside; r = r.nextResponder) inside = [r isKindOfClass:sg_containerClass];
+    // Off screen the chain is not complete yet, so only a view in a window is remembered.
+    if (view.window) objc_setAssociatedObject(view, &kInContainerKey, @(inside), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return inside;
 }
 
 static void scrolled(UIScrollView *scrollView) {
