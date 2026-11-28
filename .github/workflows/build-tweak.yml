@@ -39,10 +39,18 @@ jobs:
       - name: Build
         run: env -u MAKELEVEL gmake -C tweak FINALPACKAGE=1
 
-      - name: Show the result
+      # Ready to drop into Spotify.app/Frameworks: Substrate from the IPA's own bundle (what cyan does on
+      # injection), the library's own name as Spotify loads it, re-signed after the changes.
+      - name: Point it at the bundled Substrate and re-sign
         run: |
-          ls -l tweak/.theos/obj/spotifyglass.dylib
-          otool -L tweak/.theos/obj/spotifyglass.dylib
+          F=tweak/.theos/obj/spotifyglass.dylib
+          install_name_tool -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
+            @rpath/CydiaSubstrate.framework/CydiaSubstrate "$F"
+          install_name_tool -id @rpath/spotifyglass.dylib "$F"
+          ldid -S "$F"
+          ls -l "$F"
+          otool -L "$F" | head -4
+          otool -L "$F" | grep -q '@rpath/CydiaSubstrate' || { echo "::error::Substrate path not fixed"; exit 1; }
 
       - uses: actions/upload-artifact@v5
         with:
