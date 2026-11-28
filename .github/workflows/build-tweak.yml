@@ -4,7 +4,7 @@ name: Build spotifyglass.dylib
 # Taurus IPA locally. The build output is kept for one day only.
 on:
   push:
-    branches: [fixes]
+    branches: [main]
   workflow_dispatch:
 
 env:
