@@ -8,6 +8,7 @@
 //     Background Style        the backgrounds offered in Player settings
 //
 // The item says under its name what is not as Spotify plays it, so the menu reads as a settings summary.
+#import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Shared/Player/PlayerState.h"
@@ -54,6 +55,7 @@ static UIMenu *backgroundStyleMenu(void) {
     NSMutableArray<UIMenuElement *> *choices = [NSMutableArray arrayWithCapacity:names.count];
     for (NSUInteger index = 0; index < names.count; index++) {
         SGRPlayerBackgroundKind kind = (SGRPlayerBackgroundKind)index;
+        if (kind == SGRPlayerBackgroundVisualiser && !SGAudioPipelineReachable()) continue;
         UIAction *choice = [UIAction actionWithTitle:names[index]
                                                image:nil
                                           identifier:nil

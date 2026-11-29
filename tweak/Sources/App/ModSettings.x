@@ -1,3 +1,4 @@
+#import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
@@ -432,6 +433,8 @@ static UIViewController *modSettingsPage(void) {
         [sections addObject:SGSection(nil, @[signing])];
     }
     SGModRow *audioEffects = pageRow(@"Audio effects", @"slider.horizontal.3", ^UIViewController *{ return SGDSPSettingsPage(); });
+    // Where Spotify's sound cannot be reached (LiveContainer, some injectors), what needs it is left out.
+    BOOL hears = SGAudioPipelineReachable();
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
     SGModRow *downloads = pageRow(@"Downloads", @"arrow.down.circle", ^UIViewController *{ return SGDownloadsSettingsPage(); });
     downloads.value = ^NSString *{ return SGDownloadsRowSummary(); };
@@ -456,13 +459,14 @@ static UIViewController *modSettingsPage(void) {
     ]];
     SGModRow *karaoke = nil;
     // Sing's microphone is the redesigned player's, so Karaoke is the redesign's; its row follows a download.
-    if (SGRedesignedUIStored()) {
+    if (SGRedesignedUIStored() && hears) {
         karaoke = pageRow(@"Karaoke", @"music.mic", ^UIViewController *{ return SGRKaraokeSettingsPage(); });
         karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
         karaoke.refreshOn = SGSingModelDidChangeNotification;
         [listening addObject:karaoke];
     }
-    [listening addObjectsFromArray:@[audioEffects, autoMix, ambient]];
+    if (hears) [listening addObject:audioEffects];
+    [listening addObjectsFromArray:@[autoMix, ambient]];
 
     NSMutableArray<SGModRow *> *look = [NSMutableArray arrayWithArray:@[
         pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
@@ -518,7 +522,8 @@ static UIViewController *modSettingsPage(void) {
     ]];
     NSMutableArray<SGModRow *> *quick = [NSMutableArray arrayWithObject:lockScreen];
     if (karaoke) [quick addObject:karaoke];
-    [quick addObjectsFromArray:@[autoMix, audioEffects]];
+    [quick addObject:autoMix];
+    if (hears) [quick addObject:audioEffects];
     return [[SGTaurusSettingsPage alloc] initWithSections:sections quick:quick];
 }
 

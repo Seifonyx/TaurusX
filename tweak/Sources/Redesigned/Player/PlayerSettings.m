@@ -22,6 +22,7 @@
 // player section (Redesigned/NowPlayingBar/NowPlayingBarSettings.m), then the sections either look shares.
 //
 // Threading: main thread only.
+#import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
@@ -374,6 +375,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     backgrounds.selectedSegmentIndex = SGRPlayerBackground();
     backgrounds.accessibilityLabel = @"Background";
     backgrounds.apportionsSegmentWidthsByContent = YES;
+    if (!SGAudioPipelineReachable()) [backgrounds setEnabled:NO forSegmentAtIndex:SGRPlayerBackgroundVisualiser];
 
     SGModRow *lowData = SGOptionRow(@"Download in Low Data Mode", @"Up to about 7 MB a song", SGKeyMotionLowData);
     lowData.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };

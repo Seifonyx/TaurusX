@@ -7,6 +7,7 @@
 // what iOS's own is doing under it, or, while Music Haptics is off in Settings > Accessibility, a row saying so.
 // The rows under a switch stay where they are, grayed, while it is off. Each strength's slider plays a tap at the
 // new strength with each step, and the preview ripples with it.
+#import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
@@ -142,6 +143,11 @@ static NSArray<SGModSection *> *sections(SGVibrationsPreview *preview, void (^ex
     follows.choiceNotes = followsNotes();
     follows.chosen = ^(NSInteger index) { SGMusicHapticsSettingsChanged(); };
     follows.waitsOn = SGKeyMusicHaptics;
+    // Music Haptics follows Spotify's sound; where that cannot be reached only In the Background (iOS's own) works.
+    BOOL (^hears)(void) = ^BOOL { return SGAudioPipelineReachable(); };
+    music.visible = hears;
+    musicStrength.visible = hears;
+    follows.visible = hears;
 
     SGModRow *background = SGOptionRow(@"In the Background", nil, SGKeyMusicHapticsBackground);
     background.info = kBackgroundInfo;

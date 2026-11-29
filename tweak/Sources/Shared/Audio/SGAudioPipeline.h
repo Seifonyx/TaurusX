@@ -23,6 +23,9 @@ typedef struct {
 // Register immutable, process-lifetime storage, during startup only. No dynamic callbacks/blocks.
 bool SGAudioPipelineRegister(SGAudioStage stage, const SGAudioProcessor *processor);
 bool SGAudioPipelineAvailable(void);
+// Whether the features that hear Spotify's sound (Audio effects, Karaoke, Music Haptics, the Visualiser) can
+// work in this install at all: tries the hooks if nothing has yet. Main thread, for settings and menus.
+bool SGAudioPipelineReachable(void);
 bool SGAudioPipelineTapped(void);
 UInt32 SGAudioPipelineMaximumFrames(void);
 // Input to speed/pitch: the mixer in unique sample-time chunks, then source-domain processing.

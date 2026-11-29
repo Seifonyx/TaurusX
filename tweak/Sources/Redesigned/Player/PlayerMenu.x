@@ -1,3 +1,4 @@
+#import "Shared/Audio/SGAudioPipeline.h"
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -526,6 +527,7 @@ static SGRPlayerMenuItem *backgroundStyleItem(SGRPlayerMenuTakeover *takeover) {
     NSMutableArray<SGRPlayerMenuItem *> *choices = [NSMutableArray arrayWithCapacity:names.count];
     for (NSUInteger index = 0; index < names.count; index++) {
         SGRPlayerBackgroundKind kind = (SGRPlayerBackgroundKind)index;
+        if (kind == SGRPlayerBackgroundVisualiser && !SGAudioPipelineReachable()) continue;
         SGRPlayerMenuItem *choice = [SGRPlayerMenuItem itemWithTitle:names[index] image:nil action:^{
             SGRPlayerMenuSetBackground(kind);
             [weak.card setSubtitle:SGRPlayerBackgroundNames()[(NSUInteger)kind] forKey:@"spotifyglass.playerBackground"];

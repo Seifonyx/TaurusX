@@ -381,6 +381,11 @@ static void install(void) {
         }
     });
 }
+bool SGAudioPipelineReachable(void) {
+    install();
+    return SGAudioPipelineAvailable();
+}
+
 bool SGAudioPipelineRegister(SGAudioStage stage, const SGAudioProcessor *processor) {
     if (stage >= SGAudioStageCount || stage < 0 || !processor) return false;
     atomic_store(&processors[stage], processor);

@@ -18,6 +18,7 @@
 // the ones out of view hidden). Until the first picture has been read the field takes the color
 // Spotify already has for the player, from -[NPVBackgroundViewController
 // backgroundViewModel:didChangeColor:playerState:] (objc-methods.txt:57949).
+#import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
@@ -152,6 +153,8 @@ SGRPlayerBackgroundKind SGRPlayerBackground(void) {
         return SGRPlayerBackgroundBlack;
     }
     NSInteger kind = SGInt(SGRKeyPlayerBackground, SGEnabled(SGRKeyPlayerMotion) ? SGRPlayerBackgroundColours : SGRPlayerBackgroundStill);
+    // The Visualiser's hills follow the sound: where it cannot be heard they would stand still, so Fluid instead.
+    if (kind == SGRPlayerBackgroundVisualiser && !SGAudioPipelineReachable()) return SGRPlayerBackgroundFluid;
     return kind >= SGRPlayerBackgroundStill && kind <= SGRPlayerBackgroundPicture ? kind : SGRPlayerBackgroundColours;
 }
 
