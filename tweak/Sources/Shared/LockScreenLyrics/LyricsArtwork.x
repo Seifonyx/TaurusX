@@ -294,7 +294,7 @@ static NSData *printOf(UIImage *image) {
     if (!source) return nil;
     uint8_t pixels[64];
     CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
-    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8, grey, kCGImageAlphaNone);
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8, grey, (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(grey);
     if (!context) return nil;
     CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), source);
@@ -319,7 +319,7 @@ static BOOL looksLikePlaceholder(UIImage *image) {
     uint8_t pixels[kSide * kSide * 4];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixels, kSide, kSide, 8, kSide * 4, space,
-                                                 kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+                                                 (CGBitmapInfo)kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
     if (!context) return NO;
     CGContextSetInterpolationQuality(context, kCGInterpolationNone);
