@@ -3,6 +3,7 @@
 #import "About.h"
 #import "App/Onboarding/Onboarding.h"
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
 
 NSString *const SGSigningHelpURL = @"https://github.com/samj-exe/taurus#signing";
 
@@ -34,8 +35,26 @@ NSString *SGSigningAppIdentifier(void) {
     return cached;
 }
 
+// Whether the app runs hosted inside another one (LiveContainer and the like): the process's executable then lives
+// outside the main bundle, which the host has swapped for Spotify's. The App ID is the host's own, and the lock
+// screen opens the host, which is this process, so the check below does not apply.
+static BOOL hostedInContainer(void) {
+    static BOOL hosted;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char path[PATH_MAX];
+        uint32_t size = sizeof(path);
+        if (_NSGetExecutablePath(path, &size) != 0) return;
+        NSString *executable = @(path).stringByResolvingSymlinksInPath;
+        NSString *bundle = NSBundle.mainBundle.bundlePath.stringByResolvingSymlinksInPath;
+        hosted = bundle.length && ![executable hasPrefix:[bundle stringByAppendingString:@"/"]];
+    });
+    return hosted;
+}
+
 // Unreadable counts as fine: a guess here would cry wolf at a build that works.
 BOOL SGSigningOpensFromLockScreen(void) {
+    if (hostedInContainer()) return YES;
     NSString *appID = SGSigningAppIdentifier();
     return !appID || [appID isEqualToString:NSBundle.mainBundle.bundleIdentifier];
 }

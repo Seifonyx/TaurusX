@@ -141,31 +141,36 @@ void SGLockScreenStarEnsureView(void) {
     if (![selected isEqualToString:current]) SGLockScreenStarSelectView(selected);
 }
 
+// The art view the star goes back to: the first enabled view that is not the lyrics.
+static NSString *artView(NSArray<NSString *> *order) {
+    for (NSString *view in order) {
+        if (![view isEqualToString:kStarLyrics]) return view;
+    }
+    return kStarDefault;
+}
+
+// Personal build: the star is a plain two-way switch, lyrics <-> art, whatever the order holds. Cycling every
+// configured view, with a track's missing Canvas moving the effective view on by itself, made one tap land somewhere
+// different each time. A second tap within half a second (the lock screen sometimes delivers one twice) is ignored.
 void SGLockScreenStarAdvanceView(void) {
+    static CFAbsoluteTime lastTap;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - lastTap < 0.5) return;
+    lastTap = now;
     NSArray<NSString *> *order = SGLockScreenAvailableStarViews();
     if (!order.count) return;
-    NSString *current = SGLockScreenCurrentStarView();
-    SGLockArtwork effective = SGLockScreenEffectiveArtwork();
-    if (current && [current isEqualToString:kStarCanvas] && effective != SGLockArtworkMotion) {
-        current = effective == SGLockArtworkLyrics ? kStarLyrics
-            : effective == SGLockArtworkFill ? kStarFill
-            : effective == SGLockArtworkEverySong ? kStarColorful : kStarDefault;
-    }
-    NSUInteger index = current ? [order indexOfObject:current] : NSNotFound;
-    NSString *next = order[index == NSNotFound ? 0 : (index + 1) % order.count];
+    BOOL onLyrics = [SGLockScreenCurrentStarView() isEqualToString:kStarLyrics];
+    NSString *next = onLyrics || ![order containsObject:kStarLyrics] ? artView(order) : kStarLyrics;
     SGLockScreenStarSelectView(next);
     SGLog(@"lock star: switched to %@", next);
 }
 
+// A track without a Canvas falls back to the first other art view, never to the lyrics: the lyrics come only from
+// the user's own choice, so a song change cannot flip the lock screen into them (or out of the art) by itself.
 SGLockArtwork SGLockScreenSkipUnavailableMotion(void) {
-    NSArray<NSString *> *order = SGLockScreenAvailableStarViews();
-    NSString *current = SGLockScreenCurrentStarView();
-    NSUInteger index = current ? [order indexOfObject:current] : NSNotFound;
-    for (NSUInteger step = 1; step <= order.count; step++) {
-        NSString *next = order[index == NSNotFound ? step - 1 : (index + step) % order.count];
-        if ([next isEqualToString:kStarCanvas]) continue;
-        SGLockArtwork artwork = [next isEqualToString:kStarLyrics] ? SGLockArtworkLyrics
-            : [next isEqualToString:kStarFill] ? SGLockArtworkFill
+    for (NSString *next in SGLockScreenAvailableStarViews()) {
+        if ([next isEqualToString:kStarCanvas] || [next isEqualToString:kStarLyrics]) continue;
+        SGLockArtwork artwork = [next isEqualToString:kStarFill] ? SGLockArtworkFill
             : [next isEqualToString:kStarColorful] ? SGLockArtworkEverySong : SGLockArtworkOff;
         SGLockScreenSetEffectiveArtwork(artwork);
         SGLog(@"lock motion: no animated source; using %@ for this track", SGLockScreenStarViewName(next));
@@ -176,13 +181,11 @@ SGLockArtwork SGLockScreenSkipUnavailableMotion(void) {
     return SGLockArtworkOff;
 }
 
+// A read only: it used to switch the artist-row lyrics off as a side effect, and as it is read from the star, the
+// player observer and every defaults change, each read could write a default and set the next round off.
+// The exclusivity is applied where the view is chosen (SGLockScreenCanvasLyricsSetEnabled).
 BOOL SGLockScreenCanvasLyricsEnabled(void) {
-    BOOL canvas = SGLockScreenLyricsViewEnabled() && SGHidden(SGKeyLockScreenCanvasLyrics);
-    if (canvas && SGFlag(SGKeyLockScreenLyrics, NO) && SGEnabled(SGKeyLockScreenExclusiveLyrics)) {
-        SGSetEnabled(kArtistLyricsWasEnabled, YES);
-        SGSetEnabled(SGKeyLockScreenLyrics, NO);
-    }
-    return canvas;
+    return SGLockScreenLyricsViewEnabled() && SGHidden(SGKeyLockScreenCanvasLyrics);
 }
 
 CGFloat SGLockScreenCoverArtworkScale(void) {

@@ -8,6 +8,7 @@
 #import "LockScreenLyrics.h"
 #import "SGLyricsClip.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Shared/Player/PlayerState.h"
@@ -110,6 +111,11 @@ static NSURL *clipFile(NSString *artworkID) {
     return [folder() URLByAppendingPathComponent:[artworkID stringByAppendingPathExtension:@"mp4"]];
 }
 
+// A line's still, made without the encoder where iOS refuses it (the background, which a locked phone is).
+static NSURL *stillFile(NSString *artworkID) {
+    return [folder() URLByAppendingPathComponent:[artworkID stringByAppendingPathExtension:@"mov"]];
+}
+
 static SGLyricsClipKaraokeSpec karaokeSpecFor(SGLockLine *line) {
     NSUInteger count = line.wordSpans.length / sizeof(SGLyricsClipWord);
     const SGLyricsClipWord *words = count > 0 ? (const SGLyricsClipWord *)line.wordSpans.bytes : NULL;
@@ -144,28 +150,47 @@ static UIImage *previewFor(NSString *artworkID, SGLockLine *line, CGSize size) {
     return preview;
 }
 
-static BOOL writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
-    NSURL *file = clipFile(artworkID);
-    if ([NSFileManager.defaultManager fileExistsAtPath:file.path]) {
-        [sg_clips setObject:file forKey:artworkID];
-        return YES;
+// The line's clip, nil when none could be made. With the encoder (the app in front) it is the moving clip; where iOS
+// refuses the encoder, or the encoder fails, the line's own picture held as a still. Lines only reach the lock
+// screen once their clip is in (tick), so a clip that could not be made used to stop the lyrics there.
+static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
+    for (NSURL *made in @[clipFile(artworkID), stillFile(artworkID)]) {
+        if ([NSFileManager.defaultManager fileExistsAtPath:made.path]) {
+            [sg_clips setObject:made forKey:artworkID];
+            return made;
+        }
     }
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-    BOOL tryMotion = line.motion && line.composition == SGLyricsClipWords && !motionFailed(line.motion);
-    BOOL over = tryMotion && SGLyricsClipWriteOverMotion(file, line.motion, line.previous, line.line, line.next, line.from, line.seconds);
-    if (tryMotion && !over) markMotionFailed(line.motion, artworkID);
-    BOOL ok = over;
+    NSURL *file = clipFile(artworkID);
+    BOOL encoder = SGLyricsClipEncoderAvailable();
+    BOOL ok = NO;
+    if (encoder) {
+        BOOL tryMotion = line.motion && line.composition == SGLyricsClipWords && !motionFailed(line.motion);
+        BOOL over = tryMotion && SGLyricsClipWriteOverMotion(file, line.motion, line.previous, line.line, line.next, line.from, line.seconds);
+        // A refusal for being in the background is not the moving artwork's fault, so only a real failure marks it.
+        if (tryMotion && !over && SGLyricsClipEncoderAvailable()) markMotionFailed(line.motion, artworkID);
+        ok = over;
+        if (!ok) {
+            CGImageRef backdrop = copyBackdropFor(line.cover, size);
+            ok = SGLyricsClipWriteKaraoke(file, backdrop, line.cover.CGImage, size, line.style, line.composition, karaokeSpecFor(line));
+            CGImageRelease(backdrop);
+        }
+    }
+    BOOL still = NO;
     if (!ok) {
-        CGImageRef backdrop = copyBackdropFor(line.cover, size);
-        ok = SGLyricsClipWriteKaraoke(file, backdrop, line.cover.CGImage, size, line.style, line.composition, karaokeSpecFor(line));
-        CGImageRelease(backdrop);
+        UIImage *picture = previewFor(artworkID, line, size);
+        file = stillFile(artworkID);
+        ok = still = picture && SGLyricsClipWriteStill(file, picture.CGImage, line.seconds);
     }
     // The first few of a launch, and any that fails: one a line would fill the log.
-    static NSUInteger told;
-    if (!ok || told++ < 5) SGLog(@"lock lyrics: %@ %@ in %.0f ms", artworkID, ok ? @"written" : @"not written",
-                                  (CFAbsoluteTimeGetCurrent() - start) * 1000);
-    if (ok) [sg_clips setObject:file forKey:artworkID];
-    return ok;
+    static NSUInteger told, toldStill;
+    if (!ok || (still ? toldStill++ < 3 : told++ < 5))
+        SGLog(@"lock lyrics: %@ %@%@ in %.0f ms", artworkID, ok ? @"written" : @"not written",
+              still ? (encoder ? @" as a still, the encoder failed" : @" as a still, no encoder in the background") : @"",
+              (CFAbsoluteTimeGetCurrent() - start) * 1000);
+    if (!ok) return nil;
+    [sg_clips setObject:file forKey:artworkID];
+    return file;
 }
 
 // Pre-renders both preview and clip before handing an artworkID to SpringBoard, and draws upcoming lines ahead
@@ -187,7 +212,7 @@ static void drawAhead(NSString *artworkID, SGLockLine *line, BOOL urgent) {
             @synchronized (sg_lock) { wanted = [sg_wanted containsObject:artworkID]; }
             BOOL ready = NO;
             if (wanted) {
-                if (video) ready = writeClip(artworkID, line, size);
+                if (video) ready = writeClip(artworkID, line, size) != nil;
                 else ready = (previewFor(artworkID, line, size) != nil);
             }
             @synchronized (sg_lock) { [sg_preparing removeObject:key]; }
@@ -237,7 +262,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
                     completion(nil);
                     return;
                 }
-                completion(writeClip(artworkID, line, size) ? clipFile(artworkID) : nil);
+                completion(writeClip(artworkID, line, size));
             });
         }];
 }
@@ -251,6 +276,140 @@ static void clear(void) {
 
 static NSString *textAt(NSArray<SGKaraokeLine *> *lines, NSInteger index) {
     return index >= 0 && index < (NSInteger)lines.count ? SGKaraokeLineText(lines[index]) : nil;
+}
+
+#pragma mark - the cover the lines are drawn over
+
+// The cover is the track's own, found once per track: one set in Edit info, else the image its metadata names,
+// downloaded (the address Spotify loads itself). Spotify's now playing artwork is only taken while that has not
+// come: right after a change it is often still the last song's, or Spotify's placeholder (a grey picture icon),
+// and a track's lines were drawn over that for the whole song. Lines drawn before the cover came are drawn again.
+static NSString *sg_coverTrack;
+static CFAbsoluteTime sg_coverSince;
+static NSData *sg_lastPrint, *sg_print;   // small grey thumbnails: the last track's cover, this one's
+static BOOL sg_drawnBare;                  // lines of this track went out before its cover
+
+static NSData *printOf(UIImage *image) {
+    CGImageRef source = image.CGImage;
+    if (!source) return nil;
+    uint8_t pixels[64];
+    CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8, grey, kCGImageAlphaNone);
+    CGColorSpaceRelease(grey);
+    if (!context) return nil;
+    CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), source);
+    CGContextRelease(context);
+    return [NSData dataWithBytes:pixels length:64];
+}
+
+static BOOL samePicture(NSData *a, NSData *b) {
+    if (a.length != 64 || b.length != 64) return NO;
+    const uint8_t *x = a.bytes, *y = b.bytes;
+    int off = 0;
+    for (int i = 0; i < 64; i++) off += abs((int)x[i] - (int)y[i]);
+    return off < 64 * 6;
+}
+
+// Spotify's placeholder: a light grey picture icon (#B2B2B2) on a dark grey field (#1F1F1F). Nearly every pixel
+// grey, most of them that dark grey (not black: a mostly black cover is a real one), and some light grey.
+static BOOL looksLikePlaceholder(UIImage *image) {
+    CGImageRef source = image.CGImage;
+    if (!source) return YES;
+    enum { kSide = 24 };
+    uint8_t pixels[kSide * kSide * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, kSide, kSide, 8, kSide * 4, space,
+                                                 kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0, 0, kSide, kSide), source);
+    CGContextRelease(context);
+    int grey = 0, field = 0, light = 0;
+    for (int i = 0; i < kSide * kSide; i++) {
+        uint8_t *p = pixels + i * 4;
+        int r = p[0] >> 4, g = p[1] >> 4, b = p[2] >> 4;
+        if (MAX(r, MAX(g, b)) - MIN(r, MIN(g, b)) > 1) continue;
+        grey++;
+        int level = (r + g + b) / 3;
+        if (level == 1 || level == 2) field++;
+        else if (level >= 9) light++;
+    }
+    int all = kSide * kSide;
+    return grey >= all * 0.97 && field >= all * 0.7 && light >= all * 0.03;
+}
+
+// Main queue.
+static void coverArrived(NSString *trackID, UIImage *cover, NSString *from) {
+    if (!cover || ![trackID isEqualToString:sg_track] || sg_cover) return;
+    sg_cover = cover;
+    sg_print = printOf(cover);
+    SGLog(@"lock lyrics: cover of %@ from %@ after %.1f s", trackID, from, CFAbsoluteTimeGetCurrent() - sg_coverSince);
+    if (sg_drawnBare) {
+        // Drawn over no cover: drawn again over this one. The IDs do not change, so the old pictures go.
+        sg_drawnBare = NO;
+        [sg_previews removeAllObjects];
+        [sg_clips removeAllObjects];
+        dispatch_async(sg_queue, ^{
+            [NSFileManager.defaultManager removeItemAtURL:folder() error:nil];
+            [NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil];
+        });
+        setShown(nil);
+    }
+    tick();
+}
+
+static UIImage *imageAt(id value) {
+    NSString *path = [value isKindOfClass:NSURL.class] && [value isFileURL] ? [value path]
+                   : [value isKindOfClass:NSString.class] && [value hasPrefix:@"/"] ? value : nil;
+    if (!path && [value isKindOfClass:NSString.class] && [value hasPrefix:@"file://"]) path = [NSURL URLWithString:value].path;
+    return path && [NSFileManager.defaultManager isReadableFileAtPath:path] ? [UIImage imageWithContentsOfFile:path] : nil;
+}
+
+// Main queue, once per track.
+static void findCover(SPTPlayerTrack *track, NSString *trackID) {
+    NSString *uri = SGURIString(track.URI);
+    NSDictionary *metadata = [track.metadata isKindOfClass:NSDictionary.class] ? track.metadata : nil;
+    NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
+    UIImage *own = uri ? imageAt(SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI))) : nil;
+    if (own) {
+        coverArrived(trackID, own, @"Edit info");
+        return;
+    }
+    NSURL *url = nil;
+    for (NSString *field in @[@"image_xlarge_url", @"image_large_url", @"image_url", @"image_small_url"]) {
+        id value = metadata[field];
+        if ((own = imageAt(value))) {
+            coverArrived(trackID, own, @"the file");
+            return;
+        }
+        if (![value isKindOfClass:NSString.class]) continue;
+        if ([value hasPrefix:@"https://"]) url = [NSURL URLWithString:value];
+        else if ([value hasPrefix:@"spotify:image:"])
+            url = [NSURL URLWithString:[@"https://i.scdn.co/image/" stringByAppendingString:[value substringFromIndex:14]]];
+        if (url) break;
+    }
+    if (!url) return;
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (image) coverArrived(trackID, image, @"its download");
+            else SGLog(@"lock lyrics: the cover of %@ did not download (%@)", trackID, error.localizedDescription ?: @"not an image");
+        });
+    }] resume];
+}
+
+// Main queue: Spotify's own artwork, taken only once it is a real picture and not the last track's (or, failing
+// a download, whatever real picture it has after a few seconds).
+static void considerNowPlayingCover(SPTPlayerState *state, NSString *trackID) {
+    NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+    MPMediaItemArtwork *artwork = info[MPMediaItemPropertyArtwork];
+    if (!SGNowPlayingTitlesMatch(info[MPMediaItemPropertyTitle], state.track.trackTitle)
+        || ![artwork isKindOfClass:MPMediaItemArtwork.class]) return;
+    UIImage *image = [artwork imageWithSize:CGSizeMake(600, 600)];
+    if (!image || looksLikePlaceholder(image)) return;
+    BOOL fresh = !samePicture(printOf(image), sg_lastPrint);
+    if (fresh || CFAbsoluteTimeGetCurrent() - sg_coverSince > 4) coverArrived(trackID, image, @"Spotify");
 }
 
 void SGLyricsArtworkSetMotion(NSString *uri, NSURL *file) {
@@ -317,6 +476,9 @@ static void tick(void) {
         if (![trackID isEqualToString:sg_track]) {
             sg_track = trackID;
             sg_cover = nil;
+            sg_lastPrint = sg_print ?: sg_lastPrint;
+            sg_print = nil;
+            sg_drawnBare = NO;
             sg_resumeTrack = nil;
             sg_resumeIndex = NSNotFound;
             sg_resumeBucket = 0;
@@ -362,15 +524,13 @@ static void tick(void) {
         NSURL *motion = overMotion && composition == SGLyricsClipWords && [sg_motionURI isEqualToString:SGURIString(state.track.URI)] ? sg_motion : nil;
         if (motion && motionFailed(motion)) motion = nil;
         NSString *look = SGLyricsClipLook(motion, style, composition);
-        // Spotify's request block for its cover, read on main and kept once it is this track's.
-        if (!sg_cover) {
-            NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
-            MPMediaItemArtwork *artwork = info[MPMediaItemPropertyArtwork];
-            if (SGNowPlayingTitlesMatch(info[MPMediaItemPropertyTitle], state.track.trackTitle)
-                && [artwork isKindOfClass:MPMediaItemArtwork.class]) {
-                sg_cover = [artwork imageWithSize:CGSizeMake(600, 600)];
-            }
+        if (![sg_coverTrack isEqualToString:trackID]) {
+            sg_coverTrack = trackID;
+            sg_coverSince = CFAbsoluteTimeGetCurrent();
+            findCover(state.track, trackID);
         }
+        if (!sg_cover) considerNowPlayingCover(state, trackID);
+        if (!sg_cover) sg_drawnBare = YES;
 
         double elapsedInLine = (!resting && index >= 0) ? MAX(0.0, (double)(position - lines[index].start) / 1000.0) : 0.0;
         NSString *artworkID = nil;

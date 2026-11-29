@@ -172,6 +172,9 @@ extern SGLyricsAsk SGLrcLibAsk;
 extern SGLyricsAsk SGSpicyLyricsAsk;
 extern SGLyricsAsk SGQQMusicAsk;
 extern SGLyricsAsk SGKuGouAsk;
+extern SGLyricsAsk SGGeniusLyricsAsk;
+// Genius.m. The lyrics on a Genius song page as rows, blank rows for the breaks between sections.
+NSArray<NSString *> *SGGeniusLyricsRows(NSString *html);
 
 // LrcLib.m. Timed LRC as a synced result, nil when no line in it is timed.
 SGLyricsResult *SGLyricsLRCResult(NSString *lrc);

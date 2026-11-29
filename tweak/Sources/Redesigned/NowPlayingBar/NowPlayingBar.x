@@ -179,6 +179,20 @@ static void ensureMiniProgress(UIView *card) {
             updateMiniProgress();
         }];
         [NSRunLoop.mainRunLoop addTimer:sg_progressTimer forMode:NSRunLoopCommonModes];
+        // Nobody sees the line in the background: the timer rests there instead of waking the app ten times a
+        // second through a locked listen, and catches up the moment the app is back.
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+            [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                                 queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (sg_progressTimer.isValid) sg_progressTimer.fireDate = NSDate.distantFuture;
+            }];
+            [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil
+                                 queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (sg_progressTimer.isValid) sg_progressTimer.fireDate = NSDate.date;
+            }];
+        });
     }
 }
 

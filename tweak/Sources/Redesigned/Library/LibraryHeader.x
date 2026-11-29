@@ -125,10 +125,25 @@ static void layoutTitle(UIView *header, UIView *spotifyTitle, CGFloat leading, C
 
 #pragma mark - the two headers
 
+static char kFaceKey;
+
+// The avatar: from 9.1.90 the side drawer button (id=Components.UI.SideDrawerButton), as HomeHeader.x finds it;
+// before that the AdaptiveFaceContainer class, which 9.1.90 renamed.
 static BOOL isFace(UIView *view) {
     static Class faceClass;
     if (!faceClass) faceClass = NSClassFromString(@"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer");
-    return faceClass && [view isKindOfClass:faceClass];
+    if (faceClass && [view isKindOfClass:faceClass]) return YES;
+    return [view.accessibilityIdentifier isEqualToString:@"Components.UI.SideDrawerButton"];
+}
+
+static UIView *faceIn(UIView *header) {
+    UIView *face = SGRFindByIdentifier(header, @"Components.UI.SideDrawerButton", &kFaceKey);
+    if (face && face.bounds.size.width > 1) return face;
+    __block UIView *found = nil;
+    SGForEachView(header, ^(UIView *view) {
+        if (!found && isFace(view) && view.bounds.size.width > 1) found = view;
+    });
+    return found;
 }
 
 static NSArray<UIView *> *placeRoot(UIView *header) {
@@ -138,10 +153,7 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     NSMutableArray<UIView *> *trailing = controlsIn(header, @[
         @"YourLibraryHeader.recents", @"YourLibraryHeader.search", @"YourLibraryHeader.plus",
     ], keys);
-    __block UIView *face = nil;
-    SGForEachView(header, ^(UIView *view) {
-        if (!face && isFace(view) && view.bounds.size.width > 1) face = view;
-    });
+    UIView *face = faceIn(header);
     SGRNavbarSetProfilePhotoVisible(face);
     if (face && SGFlag(SGRKeyNavbarProfilePhoto, YES)) [trailing addObject:face];
     CGFloat trailingEdge = trailing.count ? placeTrailing(header, trailing) : header.bounds.size.width - kRowInset;

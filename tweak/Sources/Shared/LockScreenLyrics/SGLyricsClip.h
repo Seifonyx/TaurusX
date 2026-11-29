@@ -77,3 +77,10 @@ CGImageRef SGLyricsClipKaraokeFrame(CGImageRef backdrop, CGImageRef cover, CGSiz
 BOOL SGLyricsClipWriteKaraoke(NSURL *file, CGImageRef backdrop, CGImageRef cover, CGSize size,
                               SGLyricsClipStyle style, SGLyricsClipComposition composition,
                               SGLyricsClipKaraokeSpec spec);
+
+// NO while the app is in the background, where iOS refuses the video encoder; the writers above then answer NO at
+// once rather than wait on it.
+BOOL SGLyricsClipEncoderAvailable(void);
+// A clip of `frame` held for `seconds` (2 to 8), written without the encoder: works in the background. The file
+// is a QuickTime movie, so give it a .mov name.
+BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds);

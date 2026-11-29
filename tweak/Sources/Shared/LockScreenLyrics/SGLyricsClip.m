@@ -4,7 +4,49 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#import <UIKit/UIKit.h>
 #import "SGLyricsClip.h"
+
+// iOS refuses the video encoder to an app in the background, which a locked phone is: a writer started then failed
+// with AVFoundation's -11847 ("interrupted"), often only after a minute and more of waiting on it, and the lock
+// screen lyrics stood still behind it. So no writer is started in the background, and no write waits on the
+// encoder past kEncoderPatience; SGLyricsClipWriteStill makes the clip there instead, without an encoder.
+static volatile BOOL sg_inBackground;
+static const double kEncoderPatience = 12;
+
+__attribute__((constructor)) static void watchBackground(void) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) { sg_inBackground = YES; }];
+    [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) { sg_inBackground = NO; }];
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) { sg_inBackground = NO; }];
+}
+
+BOOL SGLyricsClipEncoderAvailable(void) {
+    return !sg_inBackground;
+}
+
+// Waits for the encoder to take more, kEncoderPatience at most.
+static void awaitReady(AVAssetWriter *writer, AVAssetWriterInput *input) {
+    CFAbsoluteTime giveUp = CFAbsoluteTimeGetCurrent() + kEncoderPatience;
+    while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting && CFAbsoluteTimeGetCurrent() < giveUp) {
+        [NSThread sleepForTimeInterval:0.002];
+    }
+}
+
+// Finishes the write, kEncoderPatience at most; a write the encoder never finishes is cancelled.
+static BOOL finishWithin(AVAssetWriter *writer) {
+    dispatch_semaphore_t written = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(written); }];
+    if (dispatch_semaphore_wait(written, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEncoderPatience * NSEC_PER_SEC)))) {
+        [writer cancelWriting];
+        return NO;
+    }
+    return writer.status == AVAssetWriterStatusCompleted;
+}
 
 // The lock screen fills the screen with a 3:4 clip, so a phone's taller screen cuts its sides off: the
 // words keep to this middle share of the width. The center of the words sits this far down, clear of
@@ -946,7 +988,7 @@ BOOL SGLyricsClipWriteKaraoke(NSURL *file, CGImageRef backdrop, CGImageRef cover
         }];
     if (![writer canAddInput:input]) return NO;
     [writer addInput:input];
-    if (![writer startWriting]) return NO;
+    if (sg_inBackground || ![writer startWriting]) return NO;
     [writer startSessionAtSourceTime:kCMTimeZero];
 
     KaraokePlan plan = makeKaraokePlan(spec.previous, spec.line, spec.next, size);
@@ -962,7 +1004,7 @@ BOOL SGLyricsClipWriteKaraoke(NSURL *file, CGImageRef backdrop, CGImageRef cover
     double baseSongTime = isfinite(spec.songTime) ? spec.songTime : 0.0;
     BOOL ok = YES;
     for (int32_t i = 0; i < frames && ok; i++) {
-        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.002];
+        awaitReady(writer, input);
         CVPixelBufferRef buffer = NULL;
         ok = writer.status == AVAssetWriterStatusWriting && adaptor.pixelBufferPool
             && CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &buffer) == kCVReturnSuccess;
@@ -992,10 +1034,7 @@ BOOL SGLyricsClipWriteKaraoke(NSURL *file, CGImageRef backdrop, CGImageRef cover
     }
     [input markAsFinished];
     [writer endSessionAtSourceTime:length];
-    dispatch_semaphore_t written = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(written); }];
-    dispatch_semaphore_wait(written, DISPATCH_TIME_FOREVER);
-    if (writer.status != AVAssetWriterStatusCompleted) return NO;
+    if (!finishWithin(writer)) return NO;
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
     return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
 }
@@ -1058,13 +1097,13 @@ BOOL SGLyricsClipWriteInAtTime(NSURL *file, CGImageRef backdrop, CGImageRef cove
         }];
     if (![writer canAddInput:input]) return NO;
     [writer addInput:input];
-    if (![writer startWriting]) return NO;
+    if (sg_inBackground || ![writer startWriting]) return NO;
     [writer startSessionAtSourceTime:kCMTimeZero];
     CGImageRef vinylBase = composition == SGLyricsClipVinyl ? newVinylBaseImage(backdrop, line, size) : NULL;
     CGImageRef vinylDisc = composition == SGLyricsClipVinyl ? newVinylDiscImage(cover, size) : NULL;
     BOOL ok = YES;
     for (int32_t i = 0; i < frames && ok; i++) {
-        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.002];
+        awaitReady(writer, input);
         CVPixelBufferRef buffer = NULL;
         ok = writer.status == AVAssetWriterStatusWriting && adaptor.pixelBufferPool
             && CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &buffer) == kCVReturnSuccess;
@@ -1090,10 +1129,7 @@ BOOL SGLyricsClipWriteInAtTime(NSURL *file, CGImageRef backdrop, CGImageRef cove
     }
     [input markAsFinished];
     [writer endSessionAtSourceTime:length];
-    dispatch_semaphore_t written = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(written); }];
-    dispatch_semaphore_wait(written, DISPATCH_TIME_FOREVER);
-    if (writer.status != AVAssetWriterStatusCompleted) return NO;
+    if (!finishWithin(writer)) return NO;
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
     return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
 }
@@ -1312,7 +1348,7 @@ BOOL SGLyricsClipWriteOverMotion(NSURL *file, NSURL *motionFile, NSString *previ
     }];
     if (!writer || ![writer canAddInput:input]) return NO;
     [writer addInput:input];
-    if (![writer startWriting]) return NO;
+    if (sg_inBackground || ![writer startWriting]) return NO;
     [writer startSessionAtSourceTime:kCMTimeZero];
     Over over = makeOver(motion, previous, line, next);
     __block BOOL ok = YES, any = NO;
@@ -1321,7 +1357,7 @@ BOOL SGLyricsClipWriteOverMotion(NSURL *file, NSURL *motionFile, NSString *previ
             ok = NO;
             return NO;
         }
-        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.002];
+        awaitReady(writer, input);
         ok = writer.status == AVAssetWriterStatusWriting && [input appendSampleBuffer:sample];
         any = YES;
         return ok;
@@ -1333,10 +1369,68 @@ BOOL SGLyricsClipWriteOverMotion(NSURL *file, NSURL *motionFile, NSString *previ
     }
     [input markAsFinished];
     [writer endSessionAtSourceTime:CMTimeMakeWithSeconds(seconds, 600)];
-    dispatch_semaphore_t written = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(written); }];
-    dispatch_semaphore_wait(written, DISPATCH_TIME_FOREVER);
-    if (writer.status != AVAssetWriterStatusCompleted) return NO;
+    if (!finishWithin(writer)) return NO;
+    [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+    return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
+}
+
+// A clip without the encoder: the frame as JPEG, its bytes stored as they are, held for `seconds` in a QuickTime
+// movie. For the background, where iOS refuses the encoder; it takes a few milliseconds.
+BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds) {
+    if (!file || !frame) return NO;
+    NSMutableData *jpeg = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
+    if (!destination) return NO;
+    CGImageDestinationAddImage(destination, frame,
+                               (__bridge CFDictionaryRef)@{(__bridge id)kCGImageDestinationLossyCompressionQuality: @0.85});
+    BOOL encoded = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    if (!encoded) return NO;
+    CMVideoFormatDescriptionRef format = NULL;
+    if (CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)CGImageGetWidth(frame),
+                                       (int32_t)CGImageGetHeight(frame), NULL, &format) != noErr) return NO;
+    NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
+    [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil
+                                                                 sourceFormatHint:format];
+    input.expectsMediaDataInRealTime = NO;
+    if (!writer || ![writer canAddInput:input]) {
+        CFRelease(format);
+        return NO;
+    }
+    [writer addInput:input];
+    if (![writer startWriting]) {
+        CFRelease(format);
+        return NO;
+    }
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    int32_t held = (int32_t)MAX(2, MIN(ceil(seconds), 8));
+    BOOL ok = YES;
+    for (int32_t i = 0; i < held && ok; i++) {
+        CMBlockBufferRef block = NULL;
+        ok = CMBlockBufferCreateWithMemoryBlock(NULL, NULL, jpeg.length, NULL, NULL, 0, jpeg.length,
+                                                kCMBlockBufferAssureMemoryNowFlag, &block) == noErr;
+        if (!ok) break;
+        CMBlockBufferReplaceDataBytes(jpeg.bytes, block, 0, jpeg.length);
+        CMSampleTimingInfo timing = {CMTimeMake(1, 1), CMTimeMake(i, 1), kCMTimeInvalid};
+        size_t size = jpeg.length;
+        CMSampleBufferRef sample = NULL;
+        ok = CMSampleBufferCreateReady(NULL, block, format, 1, 1, &timing, 1, &size, &sample) == noErr;
+        CFRelease(block);
+        if (!ok) break;
+        awaitReady(writer, input);
+        ok = [input appendSampleBuffer:sample];
+        CFRelease(sample);
+    }
+    CFRelease(format);
+    if (!ok) {
+        [writer cancelWriting];
+        return NO;
+    }
+    [input markAsFinished];
+    [writer endSessionAtSourceTime:CMTimeMake(held, 1)];
+    if (!finishWithin(writer)) return NO;
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
     return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
 }
