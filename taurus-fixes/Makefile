@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME := TaurusFixes
 TaurusFixes_FILES := Tweak.x
-TaurusFixes_CFLAGS := -fobjc-arc
+TaurusFixes_CFLAGS := -fobjc-arc -Wno-unguarded-availability-new
 TaurusFixes_FRAMEWORKS := UIKit MediaPlayer PhotosUI UniformTypeIdentifiers AVFoundation CoreMedia ImageIO
 # Hooks use the Objective-C runtime directly (%config generator=internal), so no Substrate link.
 TaurusFixes_LOGOS_DEFAULT_GENERATOR := internal

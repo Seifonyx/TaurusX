@@ -310,8 +310,11 @@ static BOOL calledFromTaurus(void *returnAddress) {
 // Taurus did finish for the same track: the lyrics then lag a line at worst, instead of flashing to the cover.
 // Only Taurus's lyric artworks are touched (IDs "<22-character track id>-<line>..."); Canvas and covers pass through.
 
+// Declared here only for SDKs older than iOS 26, which have no such class.
+#if __IPHONE_OS_VERSION_MAX_ALLOWED < 260000
 @interface MPMediaItemAnimatedArtwork : NSObject
 @end
+#endif
 
 // Debug log: what the lock screen lyrics did and why, appended to Documents/TaurusFixes.log (in Files, under
 // LiveContainer). Kept under 2 MB; the older half moves to TaurusFixes.old.log.
@@ -627,7 +630,7 @@ static BOOL looksLikePlaceholder(UIImage *image) {
     uint8_t pixels[kSide * kSide * 4];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixels, kSide, kSide, 8, kSide * 4, space,
-                                                 kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+                                                 (CGBitmapInfo)kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
     if (!context) return NO;
     CGContextSetInterpolationQuality(context, kCGInterpolationNone);
@@ -765,7 +768,7 @@ static NSData *printOf(UIImage *image) {
     if (!source) return nil;
     uint8_t pixels[64];
     CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
-    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8, grey, kCGImageAlphaNone);
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 8, grey, (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(grey);
     if (!context) return nil;
     CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), source);
