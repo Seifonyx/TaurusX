@@ -1,19 +1,17 @@
 #!/bin/sh
-# Builds the player harness, runs each scenario named on the line on an iOS simulator, and fails unless every
-# one of them logs "-- PASS". Screenshots and logs go to $OUT/results (default harness/player/build/results).
+# Builds each harness named on the line, runs it on an iOS simulator, and fails unless every one of them logs
+# "-- PASS". A name is a harness folder (header) or a folder and the scenario it is launched with
+# (player:artwork). Screenshots and logs go to $RESULTS (default harness/build/results).
 #
-#     THEOS=$HOME/theos harness/player/test.sh header artwork
+#     THEOS=$HOME/theos harness/test.sh header player:artwork
 #
 # SIM picks the simulator by UDID; without it, the first available iPhone on the newest iOS 26+ runtime is
 # created and booted. Each scenario runs for up to $LIMIT seconds (default 30).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=${OUT:-$HERE/build}
 LIMIT=${LIMIT:-30}
 [ $# -gt 0 ] || set -- header
-
-sh "$HERE/build.sh"
-RESULTS="$OUT/results"
+RESULTS=${RESULTS:-$HERE/build/results}
 rm -rf "$RESULTS"; mkdir -p "$RESULTS"
 
 if [ -z "${SIM:-}" ]; then
@@ -33,13 +31,19 @@ print(names[-1] if names else "")')
 fi
 xcrun simctl boot "$SIM" 2>/dev/null || true
 xcrun simctl bootstatus "$SIM" -b
-xcrun simctl install "$SIM" "$OUT/PlayerHarness.app"
 
 failed=""
-for scenario in "$@"; do
-    log="$RESULTS/$scenario.log"
-    xcrun simctl terminate "$SIM" com.vojta.playerharness 2>/dev/null || true
-    SIMCTL_CHILD_HARNESS_SCENARIO=$scenario xcrun simctl launch --console-pty "$SIM" com.vojta.playerharness > "$log" 2>&1 &
+for run in "$@"; do
+    harness=${run%%:*}
+    name=$(echo "$run" | tr ':' '-')
+    sh "$HERE/$harness/build.sh"
+    app=$(ls -d "$HERE/$harness/build/"*.app | head -1)
+    bundle=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist")
+    xcrun simctl install "$SIM" "$app"
+    scenario=$name
+    log="$RESULTS/$name.log"
+    xcrun simctl terminate "$SIM" "$bundle" 2>/dev/null || true
+    SIMCTL_CHILD_HARNESS_SCENARIO=${run#*:} xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
     launcher=$!
     i=0
     while [ $i -lt "$LIMIT" ]; do
@@ -50,9 +54,10 @@ for scenario in "$@"; do
     done
     sleep 1
     xcrun simctl io "$SIM" screenshot "$RESULTS/$scenario-end.png" >/dev/null 2>&1 || true
-    xcrun simctl terminate "$SIM" com.vojta.playerharness 2>/dev/null || true
+    xcrun simctl terminate "$SIM" "$bundle" 2>/dev/null || true
     kill $launcher 2>/dev/null || true
     grep "\[harness\]" "$log" || true
+    xcrun simctl uninstall "$SIM" "$bundle" 2>/dev/null || true
     if grep -q -- "-- FAIL" "$log"; then
         failed="$failed $scenario"
     elif ! grep -q -- "-- PASS" "$log"; then
@@ -63,7 +68,7 @@ for scenario in "$@"; do
 done
 
 if [ -n "$failed" ]; then
-    echo "::error::harness scenarios failed:$failed"
+    echo "::error::harnesses failed:$failed"
     exit 1
 fi
-echo "harness scenarios passed: $*"
+echo "harnesses passed: $*"
