@@ -178,18 +178,23 @@ static CGSize shownTextSize(UILabel *label) {
     }
     CGSize fits = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
     size = CGSizeMake(MAX(size.width, fits.width), MAX(size.height, fits.height));
-    if (label.bounds.size.width > 0) size.width = MIN(size.width, label.bounds.size.width);
+    if (label.bounds.size.width > 0 && label.lineBreakMode != NSLineBreakByClipping) size.width = MIN(size.width, label.bounds.size.width);
     return CGSizeMake(ceil(size.width), ceil(size.height));
 }
 
 static void fitPill(UILabel *label, UIView *box) {
     UIView *parent = label.superview;
     if (!parent || box.superview != parent) return;
+    // The words' box as they stand on screen: Spotify scales the label up (a transform, which its bounds and font
+    // do not show), so measured in the label's own terms the pill came out smaller than the name.
     CGSize text = shownTextSize(label);
-    CGFloat width = MIN(text.width + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
-    CGFloat height = MAX(kPillMinHeight, text.height + 14);
+    CGRect inLabel = CGRectMake(CGRectGetMidX(label.bounds) - text.width / 2, CGRectGetMidY(label.bounds) - text.height / 2,
+                                text.width, text.height);
+    CGRect shown = [label convertRect:inLabel toView:parent];
+    CGFloat width = MIN(ceil(shown.size.width) + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
+    CGFloat height = MAX(kPillMinHeight, ceil(shown.size.height) + 14);
     if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
-    box.center = label.center;
+    box.center = CGPointMake(CGRectGetMidX(shown), CGRectGetMidY(shown));
     SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
 }
 
@@ -229,6 +234,26 @@ static void pillBehindContext(UIViewController *unit) {
 }
 
 - (void)setAttributedText:(NSAttributedString *)text {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+
+// Faded and shown with the name, inside the same animation: Spotify fades it in after the header has laid out,
+// and the pill, left at the alpha it had then, stayed invisible.
+- (void)setAlpha:(CGFloat)alpha {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) box.alpha = alpha;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) box.hidden = hidden;
+}
+
+- (void)setTransform:(CGAffineTransform)transform {
     %orig;
     UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
     if (box) fitPill(self, box);
