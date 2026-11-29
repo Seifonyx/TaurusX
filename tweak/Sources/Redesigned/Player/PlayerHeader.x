@@ -184,7 +184,7 @@ static CGSize shownTextSize(UILabel *label) {
     }
     CGSize fits = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
     size = CGSizeMake(MAX(size.width, fits.width), MAX(size.height, fits.height));
-    if (label.bounds.size.width > 0 && label.lineBreakMode != NSLineBreakByClipping) size.width = MIN(size.width, label.bounds.size.width);
+    // Not cut to the label's width: the label is a narrow box (about 55 pt) and the name is drawn past its ends.
     return CGSizeMake(ceil(size.width), ceil(size.height));
 }
 
@@ -203,7 +203,11 @@ static void fitPill(UILabel *label, UIView *box) {
     CGFloat width = MIN(ceil(shown.size.width) + 2 * kPillPadX, MAX(screen - 120, 0));
     CGFloat height = MAX(kPillMinHeight, ceil(shown.size.height) + 14);
     if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
-    box.center = CGPointMake(CGRectGetMidX(shown), CGRectGetMidY(shown));
+    // Centred where the name is: in the middle of the screen, between the close and ⋯ buttons. The label's own box
+    // sits left of that (measured on device: 19 pt), so centred on it the pill sat off to the left.
+    UIView *window = label.window;
+    CGFloat midX = window ? [parent convertPoint:CGPointMake(CGRectGetMidX(window.bounds), 0) fromView:window].x : CGRectGetMidX(shown);
+    box.center = CGPointMake(midX, CGRectGetMidY(shown));
     SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
 }
 
