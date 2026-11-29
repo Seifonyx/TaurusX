@@ -180,6 +180,9 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 @end
 
 @interface SGTaurusSettingsPage : SGModPage <UITextFieldDelegate>
+// Shown under Spotify's own settings on one page: it does not scroll by itself (the page around it does), takes
+// the page's background, and its TaurusX title is the heading between the two.
+@property (nonatomic) BOOL embedded;
 - (instancetype)initWithSections:(NSArray<SGModSection *> *)sections quick:(NSArray<SGModRow *> *)quick;
 @end
 
@@ -235,6 +238,11 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     for (UIView *view in @[_mastheadTitle, _versionCard, _searchField]) [_masthead addSubview:view];
     self.tableView.tableHeaderView = _masthead;
 
+    if (self.embedded) {
+        self.tableView.scrollEnabled = NO;
+        self.tableView.backgroundColor = UIColor.clearColor;
+        self.tableView.scrollsToTop = NO;
+    }
     _compactTitle = [UILabel new];
     _compactTitle.text = @"TaurusX";
     _compactTitle.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
@@ -242,7 +250,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     [_compactTitle sizeToFit];
     _compactTitle.alpha = 0;
     _compactTitle.accessibilityElementsHidden = YES;
-    self.navigationItem.titleView = _compactTitle;
+    if (!self.embedded) self.navigationItem.titleView = _compactTitle;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateChecked)
                                                name:SGUpdateCheckedNotification object:nil];
 }
@@ -358,7 +366,7 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
     [super viewDidLayoutSubviews];
     CGFloat width = self.tableView.bounds.size.width;
     if (width <= 0) return;
-    CGFloat side = 16, y = 4;
+    CGFloat side = 16, y = self.embedded ? 28 : 4;
     _mastheadTitle.frame = CGRectMake(side + 4, y, width - 2 * side, 41);
     y += 41 + 14;
     if (!_searching) {
@@ -381,6 +389,11 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
         self.tableView.tableHeaderView = _masthead;
     }
     [self updateCompactTitleForScrollView:self.tableView];
+    // Embedded, the page around it sizes it to its rows: a change in them (a search) has it measured again.
+    UIView *host = self.tableView.superview;
+    if (self.embedded && host && fabs(self.tableView.bounds.size.height - self.tableView.contentSize.height) > 0.5) {
+        [host setNeedsLayout];
+    }
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -388,6 +401,7 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
 }
 
 - (void)updateCompactTitleForScrollView:(UIScrollView *)scrollView {
+    if (self.embedded) return;
     CGFloat scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top;
     BOOL show = scrolled >= CGRectGetMaxY(_mastheadTitle.frame);
     if (show == _compactTitleVisible) return;
@@ -610,6 +624,42 @@ static SGModSettingsRow *ensureDrawerRow(UICollectionView *list) {
     return row;
 }
 
+static char kEmbedKey, kEmbedInsetKey;
+
+// TaurusX's page under Spotify's own settings list: placed after the list's last row, as tall as all its rows,
+// with the list's bottom inset grown by as much so the one page scrolls through both.
+static void placeEmbedded(UICollectionView *list, SGTaurusSettingsPage *page) {
+    UITableView *table = page.tableView;
+    if (table.superview != list) [list addSubview:table];
+    CGFloat width = list.bounds.size.width;
+    if (width <= 0) return;
+    if (table.bounds.size.width != width) {
+        table.frame = CGRectMake(0, list.contentSize.height, width, MAX(table.bounds.size.height, 600));
+        [table layoutIfNeeded];
+    }
+    CGFloat height = ceil(table.contentSize.height);
+    table.frame = CGRectMake(0, list.contentSize.height, width, height);
+    CGFloat applied = [objc_getAssociatedObject(list, &kEmbedInsetKey) doubleValue];
+    if (fabs(applied - height) < 0.5) return;
+    UIEdgeInsets inset = list.contentInset;
+    inset.bottom += height - applied;
+    objc_setAssociatedObject(list, &kEmbedInsetKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    list.contentInset = inset;
+}
+
+static void removeEmbedded(UICollectionView *list) {
+    SGTaurusSettingsPage *page = objc_getAssociatedObject(list, &kEmbedKey);
+    if (!page) return;
+    [page willMoveToParentViewController:nil];
+    [page.tableView removeFromSuperview];
+    [page removeFromParentViewController];
+    UIEdgeInsets inset = list.contentInset;
+    inset.bottom -= [objc_getAssociatedObject(list, &kEmbedInsetKey) doubleValue];
+    list.contentInset = inset;
+    objc_setAssociatedObject(list, &kEmbedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, &kEmbedInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static UIViewController *settingsListIn(UIViewController *page, Class kind) {
     if ([page isKindOfClass:kind]) return page;
     for (UIViewController *child in page.childViewControllers) {
@@ -627,23 +677,40 @@ static BOOL isSettingsRoot(UIViewController *list) {
     return YES;
 }
 
+// Spotify's settings and TaurusX's on one page: TaurusX's whole page goes under the root list, its TaurusX title
+// the heading between them. Its pages push onto Spotify's own stack, as the list is its parent.
 %hook _TtC21Settings_PlatformImpl26SettingsListViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    BOOL root = isSettingsRoot((UIViewController *)self);
-    for (UIView *sub in ((UIViewController *)self).view.subviews) {
+    UIViewController *controller = (UIViewController *)self;
+    BOOL root = isSettingsRoot(controller);
+    for (UIView *sub in controller.view.subviews) {
         if (![sub isKindOfClass:UICollectionView.class]) continue;
-        SGModSettingsRow *row = objc_getAssociatedObject(sub, &kRowKey);
+        UICollectionView *list = (UICollectionView *)sub;
         if (!root) {
-            [row removeFromSuperview];
-            objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            removeEmbedded(list);
             continue;
         }
-        if (row) continue;
-        row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
-        objc_setAssociatedObject(sub, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [sub addSubview:row];
+        if (objc_getAssociatedObject(list, &kEmbedKey)) continue;
+        SGTaurusSettingsPage *page = (SGTaurusSettingsPage *)modSettingsPage();
+        page.embedded = YES;
+        [controller addChildViewController:page];
+        [list addSubview:page.tableView];
+        [page didMoveToParentViewController:controller];
+        objc_setAssociatedObject(list, &kEmbedKey, page, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        placeEmbedded(list, page);
     }
+}
+%end
+
+// Spotify's "Settings & privacy" is just Settings: the page's title, the drawer's row and the header.
+static NSString *renamedSettings(NSString *text) {
+    return [text isEqualToString:@"Settings & privacy"] || [text isEqualToString:@"Settings and privacy"] ? @"Settings" : text;
+}
+
+%hook UINavigationItem
+- (void)setTitle:(NSString *)title {
+    %orig(renamedSettings(title));
 }
 %end
 
@@ -717,7 +784,8 @@ static void updatePlanBadge(UIView *root) {
 
 %hook UILabel
 - (void)setText:(NSString *)text {
-    %orig;
+    text = renamedSettings(text);
+    %orig(text);
     if (![text isEqualToString:@"Spotify Free"] && ![text isEqualToString:@"Taurine"] &&
         ![text isEqualToString:@"Taurus"]) return;
     if (!isDrawerBadgeLabel(self)) return;
@@ -743,6 +811,8 @@ static void updatePlanBadge(UIView *root) {
 %hook UICollectionView
 - (void)layoutSubviews {
     %orig;
+    SGTaurusSettingsPage *embedded = objc_getAssociatedObject(self, &kEmbedKey);
+    if (embedded) placeEmbedded(self, embedded);
     SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
     BOOL drawerList = [NSStringFromClass(self.class) containsString:@"SideDrawerListCollectionView"];
     if (drawerList) updatePlanBadge(self);
