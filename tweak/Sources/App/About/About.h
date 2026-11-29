@@ -11,6 +11,7 @@ extern NSString *const SGUpdateCheckedNotification;   // on the main thread, aft
 // TaurusX: the release's files, installed in place by SGUpdateInstall; nil when the release has none.
 @property (nonatomic, copy) NSString *dylibURL;  // spotifyglass.dylib
 @property (nonatomic, copy) NSString *fixesURL;  // TaurusFixes.dylib
+@property (nonatomic, copy) NSString *tweakURL;  // TaurusX.dylib, the same library for the Tweaks folder
 @property (nonatomic, copy) NSString *notes;     // the release's notes, plain text
 @end
 

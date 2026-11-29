@@ -285,7 +285,8 @@ static NSTimer *tf_progressTimer;
 static BOOL calledFromTaurus(void *returnAddress) {
     Dl_info info;
     if (!returnAddress || !dladdr(returnAddress, &info) || !info.dli_fname) return NO;
-    return strstr(info.dli_fname, "spotifyglass") != NULL;
+    // TaurusX runs as spotifyglass.dylib inside the app, or as TaurusX.dylib from the Tweaks folder.
+    return strstr(info.dli_fname, "spotifyglass") != NULL || strstr(info.dli_fname, "TaurusX") != NULL;
 }
 
 %group Battery
@@ -1223,15 +1224,19 @@ static BOOL pagesLoaded(void) {
 %ctor {
     %init(Battery);
     tf_lyricsLock = [NSObject new];
-    tfLog(@"--- TaurusFixes 1.21 started, iOS %@", UIDevice.currentDevice.systemVersion);
-    // A Taurus that makes its lock screen clips without the encoder itself (the personal 0.60.6 build) needs none of
-    // section 4, and its writer refusal would stop those clips too.
-    if (dlsym(RTLD_DEFAULT, "SGLyricsClipWriteStill")) tfLog(@"lock lyrics: Taurus handles them itself, section 4 off");
-    else if (objc_getClass("MPMediaItemAnimatedArtwork")) { %init(LockLyrics); }   // iOS 26 and later
-    // Taurus 0.60.6 cycles the star through the enabled views itself (SGLockScreenStarAdvanceView); with two views
-    // that already is the lyrics <-> art switch, and replacing its handler skipped what its own does. Older Taurus only.
-    if (dlsym(RTLD_DEFAULT, "SGLockScreenStarAdvanceView")) tfLog(@"star: Taurus's own switching kept");
-    else { %init(StarToggle); }
+    tfLog(@"--- TaurusFixes 1.22 started, iOS %@", UIDevice.currentDevice.systemVersion);
+    // What Taurus offers is only known once every tweak is in, and LiveContainer loads them in no set order (TaurusX
+    // itself may be one of them): the hooks that depend on it go in on the main queue, before the app runs.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // A Taurus that makes its lock screen clips without the encoder itself (TaurusX) needs none of section 4, and
+        // its writer refusal would stop those clips too.
+        if (dlsym(RTLD_DEFAULT, "SGLyricsClipWriteStill")) tfLog(@"lock lyrics: Taurus handles them itself, section 4 off");
+        else if (objc_getClass("MPMediaItemAnimatedArtwork")) { %init(LockLyrics); }   // iOS 26 and later
+        // Taurus 0.60.6 cycles the star through the enabled views itself (SGLockScreenStarAdvanceView); with two views
+        // that already is the lyrics <-> art switch, and replacing its handler skipped what its own does. Older Taurus only.
+        if (dlsym(RTLD_DEFAULT, "SGLockScreenStarAdvanceView")) tfLog(@"star: Taurus's own switching kept");
+        else { %init(StarToggle); }
+    });
     %init(CoverButton);
     watchAppState();
     if (pagesLoaded()) {

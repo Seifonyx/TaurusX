@@ -1,6 +1,6 @@
 Package: com.local.taurusfixes
 Name: TaurusFixes
-Version: 1.21.0
+Version: 1.22.0
 Architecture: iphoneos-arm64
 Description: Fixes for Taurus 0.60.6 on Spotify 9.1.90 (Library title, Search photo, background timer, lock lyrics hold, star toggle).
 Maintainer: local

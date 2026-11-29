@@ -1,6 +1,7 @@
 // GitHub Releases for TaurusX, the personal build. The settings page checks quietly when it opens and caches the
 // result; a newer release is installed from there, file by file: spotifyglass.dylib (this) and TaurusFixes.dylib,
 // put in place of the loaded ones, so an update needs no IPA and no Files app.
+#import <dlfcn.h>
 #import <mach-o/dyld.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
@@ -43,6 +44,7 @@ SGUpdateRelease *SGUpdateNewestRelease(void) {
     release.url = stringOr(stored[@"url"], nil);
     release.dylibURL = stringOr(stored[@"dylib"], nil);
     release.fixesURL = stringOr(stored[@"fixes"], nil);
+    release.tweakURL = stringOr(stored[@"tweak"], nil);
     release.notes = stringOr(stored[@"notes"], nil);
     return release;
 }
@@ -74,6 +76,7 @@ static NSDictionary *latestReleaseFrom(NSData *data) {
                 NSString *name = stringOr(asset[@"name"], @""), *link = stringOr(asset[@"browser_download_url"], nil);
                 if (!link.length) continue;
                 if ([name isEqualToString:@"spotifyglass.dylib"]) found[@"dylib"] = link;
+                else if ([name isEqualToString:@"TaurusX.dylib"]) found[@"tweak"] = link;
                 else if ([name isEqualToString:@"TaurusFixes.dylib"]) found[@"fixes"] = link;
             }
             latest = found;
@@ -121,6 +124,12 @@ void SGCheckForUpdate(void) {
 }
 
 #pragma mark - install
+
+// The file this library was loaded from: TaurusX.dylib in the Tweaks folder, or spotifyglass.dylib in the app.
+static NSString *ownPath(void) {
+    Dl_info info;
+    return dladdr((const void *)&SGUpdateInstall, &info) && info.dli_fname ? @(info.dli_fname) : nil;
+}
 
 // The file a loaded image came from, by the end of its path; nil when none is loaded.
 static NSString *loadedPath(NSString *name) {
@@ -210,7 +219,7 @@ static NSString *plainNotes(NSString *markdown) {
     UIButton *_install, *_later;
     NSTimer *_poll;
     NSURLSessionDataTask *_task;
-    BOOL _installed, _busy;
+    BOOL _installed, _busy, _signNote;
 }
 
 - (instancetype)initWithRelease:(SGUpdateRelease *)release {
@@ -340,9 +349,13 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
 - (void)installTapped {
     if (_installed) exit(0);
     if (_busy) return;
-    NSString *ownPath = loadedPath(@"spotifyglass.dylib"), *fixesPath = loadedPath(@"TaurusFixes.dylib");
-    if (!_release.dylibURL.length || !ownPath) {
-        SGLog(@"update: nothing to install (release file %@, loaded from %@)", _release.dylibURL ?: @"none", ownPath ?: @"nowhere");
+    // Run from the Tweaks folder, the library is TaurusX.dylib, which LiveContainer signs again by itself at the next
+    // launch; run from inside the app (spotifyglass.dylib) it is replaced there, and needs a Force Sign.
+    NSString *own = ownPath(), *fixesPath = loadedPath(@"TaurusFixes.dylib");
+    BOOL asTweak = [own.lastPathComponent isEqualToString:@"TaurusX.dylib"];
+    NSString *link = asTweak ? (_release.tweakURL ?: _release.dylibURL) : _release.dylibURL;
+    if (!link.length || !own) {
+        SGLog(@"update: nothing to install (release file %@, loaded from %@)", link ?: @"none", own ?: @"nowhere");
         if (_release.url.length) SGOpenURL(_release.url);
         return;
     }
@@ -352,7 +365,8 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     [self showStatus:@"Downloading…" progress:0];
     SGLog(@"update: installing %@ over %s", _release.version, SG_VERSION);
     __weak SGUpdateSheet *weakSelf = self;
-    _task = download(_release.dylibURL, ^(NSData *dylib, NSString *problem) {
+    _signNote = !asTweak;
+    _task = download(link, ^(NSData *dylib, NSString *problem) {
         SGUpdateSheet *sheet = weakSelf;
         if (!sheet) return;
         if (!dylib) {
@@ -361,9 +375,9 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
         }
         [sheet showStatus:@"Installing…" progress:0.95f];
         void (^finish)(NSData *) = ^(NSData *fixes) {
-            NSString *failed = replaceFile(ownPath, dylib);
+            NSString *failed = replaceFile(own, dylib);
             if (failed) {
-                SGLog(@"update: could not replace %@: %@", ownPath, failed);
+                SGLog(@"update: could not replace %@: %@", own, failed);
                 [sheet fail:[NSString stringWithFormat:@"TaurusX could not be put in place: %@.", failed]];
                 return;
             }
@@ -400,7 +414,8 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _busy = NO;
     _installed = YES;
     [_poll invalidate];
-    [self showStatus:@"Installed. It takes effect when Spotify opens again." progress:1];
+    [self showStatus:_signNote ? @"Installed. Force Sign Spotify in LiveContainer, then open it again."
+                                : @"Installed. LiveContainer signs it as Spotify opens again." progress:1];
     _kicker.text = @"Installed";
     _install.enabled = YES;
     [_install setTitle:@"Close Spotify" forState:UIControlStateNormal];

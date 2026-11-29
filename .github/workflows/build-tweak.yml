@@ -64,6 +64,17 @@ jobs:
           otool -L "$F" | head -4
           otool -L "$F" | grep -q '@rpath/CydiaSubstrate' || { echo "::error::Substrate path not fixed"; exit 1; }
 
+      # The same library for LiveContainer's Tweaks folder (its own install name, so it never meets the placeholder's),
+      # and the placeholder that keeps the app's reference to spotifyglass.dylib satisfied.
+      - name: Tweaks folder copy and in-app placeholder
+        run: |
+          cp tweak/.theos/obj/spotifyglass.dylib TaurusX.dylib
+          install_name_tool -id @rpath/TaurusX.dylib TaurusX.dylib
+          ldid -S TaurusX.dylib
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -miphoneos-version-min=15.0 \
+            -install_name @rpath/spotifyglass.dylib -o spotifyglass-placeholder.dylib placeholder/placeholder.c
+          ldid -S spotifyglass-placeholder.dylib
+          ls -l TaurusX.dylib spotifyglass-placeholder.dylib
       - uses: actions/upload-artifact@v5
         with:
           name: spotifyglass
@@ -86,5 +97,5 @@ jobs:
           v=$(tr -d '\r\n ' < version.txt)
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
           cp tweak/.theos/obj/spotifyglass.dylib taurus-fixes/.theos/obj/TaurusFixes.dylib .
-          gh release create "v$v" spotifyglass.dylib TaurusFixes.dylib --target "$GITHUB_SHA" \
+          gh release create "v$v" spotifyglass.dylib TaurusX.dylib spotifyglass-placeholder.dylib TaurusFixes.dylib --target "$GITHUB_SHA" \
             --title "TaurusX $v" --notes "$(git log -1 --format=%B | grep -v '^Co-Authored-By')"
