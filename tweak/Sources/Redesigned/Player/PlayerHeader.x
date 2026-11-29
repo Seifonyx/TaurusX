@@ -197,7 +197,10 @@ static void fitPill(UILabel *label, UIView *box) {
     CGRect inLabel = CGRectMake(CGRectGetMidX(label.bounds) - text.width / 2, CGRectGetMidY(label.bounds) - text.height / 2,
                                 text.width, text.height);
     CGRect shown = [label convertRect:inLabel toView:parent];
-    CGFloat width = MIN(ceil(shown.size.width) + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
+    // Capped by the screen, not the label's superview: that is a narrow box (about 60 pt) the name spills out of,
+    // and capped by it the pill stayed smaller than any name longer than a word.
+    CGFloat screen = label.window ? label.window.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+    CGFloat width = MIN(ceil(shown.size.width) + 2 * kPillPadX, MAX(screen - 120, 0));
     CGFloat height = MAX(kPillMinHeight, ceil(shown.size.height) + 14);
     if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
     box.center = CGPointMake(CGRectGetMidX(shown), CGRectGetMidY(shown));
