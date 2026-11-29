@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
         double t = 0;
         for (NSUInteger i = 0; i < pieces.count; i++) {
             double length = 0.18 + 0.06 * (double)pieces[i].length;
+            if (i + 1 == pieces.count) length = 1.6;   // a held note, to see it glow and settle
             words[i] = (SGLyricsClipWord){.location = cursor, .length = pieces[i].length, .start = t, .end = t + length};
             cursor += pieces[i].length + 1;
             t += length + 0.05;
@@ -57,7 +58,7 @@ int main(int argc, char **argv) {
         generator.requestedTimeToleranceBefore = kCMTimeZero;
         generator.requestedTimeToleranceAfter = kCMTimeZero;
         int saved = 0;
-        for (double at = 0; at <= t + 0.5; at += t / 7) {
+        for (double at = 0; at <= t + 0.7; at += t / 11) {
             NSError *error = nil;
             CGImageRef frame = [generator copyCGImageAtTime:CMTimeMakeWithSeconds(at, 600) actualTime:NULL error:&error];
             if (!frame) {
