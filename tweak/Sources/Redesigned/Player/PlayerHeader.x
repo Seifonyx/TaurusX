@@ -188,15 +188,8 @@ static void fitPill(UILabel *label, UIView *box) {
     CGSize text = shownTextSize(label);
     CGFloat width = MIN(text.width + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
     CGFloat height = MAX(kPillMinHeight, text.height + 14);
-    // Centred on the text, which a label wider than its words may not have in its middle.
-    CGRect textRect = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
-    CGFloat midX = label.textAlignment == NSTextAlignmentCenter || textRect.size.width <= 0
-        ? CGRectGetMidX(label.bounds) : CGRectGetMidX(textRect);
-    CGPoint centre = [label convertPoint:CGPointMake(midX, CGRectGetMidY(label.bounds)) toView:parent];
     if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
-    box.center = centre;
-    box.hidden = label.hidden;
-    box.alpha = label.alpha;
+    box.center = label.center;
     SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
 }
 
@@ -220,6 +213,10 @@ static void pillBehindContext(UIViewController *unit) {
     else if ([parent.subviews indexOfObject:box] > [parent.subviews indexOfObject:label]) [parent insertSubview:box belowSubview:label];
 
     fitPill(label, box);
+    // Shown with the label, here only: a new name is set while Spotify has the label faded out, and taking its
+    // alpha then left the pill invisible.
+    box.hidden = label.hidden;
+    box.alpha = label.alpha;
 }
 
 // A new context (another album or playlist) can come without the header laying out again: the pill follows the
@@ -232,12 +229,6 @@ static void pillBehindContext(UIViewController *unit) {
 }
 
 - (void)setAttributedText:(NSAttributedString *)text {
-    %orig;
-    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
-    if (box) fitPill(self, box);
-}
-
-- (void)layoutSubviews {
     %orig;
     UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
     if (box) fitPill(self, box);
