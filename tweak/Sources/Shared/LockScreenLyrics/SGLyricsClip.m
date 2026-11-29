@@ -5,7 +5,10 @@
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
+#endif
 #import "SGLyricsClip.h"
 
 // iOS refuses the video encoder to an app in the background, which a locked phone is: a writer started then failed
@@ -15,6 +18,7 @@
 static volatile BOOL sg_inBackground;
 static const double kEncoderPatience = 12;
 
+#if TARGET_OS_IPHONE
 __attribute__((constructor)) static void watchBackground(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
@@ -24,6 +28,7 @@ __attribute__((constructor)) static void watchBackground(void) {
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
                     usingBlock:^(NSNotification *note) { sg_inBackground = NO; }];
 }
+#endif
 
 BOOL SGLyricsClipEncoderAvailable(void) {
     return !sg_inBackground;
@@ -1435,11 +1440,18 @@ BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds) {
     return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
 }
 
-// The sweep without the encoder: the line drawn as Apple Music lights it, word by word, kSweepFPS times a second
-// while it is sung, each drawing stored as a JPEG frame as SGLyricsClipWriteStill stores its one; the last drawing
-// is then held to the clip's end. The words' own timing drives it where the source has it. Only the words look
-// (SGLyricsClipWords) sweeps; NO for the others and for a line with nothing to sweep, which take a still instead.
-static const double kSweepFPS = 8;
+// The sweep without the encoder, as Apple Music lights a line: the whole line sits dimmed, and a soft edged band of
+// light runs through it at the singing, the words behind it full white with a faint glow. Drawn kSweepFPS times a
+// second while the line is sung, each drawing stored as a JPEG frame (SGLyricsClipWriteStill stores its one the
+// same way), the last held to the clip's end. The line is laid out once: each frame is the dim line, then the lit
+// one through a mask that opens up to where the singing is, row by row for a line that wraps. The words' own
+// timing drives it where the source has it. Only the words look (SGLyricsClipWords) sweeps; NO for the others and
+// for a line with nothing to sweep, which take a still instead.
+static const double kSweepFPS = 12;
+static const CGFloat kSweepQuality = 0.92;   // text edges smear below this
+static const CGFloat kSweepDim = 0.38;       // the line not yet sung
+static const CGFloat kSweepFeather = 0.7;    // the band's soft edge, as a share of the font size
+static const CGFloat kSweepGlow = 0.10;      // the lit words' glow, as a share of the font size
 
 static NSData *jpegOf(CGImageRef image, CGFloat quality) {
     NSMutableData *jpeg = [NSMutableData data];
@@ -1470,6 +1482,93 @@ static BOOL appendJPEG(AVAssetWriter *writer, AVAssetWriterInput *input, CMVideo
     return appended;
 }
 
+// The line laid out in `box` in `color`; the caller releases it.
+static CTFrameRef sweepFrame(NSString *line, CGFloat fontSize, CGFloat alpha, CGRect box) CF_RETURNS_RETAINED {
+    CTFontRef font = lineFont(fontSize);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGFloat rgba[] = {1, 1, 1, alpha};
+    CGColorRef color = CGColorCreate(space, rgba);
+    NSAttributedString *attr = [[NSAttributedString alloc] initWithString:line attributes:@{
+        (id)kCTFontAttributeName: (__bridge id)font,
+        (id)kCTForegroundColorAttributeName: (__bridge id)color,
+    }];
+    CGColorRelease(color);
+    CGColorSpaceRelease(space);
+    CFRelease(font);
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr);
+    CGPathRef path = CGPathCreateWithRect(box, NULL);
+    CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, NULL);
+    CGPathRelease(path);
+    CFRelease(setter);
+    return frame;
+}
+
+static void drawWithShadow(CGContextRef context, CTFrameRef frame, CGFloat gray, CGFloat alpha, CGFloat blur) {
+    CGContextSaveGState(context);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGFloat shade[] = {gray, gray, gray, alpha};
+    CGColorRef shadow = CGColorCreate(space, shade);
+    CGContextSetShadowWithColor(context, CGSizeZero, blur, shadow);
+    CGColorRelease(shadow);
+    CGColorSpaceRelease(space);
+    CTFrameDraw(frame, context);
+    CGContextRestoreGState(context);
+}
+
+// Where the singing is at `t`, as a position in the line's characters, fractional inside the word being sung.
+static double sungUpTo(const SGLyricsClipWord *words, NSUInteger count, double t, NSUInteger length) {
+    double at = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        SGLyricsClipWord w = words[i];
+        if (t >= w.end) at = MAX(at, (double)(w.location + w.length));
+        else if (t > w.start) {
+            double u = (t - w.start) / MAX(0.06, w.end - w.start);
+            at = MAX(at, (double)w.location + (double)w.length * MIN(MAX(u, 0.0), 1.0));
+        }
+    }
+    return MIN(at, (double)length);
+}
+
+typedef struct {
+    CGRect row;        // the row's band, across the whole box
+    CFIndex from, to;  // its characters
+    CGFloat left;      // where its text starts
+    CTLineRef line;
+} SweepRow;
+
+// Paints the mask white wherever the line is lit at `at`: rows before the singing's whole, the singing's own up to
+// it with a soft edge.
+static void paintMask(CGContextRef mask, CGSize size, SweepRow *rows, CFIndex rowCount, double at, CGFloat feather) {
+    CGContextSetGrayFillColor(mask, 0, 1);
+    CGContextFillRect(mask, (CGRect){CGPointZero, size});
+    CGContextSetGrayFillColor(mask, 1, 1);
+    for (CFIndex i = 0; i < rowCount; i++) {
+        SweepRow r = rows[i];
+        if (at >= (double)r.to) {
+            CGContextFillRect(mask, r.row);
+            continue;
+        }
+        if (at <= (double)r.from) break;
+        CFIndex index = (CFIndex)floor(at);
+        double fraction = at - (double)index;
+        CGFloat x0 = CTLineGetOffsetForStringIndex(r.line, index, NULL);
+        CGFloat x1 = CTLineGetOffsetForStringIndex(r.line, MIN(index + 1, r.to), NULL);
+        CGFloat x = r.left + x0 + (x1 - x0) * (CGFloat)fraction;
+        CGFloat solid = x - feather * 0.6;
+        if (solid > r.row.origin.x) CGContextFillRect(mask, CGRectMake(r.row.origin.x, r.row.origin.y, solid - r.row.origin.x, r.row.size.height));
+        CGContextSaveGState(mask);
+        CGContextClipToRect(mask, CGRectMake(MAX(solid, r.row.origin.x), r.row.origin.y, feather, r.row.size.height));
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        CGFloat stops[] = {1, 1, 0, 1};
+        CGGradientRef gradient = CGGradientCreateWithColorComponents(gray, stops, NULL, 2);
+        CGContextDrawLinearGradient(mask, gradient, CGPointMake(solid, 0), CGPointMake(solid + feather, 0), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(gray);
+        CGContextRestoreGState(mask);
+        break;
+    }
+}
+
 BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
                             SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec) {
     if (!file || composition != SGLyricsClipWords || !spec.line.length) return NO;
@@ -1478,6 +1577,10 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     double clipDur = MIN(MAX(spec.clipDuration > 0 ? spec.clipDuration : (double)kLoopSeconds, 2.0), 8.0);
     double sungDur = spec.sungDuration > 0 ? spec.sungDuration : MIN(MAX(clipDur * 0.72, 1.2), 3.6);
     KaraokePlan plan = makeKaraokePlan(spec.previous, spec.line, spec.next, size);
+    if (CGRectIsEmpty(plan.lineBox)) {
+        freeKaraokePlan(plan);
+        return NO;
+    }
     SGLyricsClipWord *autoWords = NULL;
     const SGLyricsClipWord *words = spec.words;
     NSUInteger wordCount = spec.wordCount;
@@ -1485,22 +1588,62 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         wordCount = buildAutoWords(spec.line, sungDur, &autoWords);
         words = autoWords;
     }
+    CGFloat fontSize = plan.activeFontSize;
+    CGRect bounds = {CGPointZero, size};
+    CTFrameRef dim = sweepFrame(spec.line, fontSize, kSweepDim, plan.lineBox);
+    CTFrameRef lit = sweepFrame(spec.line, fontSize, 1, plan.lineBox);
+
+    // What every frame starts from: the backdrop, the lines around, and this one dimmed.
+    CGContextRef paint = newContext(size, NULL, 0);
+    if (backdrop) CGContextDrawImage(paint, bounds, backdrop);
+    if (plan.neighboursImage) CGContextDrawImage(paint, bounds, plan.neighboursImage);
+    drawWithShadow(paint, dim, 0, kShadowAlpha, fontSize * kShadowBlur);
+    CGImageRef base = CGBitmapContextCreateImage(paint);
+    // The lit line alone, glowing faintly, to be let through the mask.
+    CGContextRef glowing = newContext(size, NULL, 0);
+    CGContextClearRect(glowing, bounds);
+    drawWithShadow(glowing, lit, 1, 0.45, fontSize * kSweepGlow);
+    CGImageRef litImage = CGBitmapContextCreateImage(glowing);
+    CGContextRelease(glowing);
+
+    // The rows, each a band across the box from its line's top to its bottom.
+    CFArrayRef lines = CTFrameGetLines(lit);
+    CFIndex rowCount = CFArrayGetCount(lines);
+    CGPoint *origins = calloc(MAX(rowCount, 1), sizeof(CGPoint));
+    SweepRow *rows = calloc(MAX(rowCount, 1), sizeof(SweepRow));
+    CTFrameGetLineOrigins(lit, CFRangeMake(0, 0), origins);
+    CGFloat pad = fontSize * 0.35;
+    for (CFIndex i = 0; i < rowCount; i++) {
+        CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+        CGFloat ascent = 0, descent = 0;
+        CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
+        CFRange range = CTLineGetStringRange(line);
+        CGFloat y = plan.lineBox.origin.y + origins[i].y;
+        rows[i] = (SweepRow){
+            .row = CGRectMake(0, y - descent - pad, size.width, ascent + descent + pad * 2),
+            .from = range.location,
+            .to = range.location + range.length,
+            .left = plan.lineBox.origin.x + origins[i].x,
+            .line = line,
+        };
+    }
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef mask = CGBitmapContextCreate(NULL, (size_t)size.width, (size_t)size.height, 8, 0, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+
     double start = MAX(0.0, spec.elapsedInLine);
-    // Drawn until the last word is lit (and a frame past it), never past the clip.
     double sweepEnd = sungDur;
     for (NSUInteger i = 0; i < wordCount; i++) sweepEnd = MAX(sweepEnd, words[i].end);
     double sweep = MIN(MAX(sweepEnd - start, 0.0) + 1.0 / kSweepFPS, clipDur);
     int32_t frames = MAX(1, (int32_t)ceil(sweep * kSweepFPS));
-    double breathPhase = isfinite(spec.songTime) ? spec.songTime / (double)kLoopSeconds : 0.0;
 
     NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
     [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
-    CGContextRef context = writer ? newContext(size, NULL, 0) : NULL;
     CMVideoFormatDescriptionRef format = NULL;
     AVAssetWriterInput *input = nil;
-    BOOL ok = context && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width,
-                                                       (int32_t)size.height, NULL, &format) == noErr;
+    BOOL ok = writer && paint && base && litImage && mask
+        && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) == noErr;
     if (ok) {
         input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil sourceFormatHint:format];
         input.expectsMediaDataInRealTime = NO;
@@ -1511,20 +1654,35 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     }
     const int32_t timescale = 600;
     int32_t step = (int32_t)lround(timescale / kSweepFPS);
+    NSUInteger length = spec.line.length;
     for (int32_t i = 0; i < frames && ok; i++) {
         @autoreleasepool {
-            double elapsed = start + (double)i / kSweepFPS;
-            drawKaraokeFrameInContext(context, backdrop, plan, spec.line, words, wordCount, elapsed, breathPhase, YES, 0);
-            CGImageRef drawn = CGBitmapContextCreateImage(context);
-            NSData *jpeg = drawn ? jpegOf(drawn, 0.72) : nil;
+            double at = sungUpTo(words, wordCount, start + (double)i / kSweepFPS, length);
+            paintMask(mask, size, rows, rowCount, at, fontSize * kSweepFeather);
+            CGImageRef opening = CGBitmapContextCreateImage(mask);
+            CGContextDrawImage(paint, bounds, base);
+            CGContextSaveGState(paint);
+            if (opening) CGContextClipToMask(paint, bounds, opening);
+            CGContextDrawImage(paint, bounds, litImage);
+            CGContextRestoreGState(paint);
+            CGImageRelease(opening);
+            CGImageRef drawn = CGBitmapContextCreateImage(paint);
+            NSData *jpeg = drawn ? jpegOf(drawn, kSweepQuality) : nil;
             CGImageRelease(drawn);
             // The last drawing holds to the end of the clip.
-            int32_t at = i * step;
-            int32_t length = i + 1 < frames ? step : MAX(step, (int32_t)lround(clipDur * timescale) - at);
-            ok = jpeg && appendJPEG(writer, input, format, jpeg, CMTimeMake(at, timescale), CMTimeMake(length, timescale));
+            int32_t when = i * step;
+            int32_t lasts = i + 1 < frames ? step : MAX(step, (int32_t)lround(clipDur * timescale) - when);
+            ok = jpeg && appendJPEG(writer, input, format, jpeg, CMTimeMake(when, timescale), CMTimeMake(lasts, timescale));
         }
     }
-    if (context) CGContextRelease(context);
+    if (mask) CGContextRelease(mask);
+    if (paint) CGContextRelease(paint);
+    CGImageRelease(base);
+    CGImageRelease(litImage);
+    free(rows);
+    free(origins);
+    CFRelease(dim);
+    CFRelease(lit);
     if (format) CFRelease(format);
     free(autoWords);
     freeKaraokePlan(plan);

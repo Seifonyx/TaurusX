@@ -48,6 +48,16 @@ static dispatch_queue_t sg_queue;   // writes the clips, one at a time
 // Draws the previews, apart from the clips: one waiting behind a clip that takes seconds left the lock screen blank.
 static dispatch_queue_t sg_previewQueue;
 
+// The lyrics clips' size. The lock screen enlarges a 3:4 clip to fill the screen's height, so at the moving
+// artwork's size (0.75 of the width) the words came out soft; the width of the screen and a little more keeps them
+// sharp without making a clip much slower to draw. Read once, on main.
+static CGSize sg_lyricsSize;
+static CGSize lyricsClipSize(void) {
+    if (sg_lyricsSize.width <= 0 && NSThread.isMainThread)
+        sg_lyricsSize = SGLyricsClipSize(round(UIScreen.mainScreen.nativeBounds.size.width * 1.05));
+    return sg_lyricsSize.width > 0 ? sg_lyricsSize : SGLyricsClipSize(SGMotionPixels());
+}
+
 static BOOL motionFailed(NSURL *file) {
     @synchronized (sg_failedMotion) {
         return [sg_failedMotion containsObject:file.path];
@@ -204,7 +214,7 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
 // so a line change hands both over from cache in 0 ms without flashing the plain album cover.
 static void drawAhead(NSString *artworkID, SGLockLine *line, BOOL urgent) {
     CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
-    CGSize size = SGLyricsClipSize(SGMotionPixels());
+    CGSize size = lyricsClipSize();
     for (NSUInteger kind = 0; kind < 2; kind++) {
         BOOL video = kind == 1;
         if (!urgent && time - (video ? sg_askedAt : sg_previewAskedAt) > 60) continue;
@@ -240,7 +250,7 @@ static void requestedAsset(BOOL video) {
 
 API_AVAILABLE(ios(26.0))
 static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *line) {
-    CGSize size = SGLyricsClipSize(SGMotionPixels());
+    CGSize size = lyricsClipSize();
     return [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:artworkID
         previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
             requestedAsset(NO);

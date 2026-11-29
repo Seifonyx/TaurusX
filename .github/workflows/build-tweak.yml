@@ -39,6 +39,15 @@ jobs:
       - name: Install tools
         run: brew install make ldid
 
+      # The lock screen sweep drawn on the Mac and read back as the lock screen would: frames to look at.
+      - name: Preview the lock screen sweep
+        run: sh harness/lyrics-sweep/run.sh
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: sweep-preview
+          path: harness/lyrics-sweep/build/*.png
+          retention-days: 3
       - name: Build
         run: env -u MAKELEVEL gmake -C tweak FINALPACKAGE=1
 
