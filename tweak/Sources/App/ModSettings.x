@@ -296,9 +296,8 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *signing = SGSigningWarningRow();
     if (signing) signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
     NSMutableArray<SGModRow *> *topRows = [NSMutableArray array];
-    SGModRow *update = SGActionRow(@"Taurus update available", @"Tap to view the latest release", ^{
-        NSString *url = SGUpdateNewestRelease().url;
-        if (url.length) SGOpenURL(url);
+    SGModRow *update = SGActionRow(@"TaurusX update available", @"Tap to download and install it", ^{
+        SGUpdateInstall();
     });
     update.symbol = @"arrow.down.circle.fill";
     update.color = SGGreen();

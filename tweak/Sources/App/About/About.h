@@ -7,12 +7,18 @@ extern NSString *const SGUpdateCheckedNotification;   // on the main thread, aft
 // The latest stable GitHub release.
 @interface SGUpdateRelease : NSObject
 @property (nonatomic, copy) NSString *version;   // without the tag's v
-@property (nonatomic, copy) NSString *url;       // the release page, where the .deb is
+@property (nonatomic, copy) NSString *url;       // the release page
+// TaurusX: the release's files, installed in place by SGUpdateInstall; nil when the release has none.
+@property (nonatomic, copy) NSString *dylibURL;  // spotifyglass.dylib
+@property (nonatomic, copy) NSString *fixesURL;  // TaurusFixes.dylib
 @end
 
 SGUpdateRelease *SGUpdateNewestRelease(void);
 NSString *SGUpdateVersion(void);  // nil unless GitHub has a release newer than this build
 void SGCheckForUpdate(void);
+// TaurusX: downloads the newest release's files and puts them in place of the loaded ones (the old kept as .bak),
+// with alerts over the top screen for the progress and the outcome. Takes effect the next time Spotify opens.
+void SGUpdateInstall(void);
 UIViewController *SGLicensesPage(void); // Licenses.m: the mod's license and the third-party ones it ships
 
 extern NSString *const SGSigningHelpURL;
