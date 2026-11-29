@@ -178,15 +178,22 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
     }
     BOOL still = NO;
     if (!ok) {
-        UIImage *picture = previewFor(artworkID, line, size);
+        // Without the encoder: the words lit one by one as they are sung where the look sweeps, else the picture.
         file = stillFile(artworkID);
-        ok = still = picture && SGLyricsClipWriteStill(file, picture.CGImage, line.seconds);
+        CGImageRef backdrop = copyBackdropFor(line.cover, size);
+        ok = backdrop && SGLyricsClipWriteSweep(file, backdrop, size, line.style, line.composition, karaokeSpecFor(line));
+        CGImageRelease(backdrop);
+        if (!ok) {
+            UIImage *picture = previewFor(artworkID, line, size);
+            ok = picture && SGLyricsClipWriteStill(file, picture.CGImage, line.seconds);
+        }
+        still = ok;
     }
     // The first few of a launch, and any that fails: one a line would fill the log.
     static NSUInteger told, toldStill;
     if (!ok || (still ? toldStill++ < 3 : told++ < 5))
         SGLog(@"lock lyrics: %@ %@%@ in %.0f ms", artworkID, ok ? @"written" : @"not written",
-              still ? (encoder ? @" as a still, the encoder failed" : @" as a still, no encoder in the background") : @"",
+              still ? (encoder ? @" without the encoder, which failed" : @" without the encoder, in the background") : @"",
               (CFAbsoluteTimeGetCurrent() - start) * 1000);
     if (!ok) return nil;
     [sg_clips setObject:file forKey:artworkID];

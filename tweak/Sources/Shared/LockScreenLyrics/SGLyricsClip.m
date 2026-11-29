@@ -1434,3 +1434,107 @@ BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds) {
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
     return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
 }
+
+// The sweep without the encoder: the line drawn as Apple Music lights it, word by word, kSweepFPS times a second
+// while it is sung, each drawing stored as a JPEG frame as SGLyricsClipWriteStill stores its one; the last drawing
+// is then held to the clip's end. The words' own timing drives it where the source has it. Only the words look
+// (SGLyricsClipWords) sweeps; NO for the others and for a line with nothing to sweep, which take a still instead.
+static const double kSweepFPS = 8;
+
+static NSData *jpegOf(CGImageRef image, CGFloat quality) {
+    NSMutableData *jpeg = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
+    if (!destination) return nil;
+    CGImageDestinationAddImage(destination, image,
+                               (__bridge CFDictionaryRef)@{(__bridge id)kCGImageDestinationLossyCompressionQuality: @(quality)});
+    BOOL done = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    return done ? jpeg : nil;
+}
+
+static BOOL appendJPEG(AVAssetWriter *writer, AVAssetWriterInput *input, CMVideoFormatDescriptionRef format,
+                       NSData *jpeg, CMTime at, CMTime duration) {
+    CMBlockBufferRef block = NULL;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, jpeg.length, NULL, NULL, 0, jpeg.length,
+                                           kCMBlockBufferAssureMemoryNowFlag, &block) != noErr) return NO;
+    CMBlockBufferReplaceDataBytes(jpeg.bytes, block, 0, jpeg.length);
+    CMSampleTimingInfo timing = {duration, at, kCMTimeInvalid};
+    size_t size = jpeg.length;
+    CMSampleBufferRef sample = NULL;
+    OSStatus made = CMSampleBufferCreateReady(NULL, block, format, 1, 1, &timing, 1, &size, &sample);
+    CFRelease(block);
+    if (made != noErr) return NO;
+    awaitReady(writer, input);
+    BOOL appended = [input appendSampleBuffer:sample];
+    CFRelease(sample);
+    return appended;
+}
+
+BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
+                            SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec) {
+    if (!file || composition != SGLyricsClipWords || !spec.line.length) return NO;
+    BOOL sweepEnabled = style == SGLyricsClipAnimated || spec.elapsedInLine > 0.001 || spec.wordCount > 0;
+    if (!sweepEnabled) return NO;
+    double clipDur = MIN(MAX(spec.clipDuration > 0 ? spec.clipDuration : (double)kLoopSeconds, 2.0), 8.0);
+    double sungDur = spec.sungDuration > 0 ? spec.sungDuration : MIN(MAX(clipDur * 0.72, 1.2), 3.6);
+    KaraokePlan plan = makeKaraokePlan(spec.previous, spec.line, spec.next, size);
+    SGLyricsClipWord *autoWords = NULL;
+    const SGLyricsClipWord *words = spec.words;
+    NSUInteger wordCount = spec.wordCount;
+    if (!words) {
+        wordCount = buildAutoWords(spec.line, sungDur, &autoWords);
+        words = autoWords;
+    }
+    double start = MAX(0.0, spec.elapsedInLine);
+    // Drawn until the last word is lit (and a frame past it), never past the clip.
+    double sweepEnd = sungDur;
+    for (NSUInteger i = 0; i < wordCount; i++) sweepEnd = MAX(sweepEnd, words[i].end);
+    double sweep = MIN(MAX(sweepEnd - start, 0.0) + 1.0 / kSweepFPS, clipDur);
+    int32_t frames = MAX(1, (int32_t)ceil(sweep * kSweepFPS));
+    double breathPhase = isfinite(spec.songTime) ? spec.songTime / (double)kLoopSeconds : 0.0;
+
+    NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
+    [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
+    CGContextRef context = writer ? newContext(size, NULL, 0) : NULL;
+    CMVideoFormatDescriptionRef format = NULL;
+    AVAssetWriterInput *input = nil;
+    BOOL ok = context && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width,
+                                                       (int32_t)size.height, NULL, &format) == noErr;
+    if (ok) {
+        input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil sourceFormatHint:format];
+        input.expectsMediaDataInRealTime = NO;
+        ok = [writer canAddInput:input];
+        if (ok) [writer addInput:input];
+        ok = ok && [writer startWriting];
+        if (ok) [writer startSessionAtSourceTime:kCMTimeZero];
+    }
+    const int32_t timescale = 600;
+    int32_t step = (int32_t)lround(timescale / kSweepFPS);
+    for (int32_t i = 0; i < frames && ok; i++) {
+        @autoreleasepool {
+            double elapsed = start + (double)i / kSweepFPS;
+            drawKaraokeFrameInContext(context, backdrop, plan, spec.line, words, wordCount, elapsed, breathPhase, YES, 0);
+            CGImageRef drawn = CGBitmapContextCreateImage(context);
+            NSData *jpeg = drawn ? jpegOf(drawn, 0.72) : nil;
+            CGImageRelease(drawn);
+            // The last drawing holds to the end of the clip.
+            int32_t at = i * step;
+            int32_t length = i + 1 < frames ? step : MAX(step, (int32_t)lround(clipDur * timescale) - at);
+            ok = jpeg && appendJPEG(writer, input, format, jpeg, CMTimeMake(at, timescale), CMTimeMake(length, timescale));
+        }
+    }
+    if (context) CGContextRelease(context);
+    if (format) CFRelease(format);
+    free(autoWords);
+    freeKaraokePlan(plan);
+    if (!ok) {
+        if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
+        return NO;
+    }
+    [input markAsFinished];
+    [writer endSessionAtSourceTime:CMTimeMake(MAX((int32_t)lround(clipDur * timescale), frames * step), timescale)];
+    if (!finishWithin(writer)) return NO;
+    [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+    return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
+}

@@ -84,3 +84,7 @@ BOOL SGLyricsClipEncoderAvailable(void);
 // A clip of `frame` held for `seconds` (2 to 8), written without the encoder: works in the background. The file
 // is a QuickTime movie, so give it a .mov name.
 BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds);
+// The words look's sweep, word by word as Apple Music lights them, written without the encoder (JPEG frames in a
+// QuickTime movie, so a .mov name): the background's moving clip. NO for the other looks or nothing to sweep.
+BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
+                            SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec);
