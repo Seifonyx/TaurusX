@@ -153,15 +153,21 @@ static void glassInside(UIViewController *unit, NSArray<NSString *> *identifiers
 // the text, so Spotify's label keeps its layout and its taps.
 static const CGFloat kPillPadX = 16, kPillMinHeight = 34;
 
+// The name, shown or still fading in: on the player's first opening the header lays out while the name is at
+// alpha 0, and passed over then, the pill was never made (it came only after leaving Spotify and coming back).
 static UILabel *contextLabelIn(UIView *host) {
-    __block UILabel *found = nil;
+    __block UILabel *found = nil, *fading = nil;
     SGForEachView(host, ^(UIView *view) {
         if (found || ![view isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)view;
-        if (label.hidden || label.alpha < 0.01 || !label.text.length || label.bounds.size.width < 60) return;
+        if (label.hidden || !label.text.length || label.bounds.size.width < 60) return;
+        if (label.alpha < 0.01) {
+            if (!fading) fading = label;
+            return;
+        }
         found = label;
     });
-    return found;
+    return found ?: fading;
 }
 
 // The text as the label shows it: Spotify sets the context as attributed text in its own (larger, bolder) font, so
@@ -198,6 +204,8 @@ static void fitPill(UILabel *label, UIView *box) {
     SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
 }
 
+static NSUInteger sg_pillTries;   // looks again for a name not there yet, reset once one is
+
 static void pillBehindContext(UIViewController *unit) {
     UIView *host = unit.viewIfLoaded;
     if (!host) return;
@@ -205,8 +213,18 @@ static void pillBehindContext(UIViewController *unit) {
     UIView *box = label ? objc_getAssociatedObject(label, &kPillViewKey) : nil;
     if (!label || !label.superview) {
         box.hidden = YES;
+        // The name comes a moment after the header's first layout: looked for again a few times, not left to the
+        // next layout, which may not come until the player is opened again.
+        if (sg_pillTries++ < 8) {
+            __weak UIViewController *weakUnit = unit;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *again = weakUnit;
+                if (again) pillBehindContext(again);
+            });
+        }
         return;
     }
+    sg_pillTries = 0;
     if (!box) {
         box = [UIView new];
         box.userInteractionEnabled = NO;
