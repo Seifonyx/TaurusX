@@ -704,8 +704,35 @@ static BOOL isSettingsRoot(UIViewController *list) {
 %end
 
 // Spotify's "Settings & privacy" is just Settings: the page's title, the drawer's row and the header.
+// Matched loosely: the drawer writes it in other cases and with non-breaking spaces, and some builds say "and".
+static BOOL isSettingsAndPrivacy(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || text.length < 16 || text.length > 32) return NO;
+    NSString *squeezed = [[text.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                          componentsJoinedByString:@""];
+    return [squeezed isEqualToString:@"settings&privacy"] || [squeezed isEqualToString:@"settingsandprivacy"];
+}
+
 static NSString *renamedSettings(NSString *text) {
-    return [text isEqualToString:@"Settings & privacy"] || [text isEqualToString:@"Settings and privacy"] ? @"Settings" : text;
+    return isSettingsAndPrivacy(text) ? @"Settings" : text;
+}
+
+static NSAttributedString *renamedSettingsAttributed(NSAttributedString *text) {
+    if (![text isKindOfClass:NSAttributedString.class] || !isSettingsAndPrivacy(text.string)) return text;
+    return [[NSAttributedString alloc] initWithString:@"Settings" attributes:[text attributesAtIndex:0 effectiveRange:NULL]];
+}
+
+// Whatever drew the row's text: a label, a text view or a button.
+static void renameSettingsIn(UIView *root) {
+    SGForEachView(root, ^(UIView *view) {
+        if ([view isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)view;
+            if (isSettingsAndPrivacy(label.text)) label.attributedText = renamedSettingsAttributed(label.attributedText);
+        } else if ([view isKindOfClass:UITextView.class]) {
+            UITextView *textView = (UITextView *)view;
+            if (isSettingsAndPrivacy(textView.text)) textView.attributedText = renamedSettingsAttributed(textView.attributedText);
+        }
+        if (isSettingsAndPrivacy(view.accessibilityLabel)) view.accessibilityLabel = @"Settings";
+    });
 }
 
 %hook UINavigationItem
@@ -786,10 +813,21 @@ static void updatePlanBadge(UIView *root) {
 - (void)setText:(NSString *)text {
     text = renamedSettings(text);
     %orig(text);
+    if (![text isKindOfClass:NSString.class]) return;
     if (![text isEqualToString:@"Spotify Free"] && ![text isEqualToString:@"Taurine"] &&
         ![text isEqualToString:@"Taurus"]) return;
     if (!isDrawerBadgeLabel(self)) return;
     stylePlanBadgeLabel(self);
+}
+
+- (void)setAttributedText:(NSAttributedString *)text {
+    %orig(renamedSettingsAttributed(text));
+}
+%end
+
+%hook UIButton
+- (void)setTitle:(NSString *)title forState:(UIControlState)state {
+    %orig(renamedSettings(title), state);
 }
 %end
 
@@ -799,6 +837,7 @@ static void updatePlanBadge(UIView *root) {
     %orig;
     sg_drawerRoot = ((UIViewController *)self).view;
     updatePlanBadge(sg_drawerRoot);
+    renameSettingsIn(sg_drawerRoot);
     SGForEachView(sg_drawerRoot, ^(UIView *view) {
         if (![view isKindOfClass:UICollectionView.class] ||
             ![NSStringFromClass(view.class) containsString:@"SideDrawerListCollectionView"]) return;
@@ -815,7 +854,10 @@ static void updatePlanBadge(UIView *root) {
     if (embedded) placeEmbedded(self, embedded);
     SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
     BOOL drawerList = [NSStringFromClass(self.class) containsString:@"SideDrawerListCollectionView"];
-    if (drawerList) updatePlanBadge(self);
+    if (drawerList) {
+        updatePlanBadge(self);
+        renameSettingsIn(self);
+    }
     if (!row && drawerList)
         row = ensureDrawerRow(self);
     if (row && row.superview != self) [self addSubview:row];
