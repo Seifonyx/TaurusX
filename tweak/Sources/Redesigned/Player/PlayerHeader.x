@@ -164,6 +164,42 @@ static UILabel *contextLabelIn(UIView *host) {
     return found;
 }
 
+// The text as the label shows it: Spotify sets the context as attributed text in its own (larger, bolder) font, so
+// the label's plain text in its font measured short, and the words ran past the pill's ends. No wider than the
+// label, which truncates or scrolls a longer name.
+static CGSize shownTextSize(UILabel *label) {
+    CGSize size = [label.text sizeWithAttributes:@{NSFontAttributeName: label.font ?: [UIFont systemFontOfSize:14]}];
+    NSAttributedString *attributed = label.attributedText;
+    if (attributed.length) {
+        CGSize drawn = [attributed boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
+                                                options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                                context:nil].size;
+        size = CGSizeMake(MAX(size.width, drawn.width), MAX(size.height, drawn.height));
+    }
+    CGSize fits = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+    size = CGSizeMake(MAX(size.width, fits.width), MAX(size.height, fits.height));
+    if (label.bounds.size.width > 0) size.width = MIN(size.width, label.bounds.size.width);
+    return CGSizeMake(ceil(size.width), ceil(size.height));
+}
+
+static void fitPill(UILabel *label, UIView *box) {
+    UIView *parent = label.superview;
+    if (!parent || box.superview != parent) return;
+    CGSize text = shownTextSize(label);
+    CGFloat width = MIN(text.width + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
+    CGFloat height = MAX(kPillMinHeight, text.height + 14);
+    // Centred on the text, which a label wider than its words may not have in its middle.
+    CGRect textRect = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
+    CGFloat midX = label.textAlignment == NSTextAlignmentCenter || textRect.size.width <= 0
+        ? CGRectGetMidX(label.bounds) : CGRectGetMidX(textRect);
+    CGPoint centre = [label convertPoint:CGPointMake(midX, CGRectGetMidY(label.bounds)) toView:parent];
+    if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
+    box.center = centre;
+    box.hidden = label.hidden;
+    box.alpha = label.alpha;
+    SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
+}
+
 static void pillBehindContext(UIViewController *unit) {
     UIView *host = unit.viewIfLoaded;
     if (!host) return;
@@ -183,15 +219,30 @@ static void pillBehindContext(UIViewController *unit) {
     if (box.superview != parent) [parent insertSubview:box belowSubview:label];
     else if ([parent.subviews indexOfObject:box] > [parent.subviews indexOfObject:label]) [parent insertSubview:box belowSubview:label];
 
-    CGSize text = [label.text sizeWithAttributes:@{NSFontAttributeName: label.font ?: [UIFont systemFontOfSize:14]}];
-    CGFloat width = MIN(ceil(text.width) + 2 * kPillPadX, MAX(parent.bounds.size.width - 8, 0));
-    CGFloat height = MAX(kPillMinHeight, ceil(text.height) + 14);
-    box.bounds = CGRectMake(0, 0, width, height);
-    box.center = label.center;
-    box.hidden = label.hidden;
-    box.alpha = label.alpha;
-    SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
+    fitPill(label, box);
 }
+
+// A new context (another album or playlist) can come without the header laying out again: the pill follows the
+// label's own text and size.
+%hook UILabel
+- (void)setText:(NSString *)text {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+
+- (void)setAttributedText:(NSAttributedString *)text {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+%end
 
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
