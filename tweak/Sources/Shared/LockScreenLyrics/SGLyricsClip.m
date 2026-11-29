@@ -1533,6 +1533,38 @@ static CGImageRef newSweepLayer(CTFrameRef frame, CGSize size, CGFloat gray, CGF
     return image;
 }
 
+// A held note's halo alone: the line laid out as ever, only `range` given colour, its glow kept and cut out around
+// it (in `place`), so no other word's light comes with it.
+static CGImageRef newHeldHalo(NSString *line, CGFloat fontSize, CGRect box, NSRange range, CGRect around, CGSize size,
+                              CGRect *place) CF_RETURNS_RETAINED {
+    CTFontRef font = lineFont(fontSize);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGFloat clear[] = {1, 1, 1, 0}, white[] = {1, 1, 1, 1};
+    CGColorRef none = CGColorCreate(space, clear), lit = CGColorCreate(space, white);
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:line attributes:@{
+        (id)kCTFontAttributeName: (__bridge id)font,
+        (id)kCTForegroundColorAttributeName: (__bridge id)none,
+    }];
+    [attr addAttribute:(id)kCTForegroundColorAttributeName value:(__bridge id)lit range:range];
+    CGColorRelease(none);
+    CGColorRelease(lit);
+    CGColorSpaceRelease(space);
+    CFRelease(font);
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr);
+    CGPathRef path = CGPathCreateWithRect(box, NULL);
+    CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, NULL);
+    CGPathRelease(path);
+    CFRelease(setter);
+    CGImageRef halo = newSweepLayer(frame, size, 1, 1, fontSize * kHeldGlowBlur, YES);
+    CFRelease(frame);
+    if (!halo) return NULL;
+    CGRect cut = CGRectIntegral(CGRectIntersection(CGRectInset(around, -fontSize * 1.2, -fontSize * 1.2), (CGRect){CGPointZero, size}));
+    *place = cut;
+    CGImageRef piece = CGImageCreateWithImageInRect(halo, CGRectMake(cut.origin.x, size.height - CGRectGetMaxY(cut), cut.size.width, cut.size.height));
+    CGImageRelease(halo);
+    return piece;
+}
+
 static double smooth(double u) {
     u = MIN(MAX(u, 0.0), 1.0);
     return u * u * (3.0 - 2.0 * u);
@@ -1546,7 +1578,10 @@ typedef struct {
     CTLineRef line;
     CGFloat left;               // where the row's text starts
     CGRect slice;               // its place: the row's band, from its first character to its last
+    int halo;                   // its held note's halo, drawn with the piece the word starts in; -1 for none
 } SweepPiece;
+
+enum { kSweepMostHalos = 4 };
 
 static CGFloat xAt(SweepPiece p, double index) {
     CFIndex whole = (CFIndex)floor(index);
@@ -1596,7 +1631,6 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     CTFrameRef dimLayout = sweepFrame(spec.line, fontSize, kSweepDim, plan.lineBox);
     CGImageRef dimImage = newSweepLayer(dimLayout, size, 0, kShadowAlpha * 0.8, fontSize * kShadowBlur, NO);
     CGImageRef litImage = newSweepLayer(layout, size, 1, 0.4, fontSize * kSweepGlow, NO);
-    CGImageRef glowImage = newSweepLayer(layout, size, 1, 1, fontSize * kHeldGlowBlur, YES);
 
     // The rows, each a band across the box from its line's top to its bottom, reaching halfway to the rows beside
     // it and no further (or the row being sung lit the tops of the next row's letters); the outer edges get room for
@@ -1637,7 +1671,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             SweepPiece p = {
                 .from = a, .to = b, .start = words[w].start, .end = words[w].end,
                 .wordFrom = words[w].location, .wordTo = words[w].location + words[w].length,
-                .line = line, .left = plan.lineBox.origin.x + origins[r].x,
+                .line = line, .left = plan.lineBox.origin.x + origins[r].x, .halo = -1,
             };
             // A row's first and last pieces reach out to the box's edges, for letters that overhang.
             CGFloat x0 = a == range.location ? 0 : xAt(p, (double)a);
@@ -1647,6 +1681,19 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         }
     }
     free(bands);
+    // The held notes' halos, the first few of them.
+    CGImageRef halos[kSweepMostHalos] = {NULL};
+    CGRect haloPlaces[kSweepMostHalos];
+    int haloCount = 0;
+    for (NSUInteger k = 0; k < pieceCount && haloCount < kSweepMostHalos; k++) {
+        SweepPiece *p = &pieces[k];
+        if (p->end - p->start < kHeldNote || (CFIndex)p->wordFrom < p->from || (CFIndex)p->wordFrom >= p->to) continue;
+        CFIndex to = MIN((CFIndex)p->wordTo, p->to);
+        CGRect word = CGRectMake(xAt(*p, (double)p->wordFrom), p->slice.origin.y, xAt(*p, (double)to) - xAt(*p, (double)p->wordFrom), p->slice.size.height);
+        halos[haloCount] = newHeldHalo(spec.line, fontSize, plan.lineBox, NSMakeRange(p->wordFrom, (NSUInteger)(to - (CFIndex)p->wordFrom)),
+                                       word, size, &haloPlaces[haloCount]);
+        if (halos[haloCount]) p->halo = haloCount++;
+    }
 
     double start = MAX(0.0, spec.elapsedInLine);
     double lastEnd = sungDur;
@@ -1665,7 +1712,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
     CMVideoFormatDescriptionRef format = NULL;
     AVAssetWriterInput *input = nil;
-    BOOL ok = writer && paint && dimImage && litImage && glowImage && layout && dimLayout
+    BOOL ok = writer && paint && dimImage && litImage && layout && dimLayout
         && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) == noErr;
     if (ok) {
         input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil sourceFormatHint:format];
@@ -1723,12 +1770,11 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                     CGContextScaleCTM(paint, swell, swell);
                     CGContextTranslateCTM(paint, -cx, -cy);
                 }
-                if (held > 0.01) {
-                    // The held note's halo, let out a little past its slice: it is only light, no letters.
+                if (held > 0.01 && p.halo >= 0) {
+                    // The held note's own halo, under its letters: only light, so it needs no clip.
                     CGContextSaveGState(paint);
-                    CGContextClipToRect(paint, CGRectInset(p.slice, -fontSize * 0.6, -fontSize * 0.3));
                     CGContextSetAlpha(paint, kHeldGlow * (CGFloat)held);
-                    CGContextDrawImage(paint, bounds, glowImage);
+                    CGContextDrawImage(paint, haloPlaces[p.halo], halos[p.halo]);
                     CGContextRestoreGState(paint);
                 }
                 CGContextClipToRect(paint, p.slice);
@@ -1775,7 +1821,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     if (paint) CGContextRelease(paint);
     CGImageRelease(dimImage);
     CGImageRelease(litImage);
-    CGImageRelease(glowImage);
+    for (int h = 0; h < haloCount; h++) CGImageRelease(halos[h]);
     free(pieces);
     free(origins);
     if (layout) CFRelease(layout);
