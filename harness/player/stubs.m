@@ -131,3 +131,9 @@ void SGKaraokeSeek(NSInteger ms) {
     sg_started = CACurrentMediaTime();
 }
 void SGRHarnessPlayFrom(NSInteger ms) { SGKaraokeSeek(ms); }
+
+#pragma mark - Shared/Player/SpeedPitchMenu.x, Redesigned/Player/PlayerMenu.x
+
+// PlayerHeader.x hands the more button to the menus; the harness opens none.
+void SGPlayerMenuWatchMoreButton(UIView *button) {}
+void SGRPlayerMenuWatchMoreButton(UIView *button) {}

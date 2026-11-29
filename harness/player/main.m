@@ -9,6 +9,9 @@
 //     scroll   the list moved up and down in code; the log says whether it stayed at its top
 //     artwork  issue #58: tracks change while the covers on screen and the picture server lag behind,
 //              checked by colour at the end of each step; the log says PASS or FAIL
+//     header   the glass pill behind the playlist name (PlayerHeader.x): the name changes, fades, grows long
+//              and is scaled, and each step checks the pill is round at both ends, centred on the words and
+//              wider than them; the log says PASS or FAIL
 // HARNESS_VOLUME=0 leaves out the volume row the phone has (trees/clean/player/01.txt has none).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -146,6 +149,9 @@ static NSString *colorName(UIImage *image) {
 
 @interface _TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit : UIViewController @end
 @implementation _TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit @end
+
+@interface _TtC20NowPlaying_ModesImpl18HeaderElementsUnit : UIViewController @end
+@implementation _TtC20NowPlaying_ModesImpl18HeaderElementsUnit @end
 
 @interface _TtC20NowPlaying_ModesImpl18FooterElementsUnit : UIViewController @end
 @implementation _TtC20NowPlaying_ModesImpl18FooterElementsUnit @end
@@ -303,6 +309,8 @@ static void loadLyrics(void) {
     NSArray<UIViewController *> *_units;
     UIImageView *_cover, *_barCover;
     UIViewController *_bar;
+    UIView *_nameClip;
+    UILabel *_name;
     UICollectionView *_covers;
     UIScrollView *_list;
     NSUInteger _failures, _checks;
@@ -375,6 +383,16 @@ static void loadLyrics(void) {
     UIView *header = box(host, UIStackView.class, CGRectMake(0, headerTop, W, headerHeight), nil);
     glyphButton(header, CGRectMake(12, 0, 48, 48), @"chevron.down", @"now-playing-minimize-button");
     glyphButton(header, CGRectMake(W - 60, 0, 48, 48), @"ellipsis", @"Context menu");
+    // The playlist name between them, as Spotify has it: a label in a marquee box sized to the words that clips
+    // what is drawn past it, the words centred on the screen.
+    UIView *nameSlot = box(header, UIView.class, CGRectMake(60, 0, W - 120, headerHeight), nil);
+    _nameClip = box(nameSlot, UIView.class, CGRectZero, nil);
+    _nameClip.clipsToBounds = YES;
+    _name = [UILabel new];
+    _name.textAlignment = NSTextAlignmentCenter;
+    _name.textColor = UIColor.whiteColor;
+    [_nameClip addSubview:_name];
+    [self name:@"Melancholies"];
 
     // the bottom stack: information, duration, controls, volume, footer
     UIView *bottom = box(host, UIStackView.class, CGRectMake(0, bottomTop, W, bottomHeight), @"npv.bottomStackView");
@@ -460,7 +478,9 @@ static void loadLyrics(void) {
     playback.view = controls;
     UIViewController *player = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
     player.view = host;
-    _units = @[info, duration, floating, playback, footer, scrollUnit, background, player];
+    UIViewController *headerUnit = [_TtC20NowPlaying_ModesImpl18HeaderElementsUnit new];
+    headerUnit.view = header;
+    _units = @[headerUnit, info, duration, floating, playback, footer, scrollUnit, background, player];
     _covers = covers;
     [self start];
     [self layOut];
@@ -481,7 +501,8 @@ static void loadLyrics(void) {
         NSLog(@"[harness] hit on the title: %@", NSStringFromClass([self.window hitTest:onTitle withEvent:nil].class));
         NSLog(@"[harness] hit on the lines: %@", NSStringFromClass([self.window hitTest:onLines withEvent:nil].class));
     });
-    if ([scenario() isEqualToString:@"artwork"]) [self runArtworkChecks];
+    if ([scenario() isEqualToString:@"header"]) [self runHeaderChecks];
+    else if ([scenario() isEqualToString:@"artwork"]) [self runArtworkChecks];
     else if ([scenario() isEqualToString:@"look"]) [self runLook];
     else if ([scenario() isEqualToString:@"scroll"]) [self runScrollChecks];
     // Opened, closed and opened again, so a screenshot can be taken of each state and of the move itself.
@@ -590,6 +611,99 @@ static void after(NSTimeInterval seconds, dispatch_block_t block) {
     after(15, ^{
         NSLog(@"[harness] artwork checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures), (unsigned long)self->_checks,
               self->_failures ? @"FAIL" : @"PASS");
+    });
+}
+
+#pragma mark - the header's name and its pill
+
+// A new name the way Spotify sets one: attributed text in its own bold font, then the marquee box and the
+// label sized to the words again (no wider than the room between the buttons), with nothing laid out.
+- (void)name:(NSString *)text {
+    UIFont *font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    _name.attributedText = [[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor}];
+    UIView *slot = _nameClip.superview;
+    CGSize words = [_name.attributedText size];
+    CGFloat width = MIN(MAX(ceil(words.width) + 4, 64), slot.bounds.size.width);
+    CGFloat height = ceil(words.height) + 4;
+    _nameClip.frame = CGRectMake(round((slot.bounds.size.width - width) / 2), round((slot.bounds.size.height - height) / 2), width, height);
+    _name.bounds = CGRectMake(0, 0, width, height);
+    _name.center = CGPointMake(width / 2, height / 2);
+}
+
+static UIView *pillIn(UIView *header) {
+    UIView *found = nil;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:header];
+    while (queue.count && !found) {
+        UIView *v = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if (v.class == UIView.class && !v.userInteractionEnabled && v.accessibilityElementsHidden
+            && [v.subviews.firstObject isKindOfClass:UIVisualEffectView.class]) found = v;
+        [queue addObjectsFromArray:v.subviews];
+    }
+    return found;
+}
+
+- (void)checkPill:(NSString *)step {
+    UIView *header = _nameClip.superview.superview;
+    UIView *box = pillIn(header);
+    UIView *glass = box.subviews.firstObject;
+    CGSize words = [_name.attributedText size];
+    CGRect inLabel = CGRectMake(CGRectGetMidX(_name.bounds) - words.width / 2, CGRectGetMidY(_name.bounds) - words.height / 2,
+                                words.width, words.height);
+    CGRect text = [_name convertRect:inLabel toView:nil];
+    CGRect pill = glass ? [glass convertRect:glass.bounds toView:nil] : CGRectNull;
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    if (!glass || !box.window) [wrong addObject:@"no pill"];
+    else {
+        CGFloat alpha = 1;
+        BOOL hidden = NO;
+        for (UIView *v = glass; v; v = v.superview) { alpha *= v.alpha; hidden = hidden || v.hidden; }
+        if (hidden || alpha < 0.5) [wrong addObject:[NSString stringWithFormat:@"not shown (alpha %.2f)", alpha]];
+        CGFloat off = CGRectGetMidX(pill) - CGRectGetMidX(text);
+        if (fabs(off) > 1.5) [wrong addObject:[NSString stringWithFormat:@"%.1f pt off the words' middle", off]];
+        if (fabs(CGRectGetMidY(pill) - CGRectGetMidY(text)) > 1.5) [wrong addObject:@"not level with the words"];
+        if (pill.size.width < MIN(text.size.width + 20, self.window.bounds.size.width - 120)) [wrong addObject:@"narrower than the words"];
+        // Round at both ends: nothing above the glass clips or masks it to a box it does not fit in.
+        for (UIView *v = glass.superview; v && v != self.window; v = v.superview) {
+            if (!(v.clipsToBounds || v.layer.masksToBounds || v.layer.mask)) continue;
+            CGRect inV = [glass convertRect:glass.bounds toView:v];
+            if (!CGRectContainsRect(CGRectInset(v.bounds, -0.5, -0.5), inV)) {
+                [wrong addObject:[NSString stringWithFormat:@"cut flat by a %@ %@ (pill %@)", NSStringFromClass(v.class),
+                                  NSStringFromCGRect([v convertRect:v.bounds toView:nil]), NSStringFromCGRect(pill)]];
+                break;
+            }
+        }
+    }
+    _checks++;
+    if (wrong.count) _failures++;
+    NSLog(@"[harness] check %@: \"%@\" words %@, pill %@ -- %@", step, _name.text, NSStringFromCGRect(text),
+          NSStringFromCGRect(pill), wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
+}
+
+// The pill behind the playlist name (0.60.6.11 to .16 on the phone: cut flat at one end and off the name).
+- (void)runHeaderChecks {
+    after(1.5, ^{ [self checkPill:@"1 first name"]; });
+    // A shorter name, faded out and in by Spotify around the change.
+    after(2.0, ^{
+        [UIView animateWithDuration:0.25 animations:^{ self->_name.alpha = 0; } completion:^(BOOL done) {
+            [self name:@"English"];
+            [UIView animateWithDuration:0.25 animations:^{ self->_name.alpha = 1; }];
+        }];
+    });
+    after(3.2, ^{ [self checkPill:@"2 shorter name, faded"]; });
+    // A name longer than the room between the buttons, set inside an animation.
+    after(3.5, ^{ [UIView animateWithDuration:0.3 animations:^{ [self name:@"Late Night Drives and Early Morning Coffee"]; }]; });
+    after(4.7, ^{ [self checkPill:@"3 long name"]; });
+    // Spotify scales the name up with a transform its bounds do not show.
+    after(5.0, ^{
+        [self name:@"Melancholies"];
+        self->_name.transform = CGAffineTransformMakeScale(1.12, 1.12);
+    });
+    after(6.2, ^{ [self checkPill:@"4 scaled name"]; });
+    after(6.5, ^{
+        NSLog(@"[harness] header checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures),
+              (unsigned long)self->_checks, self->_failures ? @"FAIL" : @"PASS");
     });
 }
 
