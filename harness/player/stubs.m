@@ -88,7 +88,7 @@ void SGRPlayerMotionSetLyricsBlurEnabled(BOOL enabled) {
     if (enabled) [preferences removeObjectForKey:track];
     else preferences[track] = @NO;
     [defaults setObject:preferences forKey:kHarnessLyricsBlurByTrackKey];
-    SGRPlayerLyricsBlurControlRefresh();
+    // (the blur control this once refreshed is gone from the player)
 }
 
 void SGRPlayerVanish(UIView *view) {
@@ -137,3 +137,17 @@ void SGRHarnessPlayFrom(NSInteger ms) { SGKaraokeSeek(ms); }
 // PlayerHeader.x hands the more button to the menus; the harness opens none.
 void SGPlayerMenuWatchMoreButton(UIView *button) {}
 void SGRPlayerMenuWatchMoreButton(UIView *button) {}
+
+#pragma mark - Cydia Substrate
+
+// No Substrate on the simulator: the one call the compiled hooks make, done with the runtime.
+#import <objc/runtime.h>
+void MSHookMessageEx(Class cls, SEL selector, IMP replacement, IMP *original) {
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return;
+    IMP old = method_getImplementation(method);
+    if (!class_addMethod(cls, selector, replacement, method_getTypeEncoding(method))) {
+        old = method_setImplementation(method, replacement);
+    }
+    if (original) *original = old;
+}
