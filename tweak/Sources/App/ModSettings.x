@@ -26,6 +26,7 @@
 #import "Shared/Downloads/Downloads.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "App/About/About.h"
+#import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Pages.h"
 
 static const CGFloat kRowHeight = 56;
@@ -38,91 +39,241 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     return SGWithSymbol(SGPageRow(title, page), symbol);
 }
 
-// How long the wordmark takes to carry its spectrum all the way round, matching the glow switch's turn.
-static const double kRainbowSpinSeconds = 4;
+// TaurusX's home: its name, a card with the version and the update state (Check, or Install when GitHub has a
+// newer TaurusX), search over every page, four pages a tap away as cards, then the pages grouped by what they
+// are for. Search narrows the list below and folds the cards away while there is a query.
+@interface SGQuickCard : UIControl
+@property (nonatomic, strong) SGModRow *row;
+- (void)refresh;
+@end
 
-static UIColor *SGRainbowTextColor(CGFloat width, CGFloat height, double phase) {
-    width = MAX(1, width);
-    height = MAX(1, height);
-    NSArray<UIColor *> *stops = SGGlowRainbowColors();
-    NSUInteger count = stops.count;
-    if (count < 2) return UIColor.whiteColor;
-    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:count];
-    for (UIColor *stop in stops) [colors addObject:(id)stop.CGColor];
-    CGFloat *locations = malloc(sizeof(CGFloat) * count);
-    for (NSUInteger i = 0; i < count; i++) locations[i] = (CGFloat)i / (CGFloat)(count - 1);
-    CGFloat offset = (CGFloat)phase * width;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width, height)];
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
-        CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(-offset, 0), CGPointMake(width - offset, 0), 0);
-        CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(width - offset, 0), CGPointMake(2 * width - offset, 0), 0);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    }];
-    free(locations);
-    return [UIColor colorWithPatternImage:image];
+@implementation SGQuickCard {
+    UIImageView *_icon;
+    UILabel *_title, *_status;
 }
 
+- (instancetype)initWithRow:(SGModRow *)row {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    _row = row;
+    self.backgroundColor = SGCardBackground();
+    self.layer.cornerRadius = 16;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.06].CGColor;
+    _icon = [[UIImageView alloc] initWithImage:SGTileImage(row.symbol)];
+    _title = [UILabel new];
+    _title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _title.textColor = UIColor.whiteColor;
+    _title.text = row.title;
+    _status = [UILabel new];
+    _status.font = SGSubtitleFont();
+    _status.textColor = SGGrey();
+    for (UIView *view in @[_icon, _title, _status]) {
+        view.userInteractionEnabled = NO;
+        [self addSubview:view];
+    }
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    [self refresh];
+    return self;
+}
+
+- (void)refresh {
+    _status.text = self.row.value ? self.row.value() : @"";
+    self.accessibilityLabel = _status.text.length ? [NSString stringWithFormat:@"%@, %@", self.row.title, _status.text] : self.row.title;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width;
+    _icon.frame = CGRectMake(14, 14, 24, 24);
+    _title.frame = CGRectMake(14, self.bounds.size.height - 56, width - 28, 20);
+    _status.frame = CGRectMake(14, self.bounds.size.height - 33, width - 28, 18);
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    [UIView animateWithDuration:0.12 animations:^{ self.alpha = highlighted ? 0.6 : 1; }];
+}
+@end
+
+// The version card: the TaurusX mark, the version and what the update check said, and its one button.
+@interface SGVersionCard : UIView
+@property (nonatomic, copy) void (^onButton)(void);
+- (void)refreshChecking:(BOOL)checking;
+@end
+
+@implementation SGVersionCard {
+    UIView *_mark;
+    UILabel *_name, *_status;
+    UIButton *_button;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.backgroundColor = SGCardBackground();
+    self.layer.cornerRadius = 18;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.06].CGColor;
+    _mark = [UIView new];
+    _mark.layer.cornerRadius = 13;
+    _mark.layer.cornerCurve = kCACornerCurveContinuous;
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.quarternote.3"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]]];
+    glyph.tag = 1;
+    glyph.contentMode = UIViewContentModeCenter;
+    [_mark addSubview:glyph];
+    _name = [UILabel new];
+    _name.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    _name.textColor = UIColor.whiteColor;
+    _name.text = [@"TaurusX " stringByAppendingString:@(SG_VERSION)];
+    _status = [UILabel new];
+    _status.font = SGSubtitleFont();
+    _button = [UIButton buttonWithType:UIButtonTypeSystem];
+    _button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    _button.layer.cornerRadius = 16;
+    [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
+    for (UIView *view in @[_mark, _name, _status, _button]) [self addSubview:view];
+    [self refreshChecking:NO];
+    return self;
+}
+
+- (void)tapped {
+    if (self.onButton) self.onButton();
+}
+
+- (void)refreshChecking:(BOOL)checking {
+    UIColor *accent = SGGreen();
+    _mark.backgroundColor = accent;
+    ((UIImageView *)[_mark viewWithTag:1]).tintColor = SGOnAccent();
+    NSString *newer = SGUpdateVersion();
+    if (newer) {
+        _status.text = [NSString stringWithFormat:@"TaurusX %@ is available", newer];
+        _status.textColor = accent;
+        [_button setTitle:@"Install" forState:UIControlStateNormal];
+        [_button setTitleColor:SGOnAccent() forState:UIControlStateNormal];
+        _button.backgroundColor = accent;
+    } else {
+        _status.text = checking ? @"Checking for updates…" : @"Up to date";
+        _status.textColor = SGGrey();
+        [_button setTitle:@"Check" forState:UIControlStateNormal];
+        [_button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        _button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    }
+    _button.enabled = !checking;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
+    _mark.frame = CGRectMake(14, (height - 52) / 2, 52, 52);
+    [_mark viewWithTag:1].frame = _mark.bounds;
+    CGFloat buttonWidth = MAX(72, ceil([_button.titleLabel sizeThatFits:CGSizeMake(200, 32)].width) + 28);
+    _button.frame = CGRectMake(width - 14 - buttonWidth, (height - 32) / 2, buttonWidth, 32);
+    CGFloat textX = 80, textWidth = CGRectGetMinX(_button.frame) - 10 - textX;
+    _name.frame = CGRectMake(textX, height / 2 - 22, textWidth, 22);
+    _status.frame = CGRectMake(textX, height / 2 + 2, textWidth, 18);
+}
+@end
+
 @interface SGTaurusSettingsPage : SGModPage <UITextFieldDelegate>
-- (instancetype)initWithSections:(NSArray<SGModSection *> *)sections;
+- (instancetype)initWithSections:(NSArray<SGModSection *> *)sections quick:(NSArray<SGModRow *> *)quick;
 @end
 
 @implementation SGTaurusSettingsPage {
     NSArray<SGModSection *> *_allSections;
     NSArray<SGModSection *> *_indexedChildSections;
+    NSArray<SGModRow *> *_quickRows;
     UIView *_masthead;
-    UILabel *_mastheadTitle, *_mastheadByline, *_compactTitle;
+    UILabel *_mastheadTitle, *_compactTitle;
+    SGVersionCard *_versionCard;
+    NSArray<SGQuickCard *> *_quickCards;
     UISearchTextField *_searchField;
-    BOOL _compactTitleVisible;
-    CADisplayLink *_rainbowLink;
-    CFTimeInterval _rainbowLast;
-    double _rainbowPhase;
+    BOOL _compactTitleVisible, _searching, _checking;
 }
 
-- (instancetype)initWithSections:(NSArray<SGModSection *> *)sections {
-    if (!(self = [super initWithTitle:@"taurus" intro:nil sections:sections footer:@"Contributor: @Pulse-Ice (EeveeImmersive)\nBug fixes: @darkit"])) return nil;
+- (instancetype)initWithSections:(NSArray<SGModSection *> *)sections quick:(NSArray<SGModRow *> *)quick {
+    if (!(self = [super initWithTitle:@"TaurusX" intro:nil sections:sections
+                               footer:@"TaurusX, built on Taurus by samj, natasha and arnaupq.\nContributor: @Pulse-Ice (EeveeImmersive) · Bug fixes: @darkit"])) return nil;
     _allSections = [sections copy];
+    _quickRows = [quick copy];
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    _masthead = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 168)];
-    _masthead.backgroundColor = SGPageBackground();
+    _masthead = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 400)];
+    _masthead.backgroundColor = UIColor.clearColor;
     _masthead.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _mastheadTitle = [UILabel new];
-    _mastheadTitle.text = @"taurus";
-    _mastheadTitle.font = [UIFont systemFontOfSize:36 weight:UIFontWeightBold];
-    _mastheadTitle.textAlignment = NSTextAlignmentRight;
-    [_mastheadTitle sizeToFit];
-    _mastheadTitle.textColor = SGRainbowTextColor(_mastheadTitle.bounds.size.width, _mastheadTitle.bounds.size.height, 0);
-    _mastheadByline = [UILabel new];
-    _mastheadByline.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    _mastheadByline.textColor = [UIColor colorWithWhite:1 alpha:0.72];
-    _mastheadByline.textAlignment = NSTextAlignmentRight;
+    _mastheadTitle.text = @"TaurusX";
+    _mastheadTitle.font = [UIFont systemFontOfSize:34 weight:UIFontWeightHeavy];
+    _mastheadTitle.textColor = UIColor.whiteColor;
+    _mastheadTitle.accessibilityTraits = UIAccessibilityTraitHeader;
+    _versionCard = [SGVersionCard new];
+    __weak SGTaurusSettingsPage *weakSelf = self;
+    _versionCard.onButton = ^{ [weakSelf versionButton]; };
     _searchField = [[UISearchTextField alloc] initWithFrame:CGRectZero];
     _searchField.placeholder = @"Search settings";
     _searchField.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _searchField.returnKeyType = UIReturnKeyDone;
     _searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _searchField.font = [UIFont systemFontOfSize:16];
     _searchField.delegate = self;
     [_searchField addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
-    [_masthead addSubview:_mastheadTitle];
-    [_masthead addSubview:_mastheadByline];
-    [_masthead addSubview:_searchField];
+    NSMutableArray<SGQuickCard *> *cards = [NSMutableArray array];
+    for (SGModRow *row in _quickRows) {
+        SGQuickCard *card = [[SGQuickCard alloc] initWithRow:row];
+        [card addTarget:self action:@selector(openQuick:) forControlEvents:UIControlEventTouchUpInside];
+        [cards addObject:card];
+        [_masthead addSubview:card];
+    }
+    _quickCards = cards;
+    for (UIView *view in @[_mastheadTitle, _versionCard, _searchField]) [_masthead addSubview:view];
     self.tableView.tableHeaderView = _masthead;
 
     _compactTitle = [UILabel new];
-    _compactTitle.text = @"taurus";
+    _compactTitle.text = @"TaurusX";
     _compactTitle.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    _compactTitle.textColor = UIColor.whiteColor;
     [_compactTitle sizeToFit];
-    _compactTitle.textColor = SGRainbowTextColor(_compactTitle.bounds.size.width, _compactTitle.bounds.size.height, 0);
     _compactTitle.alpha = 0;
-    _compactTitle.isAccessibilityElement = YES;
     _compactTitle.accessibilityElementsHidden = YES;
     self.navigationItem.titleView = _compactTitle;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateChecked)
+                                               name:SGUpdateCheckedNotification object:nil];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:SGUpdateCheckedNotification object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    for (SGQuickCard *card in _quickCards) [card refresh];
+    [_versionCard refreshChecking:_checking];
+}
+
+- (void)updateChecked {
+    _checking = NO;
+    [_versionCard refreshChecking:NO];
+}
+
+- (void)versionButton {
+    if (SGUpdateVersion()) {
+        SGUpdateInstall();
+        return;
+    }
+    _checking = YES;
+    [_versionCard refreshChecking:YES];
+    SGCheckForUpdate();
+}
+
+- (void)openQuick:(SGQuickCard *)card {
+    if (card.row.page) SGShowPage(self, card.row.page());
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -164,7 +315,16 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
 
 - (void)searchChanged:(UITextField *)field {
     NSString *query = [field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!query.length) {
+    BOOL searching = query.length > 0;
+    if (searching != _searching) {
+        _searching = searching;
+        [UIView animateWithDuration:0.2 animations:^{
+            for (UIView *view in self->_quickCards) view.alpha = searching ? 0 : 1;
+            self->_versionCard.alpha = searching ? 0 : 1;
+        }];
+        [self.view setNeedsLayout];
+    }
+    if (!searching) {
         [self setSections:_allSections];
         return;
     }
@@ -193,68 +353,32 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
     [self setSections:results];
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    NSArray<NSString *> *bylines = @[
-        @"by natasha, samj, and arnaupq.", @"by natasha, arnaupq, and samj.",
-        @"by samj, natasha, and arnaupq.", @"by samj, arnaupq, and natasha.",
-        @"by arnaupq, natasha, and samj.", @"by arnaupq, samj, and natasha.",
-    ];
-    _mastheadByline.text = bylines[arc4random_uniform((uint32_t)bylines.count)];
-    [self startRainbow];
-}
-
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    [self stopRainbow];
-}
-
-- (void)startRainbow {
-    if (_rainbowLink) return;
-    _rainbowLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(rainbowTick:)];
-    _rainbowLink.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
-    [_rainbowLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)stopRainbow {
-    [_rainbowLink invalidate];
-    _rainbowLink = nil;
-    _rainbowLast = 0;
-}
-
-- (void)rainbowTick:(CADisplayLink *)link {
-    CFTimeInterval step = _rainbowLast > 0 ? MIN(link.timestamp - _rainbowLast, 0.1) : 0;
-    _rainbowLast = link.timestamp;
-    _rainbowPhase += step / kRainbowSpinSeconds;
-    _rainbowPhase -= floor(_rainbowPhase);
-    [self applyRainbow];
-}
-
-- (void)applyRainbow {
-    CGSize compact = _compactTitle.bounds.size;
-    if (_compactTitleVisible) {
-        if (compact.width >= 1)
-            _compactTitle.textColor = SGRainbowTextColor(compact.width, compact.height, _rainbowPhase);
-        return;
-    }
-    CGSize title = _mastheadTitle.bounds.size;
-    if (title.width >= 1)
-        _mastheadTitle.textColor = SGRainbowTextColor(title.width, title.height, _rainbowPhase);
-}
-
+// Title, version card, search, then the cards two to a row; while searching only the title and the field.
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = self.tableView.bounds.size.width;
-    if (width > 0) {
-        BOOL sizeChanged = _masthead.bounds.size.width != width || _masthead.bounds.size.height != 168;
-        _masthead.frame = CGRectMake(0, 0, width, 168);
-        if (sizeChanged || self.tableView.tableHeaderView != _masthead) self.tableView.tableHeaderView = _masthead;
-        _masthead.backgroundColor = UIColor.blackColor;
-        _mastheadByline.textColor = UIColor.whiteColor;
-        CGSize title = _mastheadTitle.bounds.size;
-        _mastheadTitle.frame = CGRectMake(MAX(16, width - 16 - title.width), 24 + (48 - title.height) / 2, title.width, title.height);
-        _mastheadByline.frame = CGRectMake(16, 72, MAX(0, width - 32), 24);
-        _searchField.frame = CGRectMake(16, 110, MAX(0, width - 32), 38);
+    if (width <= 0) return;
+    CGFloat side = 16, y = 4;
+    _mastheadTitle.frame = CGRectMake(side + 4, y, width - 2 * side, 41);
+    y += 41 + 14;
+    if (!_searching) {
+        _versionCard.frame = CGRectMake(side, y, width - 2 * side, 80);
+        y += 80 + 16;
+    }
+    _searchField.frame = CGRectMake(side, y, width - 2 * side, 40);
+    y += 40 + 16;
+    if (!_searching && _quickCards.count) {
+        CGFloat gap = 10, cardWidth = floor((width - 2 * side - gap) / 2), cardHeight = 96;
+        for (NSUInteger i = 0; i < _quickCards.count; i++) {
+            NSUInteger column = i % 2, line = i / 2;
+            _quickCards[i].frame = CGRectMake(side + column * (cardWidth + gap), y + line * (cardHeight + gap), cardWidth, cardHeight);
+        }
+        NSUInteger lines = (_quickCards.count + 1) / 2;
+        y += lines * cardHeight + (lines - 1) * gap + 4;
+    }
+    if (_masthead.bounds.size.width != width || _masthead.bounds.size.height != y) {
+        _masthead.frame = CGRectMake(0, 0, width, y);
+        self.tableView.tableHeaderView = _masthead;
     }
     [self updateCompactTitleForScrollView:self.tableView];
 }
@@ -265,23 +389,18 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
 
 - (void)updateCompactTitleForScrollView:(UIScrollView *)scrollView {
     CGFloat scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top;
-    BOOL show = scrolled >= CGRectGetHeight(_masthead.bounds);
+    BOOL show = scrolled >= CGRectGetMaxY(_mastheadTitle.frame);
     if (show == _compactTitleVisible) return;
     _compactTitleVisible = show;
-    if (show) {
-        _compactTitle.accessibilityElementsHidden = NO;
-        [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = 1; }];
-    } else {
-        _compactTitle.accessibilityElementsHidden = YES;
-        [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = 0; }];
-    }
+    _compactTitle.accessibilityElementsHidden = !show;
+    [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = show ? 1 : 0; }];
 }
 
 @end
 
 static UIViewController *miscSettingsPage(void) {
     SGModRow *hideSigning = SGHideRow(@"Hide the lock screen alert", @"Hide the notice that this build cannot be opened from the lock screen", SGKeyHideSigningWarning);
-    SGModRow *hideDiscord = SGHideRow(@"Hide the Discord banner", @"Hide the row here that advertises the Discord server", SGKeyHideDiscordBanner);
+    SGModRow *hideDiscord = SGHideRow(@"Hide the Discord row", @"Hide the Discord row at the bottom of the TaurusX page", SGKeyHideDiscordBanner);
     SGModSection *banners = SGSection(nil, @[
         SGWithSymbol(hideSigning, @"lock.slash"),
         SGWithSymbol(hideDiscord, @"bubble.left.and.bubble.right"),
@@ -294,27 +413,11 @@ static UIViewController *modSettingsPage(void) {
     SGCheckForUpdate();
     NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
     SGModRow *signing = SGSigningWarningRow();
-    if (signing) signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
-    NSMutableArray<SGModRow *> *topRows = [NSMutableArray array];
-    SGModRow *update = SGActionRow(@"TaurusX update available", @"Tap to download and install it", ^{
-        SGUpdateInstall();
-    });
-    update.symbol = @"arrow.down.circle.fill";
-    update.color = SGGreen();
-    update.visible = ^BOOL { return SGUpdateVersion() != nil; };
-    update.refreshOn = SGUpdateCheckedNotification;
-    [topRows addObject:update];
-    SGModRow *discord = SGLinkRow(@"Join the Discord", @"Release pings, help and previews", SGDiscordURL);
-    discord.image = SGDiscordIcon();
-    discord.color = SGDiscordColor();
-    discord.visible = ^BOOL { return !SGFlag(SGKeyHideDiscordBanner, NO); };
-    [topRows addObject:discord];
-    if (signing) [topRows addObject:signing];
-    [sections addObject:SGSection(nil, topRows)];
-    SGModRow *mod = pageRow(@"Mod", @"info.circle", ^UIViewController *{ return SGAboutPage(); });
-    mod.value = ^NSString *{ return @(SG_VERSION); };
-    // The audio effects work on the sound, so both looks have them, with what they are doing beside the chevron.
-    SGModRow *audioEffects = pageRow(@"Audio effects", @"slider.vertical.3", ^UIViewController *{ return SGDSPSettingsPage(); });
+    if (signing) {
+        signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
+        [sections addObject:SGSection(nil, @[signing])];
+    }
+    SGModRow *audioEffects = pageRow(@"Audio effects", @"slider.horizontal.3", ^UIViewController *{ return SGDSPSettingsPage(); });
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
     SGModRow *downloads = pageRow(@"Downloads", @"arrow.down.circle", ^UIViewController *{ return SGDownloadsSettingsPage(); });
     downloads.value = ^NSString *{ return SGDownloadsRowSummary(); };
@@ -322,65 +425,87 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *ambient = pageRow(@"Ambient", @"cloud.rain", ^UIViewController *{ return SGAmbientSettingsPage(); });
     ambient.value = ^NSString *{ return SGAmbientSummary(); };
     ambient.refreshOn = SGAmbientDidChangeNotification;
-    // Web Jam also lives under Premium, ads & privacy → Jam; the root row makes the browser queue findable.
     SGModRow *autoMix = pageRow(@"AutoMix", @"waveform.path", ^UIViewController *{ return SGAutoMixSettingsPage(); });
     autoMix.value = ^NSString *{ return SGFlag(SGKeyAutoMix, NO) ? SGAutoMixStatus() : @"Off"; };
     autoMix.refreshOn = SGAutoMixStatusDidChangeNotification;
+    // Web Jam also lives under Premium, ads & privacy → Jam; this row makes the browser queue findable.
     SGModRow *webJam = pageRow(@"Web Jam", @"globe", ^UIViewController *{ return SGWebJamPage(); });
     webJam.value = ^NSString *{ return SGWebJamStatus(); };
     webJam.refreshOn = SGWebJamDidChangeNotification;
-    NSMutableArray<SGModRow *> *parts = [NSMutableArray arrayWithArray:@[
+    SGModRow *lockScreen = pageRow(@"Lock Screen", @"lock.iphone", ^UIViewController *{ return SGLockScreenSettingsPage(); });
+    lockScreen.value = ^NSString *{ return SGLockScreenLyricsViewEnabled() ? @"Lyrics" : @"Artwork"; };
+
+    NSMutableArray<SGModRow *> *listening = [NSMutableArray arrayWithArray:@[
+        pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
+        pageRow(@"Lyrics", @"text.quote", ^UIViewController *{ return SGLyricsSettingsPage(); }),
+        lockScreen,
+    ]];
+    SGModRow *karaoke = nil;
+    // Sing's microphone is the redesigned player's, so Karaoke is the redesign's; its row follows a download.
+    if (SGRedesignedUIStored()) {
+        karaoke = pageRow(@"Karaoke", @"music.mic", ^UIViewController *{ return SGRKaraokeSettingsPage(); });
+        karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
+        karaoke.refreshOn = SGSingModelDidChangeNotification;
+        [listening addObject:karaoke];
+    }
+    [listening addObjectsFromArray:@[audioEffects, autoMix, ambient]];
+
+    NSMutableArray<SGModRow *> *look = [NSMutableArray arrayWithArray:@[
         pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
         pageRow(@"Navbar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
-        pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
-        pageRow(@"Lyrics", @"quote.bubble", ^UIViewController *{ return SGLyricsSettingsPage(); }),
+    ]];
+    if (SGRedesignedUIStored()) {
+        [look addObject:pageRow(@"Home", @"house", ^UIViewController *{ return SGRHomeSettingsPage(); })];
+        [look addObject:pageRow(@"Search", @"magnifyingglass", ^UIViewController *{ return SGRSearchSettingsPage(); })];
+        [look addObject:pageRow(@"Library", @"books.vertical", ^UIViewController *{ return SGRLibrarySettingsPage(); })];
+        [look addObject:pageRow(@"Playlists", @"music.note.list", ^UIViewController *{ return SGRPlaylistSettingsPage(); })];
+        [look addObject:pageRow(@"Albums", @"square.stack", ^UIViewController *{ return SGRAlbumSettingsPage(); })];
+        [look addObject:pageRow(@"Artists", @"person.2", ^UIViewController *{ return SGRArtistSettingsPage(); })];
+    }
+    else [look addObject:pageRow(@"Home & Library", @"house", ^UIViewController *{ return SGHomeSettingsPage(); })];
+
+    NSArray<SGModRow *> *music = @[
         downloads,
         pageRow(@"Your files", @"folder", ^UIViewController *{ return SGLocalFilesSettingsPage(); }),
-        pageRow(@"Lock Screen", @"lock.iphone", ^UIViewController *{ return SGLockScreenSettingsPage(); }),
-        audioEffects,
-        ambient,
-        autoMix,
-        webJam,
-        pageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", ^UIViewController *{ return SGVibrationsSettingsPage(); }),
-    ]];
+        pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
+    ];
+
+    NSMutableArray<SGModRow *> *connected = [NSMutableArray arrayWithObject:webJam];
     if (@available(iOS 17.0, *)) {
         SGModRow *liveActivity = pageRow(@"Live Activity", @"platter.filled.top.iphone", ^UIViewController *{ return SGLiveActivitySettingsPage(); });
         liveActivity.value = ^NSString *{ return SGLiveActivitySummary(); };
-        [parts addObject:liveActivity];
+        [connected addObject:liveActivity];
     }
-    [parts addObjectsFromArray:@[
-        pageRow(@"AirPods gestures", @"airpods.pro", ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
-        pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
+    [connected addObjectsFromArray:@[
+        pageRow(@"AirPods gestures", @"airpods", ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
+        pageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", ^UIViewController *{ return SGVibrationsSettingsPage(); }),
     ]];
-    if (SGRedesignedUIStored()) {
-        [parts addObject:pageRow(@"Home", @"house", ^UIViewController *{ return SGRHomeSettingsPage(); })];
-        [parts addObject:pageRow(@"Search", @"magnifyingglass", ^UIViewController *{ return SGRSearchSettingsPage(); })];
-        [parts addObject:pageRow(@"Library", @"books.vertical", ^UIViewController *{ return SGRLibrarySettingsPage(); })];
-        [parts addObject:pageRow(@"Playlists", @"music.note.list", ^UIViewController *{ return SGRPlaylistSettingsPage(); })];
-        [parts addObject:pageRow(@"Albums", @"square.stack", ^UIViewController *{ return SGRAlbumSettingsPage(); })];
-        [parts addObject:pageRow(@"Artists", @"person.2", ^UIViewController *{ return SGRArtistSettingsPage(); })];
-    }
-    else [parts addObject:pageRow(@"Home & Library", @"house", ^UIViewController *{ return SGHomeSettingsPage(); })];
-    [parts addObject:pageRow(@"Misc", @"ellipsis.circle", ^UIViewController *{ return miscSettingsPage(); })];
-    // Sing's microphone is the redesigned player's, so Karaoke is the redesign's; its row follows a download.
-    if (SGRedesignedUIStored()) {
-        SGModRow *karaoke = pageRow(@"Karaoke", @"music.mic", ^UIViewController *{ return SGRKaraokeSettingsPage(); });
-        karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
-        karaoke.refreshOn = SGSingModelDidChangeNotification;
-        [sections addObject:SGSection(nil, @[karaoke])];
-    }
+
+    NSArray<SGModRow *> *advanced = @[
+        pageRow(@"Premium, ads & privacy", @"crown", ^UIViewController *{ return SGAdsSettingsPage(); }),
+        pageRow(@"Labs", @"testtube.2", ^UIViewController *{ return SGLabsPage(); }),
+        pageRow(@"Misc", @"ellipsis.circle", ^UIViewController *{ return miscSettingsPage(); }),
+        pageRow(@"All flags", @"flag", ^UIViewController *{ return SGAllFlagsPage(); }),
+    ];
+
+    SGModRow *mod = pageRow(@"About TaurusX", @"info.circle", ^UIViewController *{ return SGAboutPage(); });
+    mod.value = ^NSString *{ return @(SG_VERSION); };
+    SGModRow *discord = SGLinkRow(@"Taurus Discord", @"Release pings, help and previews", SGDiscordURL);
+    discord.image = SGDiscordIcon();
+    discord.visible = ^BOOL { return !SGFlag(SGKeyHideDiscordBanner, NO); };
+
     [sections addObjectsFromArray:@[
-        SGSection(nil, parts),
-        SGSection(nil, @[
-            pageRow(@"Premium, ads & privacy", @"crown", ^UIViewController *{ return SGAdsSettingsPage(); }),
-            pageRow(@"Labs", @"testtube.2", ^UIViewController *{ return SGLabsPage(); }),
-        ]),
-        SGSection(nil, @[
-            pageRow(@"All flags", @"flag", ^UIViewController *{ return SGAllFlagsPage(); }),
-            mod,
-        ]),
+        SGSection(@"Listening", listening),
+        SGSection(@"Look and feel", look),
+        SGSection(@"Your music", music),
+        SGSection(@"Connected", connected),
+        SGSection(@"Advanced", advanced),
+        SGSection(@"About", @[mod, discord]),
     ]];
-    return [[SGTaurusSettingsPage alloc] initWithSections:sections];
+    NSMutableArray<SGModRow *> *quick = [NSMutableArray arrayWithObject:lockScreen];
+    if (karaoke) [quick addObject:karaoke];
+    [quick addObjectsFromArray:@[autoMix, audioEffects]];
+    return [[SGTaurusSettingsPage alloc] initWithSections:sections quick:quick];
 }
 
 #pragma mark - row in the settings list
@@ -399,7 +524,7 @@ static UIViewController *modSettingsPage(void) {
     if (!(self = [super initWithFrame:frame])) return nil;
     _icon = SGSymbolView(@"slider.horizontal.3", 20, UIImageSymbolWeightRegular, 24);
     _title = [UILabel new];
-    _title.text = @"taurus settings";
+    _title.text = @"TaurusX";
     _title.textColor = UIColor.whiteColor;
     _chevron = SGSymbolView(@"chevron.right", 11, UIImageSymbolWeightSemibold, 12);
     for (UIView *v in @[_icon, _title, _chevron]) [self addSubview:v];

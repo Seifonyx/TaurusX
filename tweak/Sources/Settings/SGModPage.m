@@ -252,6 +252,7 @@ static UIView *valueAndChevron(NSString *text) {
     label.text = text;
     [label sizeToFit];
     UIImageView *chevron = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+    chevron.tintColor = SGChevronColor();
     CGFloat height = MAX(label.bounds.size.height, chevron.bounds.size.height);
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, label.bounds.size.width + 6 + chevron.bounds.size.width, height)];
     label.center = CGPointMake(label.bounds.size.width / 2, height / 2);
@@ -637,14 +638,15 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
     BOOL tile = row.symbol && !row.color;
     if (row.image) {
         content.image = [row.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        content.imageProperties.tintColor = row.color ?: UIColor.whiteColor;
+        content.imageProperties.tintColor = row.color ?: SGIconColor();
+        content.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
         content.imageToTextPadding = 14;
     } else if (tile) {
         content.image = SGTileImage(row.symbol);
     }
     cell.contentConfiguration = content;
     BOOL leading = row.symbol || row.image;
-    cell.separatorInset = UIEdgeInsetsMake(0, leading ? (tile ? 58 : 48) : 16, 0, 0);
+    cell.separatorInset = UIEdgeInsetsMake(0, leading ? 54 : 16, 0, 0);
     showProgress(cell, row, NO);
 
     if (row.key) {
@@ -673,7 +675,9 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
         cell.accessoryView = row.info ? [self infoButtonBeside:toggle] : toggle;
         cell.selectionStyle = locked ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     } else if (row.page) {
-        cell.accessoryView = row.value ? valueAndChevron(row.value()) : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+        UIView *chevron = row.value ? valueAndChevron(row.value()) : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+        chevron.tintColor = SGChevronColor();
+        cell.accessoryView = chevron;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (row.value) {
         UILabel *label = [UILabel new];

@@ -3,9 +3,13 @@
 
 static UIFont *sg_titleFont, *sg_subtitleFont;
 
-UIColor *SGGrey(void) { return [UIColor colorWithWhite:0xB3 / 255.0 alpha:1]; }
-UIFont *SGTitleFont(void) { return sg_titleFont ?: [UIFont systemFontOfSize:13 weight:UIFontWeightBold]; }
-UIFont *SGSubtitleFont(void) { return sg_subtitleFont ?: [UIFont systemFontOfSize:11]; }
+// TaurusX's look: the system's own type at reading sizes (rows 16, notes 13), quiet greys, monochrome line icons.
+// Spotify's 13pt list fonts are no longer taken over (SGAdoptFonts only notes them).
+UIColor *SGGrey(void) { return [UIColor colorWithRed:0x8E / 255.0 green:0x8E / 255.0 blue:0x96 / 255.0 alpha:1]; }
+UIColor *SGIconColor(void) { return [UIColor colorWithRed:0xD1 / 255.0 green:0xD1 / 255.0 blue:0xD6 / 255.0 alpha:1]; }
+UIColor *SGChevronColor(void) { return [UIColor colorWithRed:0x5A / 255.0 green:0x5A / 255.0 blue:0x62 / 255.0 alpha:1]; }
+UIFont *SGTitleFont(void) { return [UIFont systemFontOfSize:16 weight:UIFontWeightMedium]; }
+UIFont *SGSubtitleFont(void) { return [UIFont systemFontOfSize:13]; }
 
 UIImageView *SGSymbolView(NSString *name, CGFloat size, UIImageSymbolWeight weight, CGFloat box) {
     UIImage *image = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size weight:weight]];
@@ -72,10 +76,6 @@ static UIColor *lookAccent(void) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0 green:((rgb >> 8) & 0xFF) / 255.0 blue:(rgb & 0xFF) / 255.0 alpha:1];
 }
 
-static BOOL lookBlack(void) {
-    return SGRedesignedUI() || SGFlag(kAmoledKey, NO);
-}
-
 UIColor *SGGreen(void) { return lookAccent() ?: [UIColor colorWithRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1]; }
 UIColor *SGAccentMark(void) { return SGGreen(); }
 UIColor *SGOnAccent(void) {
@@ -86,25 +86,31 @@ UIColor *SGOnAccent(void) {
 }
 UIColor *SGRed(void) { return [UIColor colorWithRed:0xF1 / 255.0 green:0x5E / 255.0 blue:0x6B / 255.0 alpha:1]; }
 UIColor *SGDiscordColor(void) { return [UIColor colorWithRed:0x58 / 255.0 green:0x65 / 255.0 blue:0xF2 / 255.0 alpha:1]; }
-UIColor *SGPageBackground(void) { return lookBlack() ? UIColor.blackColor : [UIColor colorWithWhite:0x12 / 255.0 alpha:1]; }
-// Spotify's own elevated grey on its dark grey; iOS's own card grey on the AMOLED black.
-UIColor *SGCardBackground(void) { return [UIColor colorWithWhite:(lookBlack() ? 0x1C : 0x2A) / 255.0 alpha:1]; }
+// A near black page (true black with AMOLED on) and one card grey, a touch cool, on both.
+UIColor *SGPageBackground(void) {
+    return SGFlag(kAmoledKey, NO) ? UIColor.blackColor
+                                  : [UIColor colorWithRed:0x0B / 255.0 green:0x0B / 255.0 blue:0x0E / 255.0 alpha:1];
+}
+UIColor *SGCardBackground(void) { return [UIColor colorWithRed:0x17 / 255.0 green:0x17 / 255.0 blue:0x1C / 255.0 alpha:1]; }
 
+// A row's leading icon: the symbol alone in one light grey, a thin line weight, centred in a 24pt box so every
+// row's title starts at the same place. No tile behind it.
 UIImage *SGTileImage(NSString *symbol) {
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightMedium];
-    UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-    CGRect box = CGRectMake(0, 0, 28, 28);
-    UIImage *tile = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [[UIColor colorWithWhite:1 alpha:0.12] setFill];
-        [[UIBezierPath bezierPathWithRoundedRect:box cornerRadius:7] fill];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
+    UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithTintColor:SGIconColor() renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!glyph) return nil;
+    CGRect box = CGRectMake(0, 0, 24, 24);
+    UIImage *centred = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGSize size = glyph.size;
+        CGFloat scale = MIN(1, MIN(box.size.width / size.width, box.size.height / size.height));
+        size = CGSizeMake(size.width * scale, size.height * scale);
         [glyph drawInRect:CGRectMake((box.size.width - size.width) / 2, (box.size.height - size.height) / 2, size.width, size.height)];
     }];
-    return [tile imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return [centred imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
-const CGFloat SGSectionHeaderHeight = 38;
-const CGFloat SGSectionGap = 20;
+const CGFloat SGSectionHeaderHeight = 44;
+const CGFloat SGSectionGap = 24;
 
 void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UIColor *color, NSString *symbolName) {
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
@@ -114,11 +120,12 @@ void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UICo
     content.textProperties.color = color ?: UIColor.whiteColor;
     content.secondaryTextProperties.font = SGSubtitleFont();
     content.secondaryTextProperties.color = SGGrey();
-    content.textToSecondaryTextVerticalPadding = 0;
-    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 16, 10, 16);
+    content.textToSecondaryTextVerticalPadding = 3;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(13, 16, 13, 16);
     if (symbolName) {
-        content.image = [UIImage systemImageNamed:symbolName withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightRegular]];
-        content.imageProperties.tintColor = color ?: UIColor.whiteColor;
+        content.image = [UIImage systemImageNamed:symbolName withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular]];
+        content.imageProperties.tintColor = color ?: SGIconColor();
+        content.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
         content.imageToTextPadding = 14;
     }
     cell.contentConfiguration = content;
@@ -129,10 +136,12 @@ void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UICo
 
 UIView *SGSectionHeader(UITableView *table, NSString *title) {
     UILabel *label = [UILabel new];
-    label.text = title.uppercaseString;
-    label.font = SGSubtitleFont();
+    label.text = title;
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     label.textColor = SGGrey();
-    label.frame = CGRectMake(16, 20, table.bounds.size.width - 32, 14);
+    // Over the card's text, which an inset grouped table starts at its layout margin plus the cell's 16.
+    CGFloat inset = (table.style == UITableViewStyleInsetGrouped ? table.layoutMargins.left : 0) + 4;
+    label.frame = CGRectMake(inset, 22, table.bounds.size.width - 2 * inset, 16);
     label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, table.bounds.size.width, SGSectionHeaderHeight)];
     [header addSubview:label];

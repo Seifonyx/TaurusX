@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 
 UIColor *SGGrey(void);
+UIColor *SGIconColor(void);     // a row icon's light grey
+UIColor *SGChevronColor(void);  // a row's chevron
 UIColor *SGGreen(void);
 // The accent colour of Appearance, else Spotify's green, for a tick or a stroke.
 UIColor *SGAccentMark(void);
@@ -16,7 +18,7 @@ UIFont *SGSubtitleFont(void);
 void SGAdoptFonts(UIView *list, UIView *exclude);
 
 UIImageView *SGSymbolView(NSString *name, CGFloat size, UIImageSymbolWeight weight, CGFloat box);
-// A symbol on a rounded grey square, the leading icon of a row that opens a page.
+// A row's leading icon: the symbol alone, in SGIconColor, in a 24pt box (no tile behind it).
 UIImage *SGTileImage(NSString *symbol);
 // The Discord mark as a template image, for a row's leading slot (Settings/SGDiscordIcon.m).
 UIImage *SGDiscordIcon(void);

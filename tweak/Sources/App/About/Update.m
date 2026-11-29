@@ -43,6 +43,7 @@ SGUpdateRelease *SGUpdateNewestRelease(void) {
     release.url = stringOr(stored[@"url"], nil);
     release.dylibURL = stringOr(stored[@"dylib"], nil);
     release.fixesURL = stringOr(stored[@"fixes"], nil);
+    release.notes = stringOr(stored[@"notes"], nil);
     return release;
 }
 
@@ -66,7 +67,8 @@ static NSDictionary *latestReleaseFrom(NSData *data) {
         if (!tag.length) continue;
         NSString *version = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
         if (!latest || isNewer(version, latest[@"version"])) {
-            NSMutableDictionary *found = [@{@"version": version, @"url": stringOr(release[@"html_url"], @"")} mutableCopy];
+            NSMutableDictionary *found = [@{@"version": version, @"url": stringOr(release[@"html_url"], @""),
+                                            @"notes": stringOr(release[@"body"], @"")} mutableCopy];
             for (NSDictionary *asset in [release[@"assets"] isKindOfClass:NSArray.class] ? release[@"assets"] : @[]) {
                 if (![asset isKindOfClass:NSDictionary.class]) continue;
                 NSString *name = stringOr(asset[@"name"], @""), *link = stringOr(asset[@"browser_download_url"], nil);
@@ -157,79 +159,262 @@ static NSString *replaceFile(NSString *path, NSData *data) {
     return nil;
 }
 
-static void download(NSString *link, void (^done)(NSData *data, NSString *problem)) {
+// Calls back on the main queue with the bytes, or why not. The task is handed back so its progress can be shown.
+static NSURLSessionDataTask *download(NSString *link, void (^done)(NSData *data, NSString *problem)) {
     NSURL *url = link.length ? [NSURL URLWithString:link] : nil;
     if (!url) {
         done(nil, nil);
-        return;
+        return nil;
     }
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForRequest = 30;
-    [[[NSURLSession sessionWithConfiguration:configuration] dataTaskWithURL:url
+    NSURLSessionDataTask *task = [[NSURLSession sessionWithConfiguration:configuration] dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         NSString *problem = error ? error.localizedDescription
                           : status != 200 ? [NSString stringWithFormat:@"HTTP %ld", (long)status]
                           : !looksLikeLibrary(data) ? @"the download is not a library" : nil;
         dispatch_async(dispatch_get_main_queue(), ^{ done(problem ? nil : data, problem); });
-    }] resume];
+    }];
+    [task resume];
+    return task;
 }
 
-static void showOutcome(UIAlertController *progress, NSString *title, NSString *message, BOOL offerRestart) {
-    void (^show)(void) = ^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        if (offerRestart) {
-            [alert addAction:[UIAlertAction actionWithTitle:@"Close Spotify" style:UIAlertActionStyleDestructive
-                                                    handler:^(UIAlertAction *action) { exit(0); }]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
-        } else {
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+// The release notes as plain lines: Markdown's headings, list marks and emphasis dropped, list items as bullets.
+static NSString *plainNotes(NSString *markdown) {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *raw in [markdown componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!line.length) {
+            if (lines.count && [lines.lastObject length]) [lines addObject:@""];
+            continue;
         }
-        [SGTopController() presentViewController:alert animated:YES completion:nil];
-    };
-    if (progress.presentingViewController) [progress dismissViewControllerAnimated:YES completion:show];
-    else show();
+        while ([line hasPrefix:@"#"]) line = [[line substringFromIndex:1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([line hasPrefix:@"- "] || [line hasPrefix:@"* "]) line = [@"• " stringByAppendingString:[line substringFromIndex:2]];
+        line = [[line stringByReplacingOccurrencesOfString:@"**" withString:@""] stringByReplacingOccurrencesOfString:@"`" withString:@""];
+        [lines addObject:line];
+    }
+    while (lines.count && ![lines.lastObject length]) [lines removeLastObject];
+    return [lines componentsJoinedByString:@"\n"];
 }
 
-void SGUpdateInstall(void) {
-    SGUpdateRelease *release = SGUpdateNewestRelease();
+@interface SGUpdateSheet : UIViewController
+@end
+
+@implementation SGUpdateSheet {
+    SGUpdateRelease *_release;
+    UIScrollView *_scroll;
+    UIView *_mark;
+    UILabel *_kicker, *_name, *_current, *_whatsNew, *_notes, *_status, *_footnote;
+    UIProgressView *_bar;
+    UIButton *_install, *_later;
+    NSTimer *_poll;
+    NSURLSessionDataTask *_task;
+    BOOL _installed, _busy;
+}
+
+- (instancetype)initWithRelease:(SGUpdateRelease *)release {
+    if (!(self = [super initWithNibName:nil bundle:nil])) return nil;
+    _release = release;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    return self;
+}
+
+static UILabel *sheetLabel(UIFont *font, UIColor *color) {
+    UILabel *label = [UILabel new];
+    label.font = font;
+    label.textColor = color;
+    label.numberOfLines = 0;
+    return label;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    UIColor *accent = SGGreen();
+    self.view.backgroundColor = SGCardBackground();
+    _scroll = [UIScrollView new];
+    _scroll.alwaysBounceVertical = YES;
+    [self.view addSubview:_scroll];
+    _mark = [UIView new];
+    _mark.backgroundColor = accent;
+    _mark.layer.cornerRadius = 15;
+    _mark.layer.cornerCurve = kCACornerCurveContinuous;
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.quarternote.3"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold]]];
+    glyph.tintColor = SGOnAccent();
+    glyph.contentMode = UIViewContentModeCenter;
+    glyph.tag = 1;
+    [_mark addSubview:glyph];
+    _kicker = sheetLabel([UIFont systemFontOfSize:13 weight:UIFontWeightSemibold], accent);
+    _kicker.text = @"Update available";
+    _name = sheetLabel([UIFont systemFontOfSize:22 weight:UIFontWeightHeavy], UIColor.whiteColor);
+    _name.text = [@"TaurusX " stringByAppendingString:_release.version ?: @""];
+    _current = sheetLabel(SGSubtitleFont(), SGGrey());
+    _current.text = [@"You have " stringByAppendingString:@(SG_VERSION)];
+    _whatsNew = sheetLabel([UIFont systemFontOfSize:15 weight:UIFontWeightBold], UIColor.whiteColor);
+    _whatsNew.text = @"What's new";
+    _notes = sheetLabel([UIFont systemFontOfSize:14], [UIColor colorWithWhite:0.82 alpha:1]);
+    NSString *notes = plainNotes(_release.notes ?: @"");
+    _notes.text = notes.length ? notes : @"No notes came with this release.";
+    _status = sheetLabel([UIFont systemFontOfSize:12], SGGrey());
+    _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _bar.progressTintColor = accent;
+    _bar.trackTintColor = [UIColor colorWithWhite:1 alpha:0.1];
+    _bar.hidden = YES;
+    _status.hidden = YES;
+    _install = [UIButton buttonWithType:UIButtonTypeSystem];
+    _install.backgroundColor = accent;
+    _install.layer.cornerRadius = 16;
+    _install.layer.cornerCurve = kCACornerCurveContinuous;
+    _install.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    [_install setTitleColor:SGOnAccent() forState:UIControlStateNormal];
+    [_install setTitle:@"Install" forState:UIControlStateNormal];
+    [_install addTarget:self action:@selector(installTapped) forControlEvents:UIControlEventTouchUpInside];
+    _later = [UIButton buttonWithType:UIButtonTypeSystem];
+    _later.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    [_later setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [_later setTitle:@"Later" forState:UIControlStateNormal];
+    [_later addTarget:self action:@selector(laterTapped) forControlEvents:UIControlEventTouchUpInside];
+    _footnote = sheetLabel([UIFont systemFontOfSize:12], SGGrey());
+    _footnote.textAlignment = NSTextAlignmentCenter;
+    _footnote.text = @"Your current version is kept as a backup beside the new one.";
+    for (UIView *view in @[_mark, _kicker, _name, _current, _whatsNew, _notes, _status, _bar, _install, _later, _footnote])
+        [_scroll addSubview:view];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = self.view.bounds.size.width, side = 20, inner = width - 2 * side;
+    _scroll.frame = self.view.bounds;
+    CGFloat y = 28;
+    _mark.frame = CGRectMake(side, y, 60, 60);
+    [_mark viewWithTag:1].frame = _mark.bounds;
+    CGFloat textX = side + 74, textWidth = width - side - textX;
+    _kicker.frame = CGRectMake(textX, y + 4, textWidth, 16);
+    _name.frame = CGRectMake(textX, y + 20, textWidth, 28);
+    _current.frame = CGRectMake(textX, y + 46, textWidth, 16);
+    y += 60 + 24;
+    _whatsNew.frame = CGRectMake(side, y, inner, 20);
+    y += 20 + 8;
+    CGFloat notesHeight = ceil([_notes sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
+    _notes.frame = CGRectMake(side, y, inner, notesHeight);
+    y += notesHeight + 22;
+    if (!_bar.hidden) {
+        _status.frame = CGRectMake(side, y, inner, 16);
+        _bar.frame = CGRectMake(side, y + 22, inner, 6);
+        y += 22 + 6 + 20;
+    }
+    _install.frame = CGRectMake(side, y, inner, 52);
+    y += 52 + 8;
+    _later.frame = CGRectMake(side, y, inner, 44);
+    y += 44 + 8;
+    CGFloat footHeight = ceil([_footnote sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
+    _footnote.frame = CGRectMake(side, y, inner, footHeight);
+    y += footHeight + 24;
+    _scroll.contentSize = CGSizeMake(width, y);
+}
+
+- (void)laterTapped {
+    [_task cancel];
+    [_poll invalidate];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)showStatus:(NSString *)text progress:(float)progress {
+    _bar.hidden = NO;
+    _status.hidden = NO;
+    _status.text = text;
+    [_bar setProgress:progress animated:YES];
+    [self.view setNeedsLayout];
+}
+
+- (void)fail:(NSString *)why {
+    _busy = NO;
+    [_poll invalidate];
+    _status.textColor = SGRed();
+    [self showStatus:why progress:0];
+    _install.enabled = YES;
+    [_install setTitle:@"Try again" forState:UIControlStateNormal];
+}
+
+- (void)installTapped {
+    if (_installed) exit(0);
+    if (_busy) return;
     NSString *ownPath = loadedPath(@"spotifyglass.dylib"), *fixesPath = loadedPath(@"TaurusFixes.dylib");
-    if (!release.dylibURL.length || !ownPath) {
-        SGLog(@"update: nothing to install (release file %@, loaded from %@)", release.dylibURL ?: @"none", ownPath ?: @"nowhere");
-        if (release.url.length) SGOpenURL(release.url);
+    if (!_release.dylibURL.length || !ownPath) {
+        SGLog(@"update: nothing to install (release file %@, loaded from %@)", _release.dylibURL ?: @"none", ownPath ?: @"nowhere");
+        if (_release.url.length) SGOpenURL(_release.url);
         return;
     }
-    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Updating TaurusX"
-        message:[NSString stringWithFormat:@"Downloading %@…", release.version] preferredStyle:UIAlertControllerStyleAlert];
-    [SGTopController() presentViewController:progress animated:YES completion:nil];
-    SGLog(@"update: installing %@ over %s", release.version, SG_VERSION);
-    download(release.dylibURL, ^(NSData *dylib, NSString *problem) {
+    _busy = YES;
+    _install.enabled = NO;
+    _status.textColor = SGGrey();
+    [self showStatus:@"Downloading…" progress:0];
+    SGLog(@"update: installing %@ over %s", _release.version, SG_VERSION);
+    __weak SGUpdateSheet *weakSelf = self;
+    _task = download(_release.dylibURL, ^(NSData *dylib, NSString *problem) {
+        SGUpdateSheet *sheet = weakSelf;
+        if (!sheet) return;
         if (!dylib) {
-            showOutcome(progress, @"Update failed", [NSString stringWithFormat:@"TaurusX did not download: %@.", problem ?: @"no file"], NO);
+            [sheet fail:[NSString stringWithFormat:@"The download failed: %@.", problem ?: @"no file"]];
             return;
         }
-        // TaurusFixes goes along when it is loaded and the release carries it; Taurus is installed either way.
+        [sheet showStatus:@"Installing…" progress:0.95f];
         void (^finish)(NSData *) = ^(NSData *fixes) {
             NSString *failed = replaceFile(ownPath, dylib);
             if (failed) {
                 SGLog(@"update: could not replace %@: %@", ownPath, failed);
-                showOutcome(progress, @"Update failed", [NSString stringWithFormat:@"TaurusX could not be put in place: %@.", failed], NO);
+                [sheet fail:[NSString stringWithFormat:@"TaurusX could not be put in place: %@.", failed]];
                 return;
             }
             NSString *fixesFailed = fixes && fixesPath ? replaceFile(fixesPath, fixes) : nil;
             if (fixesFailed) SGLog(@"update: TaurusFixes not replaced: %@", fixesFailed);
-            SGLog(@"update: %@ installed%@", release.version, fixes && !fixesFailed ? @", with TaurusFixes" : @"");
-            showOutcome(progress, [NSString stringWithFormat:@"TaurusX %@ installed", release.version],
-                        @"It takes effect when Spotify opens again. The previous version is kept as a .bak file beside it.", YES);
+            SGLog(@"update: %@ installed%@", sheet->_release.version, fixes && !fixesFailed ? @", with TaurusFixes" : @"");
+            [sheet installed];
         };
-        if (!fixesPath || !release.fixesURL.length) {
+        if (!fixesPath || !sheet->_release.fixesURL.length) {
             finish(nil);
             return;
         }
-        download(release.fixesURL, ^(NSData *fixes, NSString *fixesProblem) {
+        download(sheet->_release.fixesURL, ^(NSData *fixes, NSString *fixesProblem) {
             if (!fixes) SGLog(@"update: TaurusFixes did not download: %@", fixesProblem ?: @"no file");
             finish(fixes);
         });
     });
+    _poll = [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+        SGUpdateSheet *sheet = weakSelf;
+        if (!sheet) {
+            [timer invalidate];
+            return;
+        }
+        NSURLSessionDataTask *task = sheet->_task;
+        if (!task || task.state != NSURLSessionTaskStateRunning) return;
+        int64_t expected = task.countOfBytesExpectedToReceive;
+        if (expected <= 0) return;
+        float done = (float)task.countOfBytesReceived / (float)expected;
+        [sheet showStatus:[NSString stringWithFormat:@"Downloading… %d%%", (int)lroundf(done * 100)] progress:done * 0.9f];
+    }];
+}
+
+- (void)installed {
+    _busy = NO;
+    _installed = YES;
+    [_poll invalidate];
+    [self showStatus:@"Installed. It takes effect when Spotify opens again." progress:1];
+    _kicker.text = @"Installed";
+    _install.enabled = YES;
+    [_install setTitle:@"Close Spotify" forState:UIControlStateNormal];
+}
+@end
+
+void SGUpdateInstall(void) {
+    SGUpdateRelease *release = SGUpdateNewestRelease();
+    if (!release.version.length) return;
+    SGUpdateSheet *sheet = [[SGUpdateSheet alloc] initWithRelease:release];
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    UISheetPresentationController *presentation = sheet.sheetPresentationController;
+    presentation.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+    presentation.prefersGrabberVisible = YES;
+    presentation.preferredCornerRadius = 28;
+    [SGTopController() presentViewController:sheet animated:YES completion:nil];
 }

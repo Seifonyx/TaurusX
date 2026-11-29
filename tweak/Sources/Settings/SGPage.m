@@ -12,7 +12,7 @@ static BOOL sg_pagesConform;
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.tableView.backgroundColor = SGPageBackground();
-    self.tableView.separatorColor = [UIColor colorWithWhite:1 alpha:0.1];
+    self.tableView.separatorColor = [UIColor colorWithWhite:1 alpha:0.07];
     self.tableView.sectionHeaderTopPadding = 0;
 }
 
