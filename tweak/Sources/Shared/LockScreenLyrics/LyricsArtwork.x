@@ -240,8 +240,24 @@ static void drawAhead(NSString *artworkID, SGLockLine *line, BOOL urgent) {
     }
 }
 
+// The lock screen not asking for lines it was offered: after a launch the first offer could go unheard, and the
+// lock screen kept the plain cover until the star was switched off and on again. Taken off and offered again,
+// as that did, while the phone is away from Spotify and nothing has been asked since the offer, 2 s on and then
+// less and less often.
+static CFAbsoluteTime sg_heardAt, sg_offeredAt, sg_awayAt;
+static NSUInteger sg_reoffers;
+
+static BOOL lockScreenMissedOffer(CFAbsoluteTime now) {
+    if (!sg_shownID || UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return NO;
+    CFAbsoluteTime since = MAX(sg_offeredAt, sg_awayAt);
+    if (sg_heardAt >= since || sg_reoffers >= 6) return NO;
+    return now - since > MIN(2.0 * (1 << sg_reoffers), 30.0);
+}
+
 static void requestedAsset(BOOL video) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        sg_heardAt = CFAbsoluteTimeGetCurrent();
+        sg_reoffers = 0;
         if (video) sg_askedAt = CFAbsoluteTimeGetCurrent();
         else sg_previewAskedAt = CFAbsoluteTimeGetCurrent();
         tick();
@@ -501,6 +517,7 @@ static void tick(void) {
             sg_resumeBucket = 0;
             CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
             sg_askedAt = sg_previewAskedAt = now;
+            sg_reoffers = 0;
             [sg_clips removeAllObjects];
             [sg_previews removeAllObjects];
             // The IDs name the track, so the last track's clips are never asked for again.
@@ -594,19 +611,26 @@ static void tick(void) {
         }
         drawAhead(artworkID, currentLine, YES);
         for (NSString *ahead in aheadLines) drawAhead(ahead, aheadLines[ahead], NO);
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (lockScreenMissedOffer(now)) {
+            SGLog(@"lock lyrics: the lock screen did not ask for %@ in %.0f s, offered again", sg_shownID,
+                  now - MAX(sg_offeredAt, sg_awayAt));
+            sg_reoffers++;
+            clear();
+        }
         if ([artworkID isEqualToString:sg_shownID]) return;
         // Wait until both the preview image and video clip are ready in cache before notifying SpringBoard,
         // so the lock screen switches clips synchronously in 0 ms without flashing the plain album cover.
         if (![sg_previews objectForKey:artworkID] || ![sg_clips objectForKey:artworkID]) return;
         if (![sg_shownID hasPrefix:trackID]) {
             SGLog(@"lock lyrics: lines offered for %@", trackID);
-            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
             if (!sg_previewAskedAt) sg_previewAskedAt = now;
             if (!sg_askedAt) sg_askedAt = now;
         }
         if (motion && ![sg_shownID hasSuffix:[@"-" stringByAppendingString:look]])
             SGLog(@"lock lyrics: lines over moving artwork %@", motion.lastPathComponent);
         setShown(artworkID);
+        sg_offeredAt = now;
         SGLockMotionShowPlain(NO);
         SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork:
                                                artworkFor(artworkID, currentLine)},
@@ -697,6 +721,12 @@ static void setTicking(BOOL on) {
                 SGLog(@"lock lyrics: artwork mode, lyrics look or overlay changed");
                 [observer playerStateDidChange:SGPlayerState()];
             });
+        }];
+        // Leaving Spotify (locking the phone) is when the lock screen first can ask: the wait for its ask starts then.
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            sg_awayAt = CFAbsoluteTimeGetCurrent();
+            sg_reoffers = 0;
         }];
         [NSNotificationCenter.defaultCenter addObserverForName:SGNotificationLockScreenEffectiveArtworkChanged
                                                         object:nil queue:NSOperationQueue.mainQueue
