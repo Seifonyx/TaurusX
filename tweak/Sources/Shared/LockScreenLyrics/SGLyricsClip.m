@@ -1620,13 +1620,25 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         CFRange range = CTLineGetStringRange(line);
         CGFloat y = plan.lineBox.origin.y + origins[i].y;
         rows[i] = (SweepRow){
-            .row = CGRectMake(0, y - descent - pad, size.width, ascent + descent + pad * 2),
+            .row = CGRectMake(0, y - descent, size.width, ascent + descent),
             .from = range.location,
             .to = range.location + range.length,
             .left = plan.lineBox.origin.x + origins[i].x,
             .line = line,
         };
     }
+    // Each band reaches halfway to the rows beside it and no further, or the row being sung lit the tops of the
+    // next row's letters (an i's dot). The outer edges get the full pad, for the glow. Rows run down the box, so
+    // row i - 1 sits above row i.
+    CGRect *tight = calloc(MAX(rowCount, 1), sizeof(CGRect));
+    for (CFIndex i = 0; i < rowCount; i++) tight[i] = rows[i].row;
+    for (CFIndex i = 0; i < rowCount; i++) {
+        CGFloat bottom = CGRectGetMinY(tight[i]), top = CGRectGetMaxY(tight[i]);
+        CGFloat below = i + 1 < rowCount ? (bottom + CGRectGetMaxY(tight[i + 1])) / 2 : bottom - pad;
+        CGFloat above = i > 0 ? (top + CGRectGetMinY(tight[i - 1])) / 2 : top + pad;
+        rows[i].row = CGRectMake(0, MIN(below, bottom), size.width, MAX(above, top) - MIN(below, bottom));
+    }
+    free(tight);
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
     CGContextRef mask = CGBitmapContextCreate(NULL, (size_t)size.width, (size_t)size.height, 8, 0, gray, (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(gray);
