@@ -17,6 +17,7 @@ id<SGPlayerStateObserver> HarnessObserver;
 @end
 
 void SGLogMessage(NSString *message) { NSLog(@"[harness] tweak: %@", message); }
+void SGLogLong(NSString *tag, NSString *text) { NSLog(@"[harness] tweak: %@ %@", tag, text); }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 BOOL SGHidden(NSString *key) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }

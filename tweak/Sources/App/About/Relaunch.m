@@ -51,8 +51,19 @@ BOOL SGRelaunchToList(void) {
     return handOver([NSURL URLWithString:@"livecontainer://livecontainer-launch?bundle-name=ui"]);
 }
 
+// LiveContainer's own bundle: +[NSUserDefaults lcMainBundle] (LCBootstrap.m), which it keeps for the app it runs, whose
+// main bundle it has made the app's own (so @executable_path is the app's too, and ZSign is not found by it).
+static NSBundle *hostBundle(void) {
+    SEL selector = NSSelectorFromString(@"lcMainBundle");
+    if (![NSUserDefaults respondsToSelector:selector]) return nil;
+    id bundle = ((id (*)(id, SEL))[NSUserDefaults methodForSelector:selector])(NSUserDefaults.class, selector);
+    return [bundle isKindOfClass:NSBundle.class] ? bundle : nil;
+}
+
 // LiveContainer's own bundle identifier: the process runs LiveContainer's executable, whatever the main bundle says.
 static NSString *hostBundleID(void) {
+    NSString *identifier = hostBundle().bundleIdentifier;
+    if (identifier.length) return identifier;
     char path[4096];
     uint32_t size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) return nil;
@@ -74,10 +85,21 @@ void SGSignForLiveContainer(NSArray<NSString *> *paths, void (^done)(BOOL ok, NS
     };
     Class utils = sharedUtils();
     if (!utils) { answer(NO, @"not in LiveContainer"); return; }
-    if (!NSClassFromString(@"ZSigner")) dlopen("@executable_path/Frameworks/ZSign.dylib", RTLD_GLOBAL);
+    NSString *loadError = nil;
+    if (!NSClassFromString(@"ZSigner")) {
+        NSString *path = [hostBundle().bundlePath stringByAppendingPathComponent:@"Frameworks/ZSign.dylib"];
+        if (!path || !dlopen(path.fileSystemRepresentation, RTLD_GLOBAL)) {
+            const char *first = dlerror();
+            if (!dlopen("@executable_path/Frameworks/ZSign.dylib", RTLD_GLOBAL))
+                loadError = [NSString stringWithFormat:@"%s; %s", first ?: "no LiveContainer bundle", dlerror() ?: "?"];
+        }
+    }
     Class signer = NSClassFromString(@"ZSigner");
     SEL sign = NSSelectorFromString(@"signMachOPathArr:bundleId:cert:pass:completionHandler:");
-    if (![signer respondsToSelector:sign]) { answer(NO, @"LiveContainer's signer is not there"); return; }
+    if (![signer respondsToSelector:sign]) {
+        answer(NO, [NSString stringWithFormat:@"LiveContainer's signer is not there (%@)", loadError ?: @"loaded, no ZSigner"]);
+        return;
+    }
     NSString *password = classCall(utils, @"certificatePassword");
     NSString *group = classCall(utils, @"appGroupID");
     NSData *certificate = group.length ? [[[NSUserDefaults alloc] initWithSuiteName:group] objectForKey:@"LCCertificateData"] : nil;

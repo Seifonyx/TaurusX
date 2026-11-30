@@ -73,7 +73,7 @@ jobs:
 
       - name: Harness checks
         if: always()
-        run: sh harness/test.sh header drawer relaunch lockstar lockdrift localmatch coverplaceholder menutidy libraryhide playglyph perfbase perf
+        run: sh harness/test.sh header drawer relaunch lockstar lockdrift localmatch coverplaceholder menutidy libraryhide playglyph lcprompt perfbase perf
 
       - uses: actions/upload-artifact@v5
         if: always()

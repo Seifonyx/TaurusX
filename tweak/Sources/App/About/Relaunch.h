@@ -11,3 +11,6 @@ void SGSignForLiveContainer(NSArray<NSString *> *paths, void (^done)(BOOL ok, NS
 // The libraries in TaurusX's Tweaks folder (TaurusX.dylib, TaurusFixes.dylib...); with `unloadedOnly`, those that
 // did not load, which a library LiveContainer could not sign is (its "Failed to load tweaks"). Empty outside one.
 NSArray<NSString *> *SGTweakLibraries(BOOL unloadedOnly);
+// LiveContainer's prompt to switch to this app itself (LCPromptGuard.x), which is not shown.
+@class UIViewController;
+BOOL SGIsSelfSwitchPrompt(UIViewController *presented);

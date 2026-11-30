@@ -107,9 +107,19 @@ static void skipGlyph(UIView *host, NSString *identifier, const void *findKey, N
 
 #pragma mark - play
 
+// Showing is turning: a spinner Spotify leaves in place, visible and still, is not one (9.2.2 keeps it up between
+// loads), and taking it for one hid the glyph for good, leaving Spotify's own icon on play with its pause hidden.
+static BOOL animating(CALayer *layer, int depth) {
+    if (layer.animationKeys.count) return YES;
+    if (depth > 3) return NO;
+    for (CALayer *sub in layer.sublayers) if (animating(sub, depth + 1)) return YES;
+    return NO;
+}
+
 static BOOL spinnerShowing(UIButton *button) {
     for (UIView *sub in button.subviews) {
-        if (!sub.hidden && sub.alpha > 0.01 && [NSStringFromClass(sub.class) containsString:@"SpinnerView"]) return YES;
+        if (!sub.hidden && sub.alpha > 0.01 && [NSStringFromClass(sub.class) containsString:@"SpinnerView"] && animating(sub.layer, 0))
+            return YES;
     }
     return NO;
 }
@@ -298,12 +308,52 @@ static UILabel *monospaced(UIView *host, NSString *identifier, const void *findK
     return label;
 }
 
+// What a tap finds in the play button, for the log: every view under it with its class, frame, visibility and picture,
+// and what the glyph and the player say a little after. The first three taps of a launch.
+static void describeTree(UIView *view, NSUInteger depth, NSMutableString *out) {
+    if (depth > 7) return;
+    NSString *picture = @"";
+    if ([view isKindOfClass:UIImageView.class]) {
+        UIImage *image = ((UIImageView *)view).image;
+        NSString *said = image.description;
+        NSRange symbol = [said rangeOfString:@"symbol("];
+        picture = image ? [NSString stringWithFormat:@" image %@%@", NSStringFromCGSize(image.size),
+                           symbol.location != NSNotFound ? [said substringWithRange:NSMakeRange(symbol.location, MIN(40, said.length - symbol.location))] : @""]
+                        : @" no image";
+    }
+    if ([view respondsToSelector:@selector(symbol)]) picture = [picture stringByAppendingFormat:@" glyph %@", [(id)view symbol]];
+    [out appendFormat:@"%@%@ %@ a%.2f%@%@%@\n", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
+        NSStringFromClass(view.class), NSStringFromCGRect(view.frame), view.alpha, view.hidden ? @" hidden" : @"",
+        view.layer.opacity < 1 ? [NSString stringWithFormat:@" opacity %.2f", view.layer.opacity] : @"", picture];
+    for (UIView *sub in view.subviews) describeTree(sub, depth + 1, out);
+}
+
+static void logTap(UIView *play) {
+    static NSUInteger taps;
+    if (taps++ >= 3) return;
+    NSMutableString *tree = [NSMutableString string];
+    describeTree(play.superview ?: play, 0, tree);
+    SPTPlayerState *before = SGPlayerState();
+    SGRGlyphView *glyph = playGlyphOf(play);
+    SGLogLong([NSString stringWithFormat:@"redesign player: tap %lu on play, paused %d, glyph %@ a%.2f in window %d, registered %lu",
+               (unsigned long)taps, before.isPaused, glyph.symbol, glyph.alpha, glyph.window != nil, (unsigned long)sg_playViews.count], tree);
+    for (NSNumber *after in @[@0.4, @1.6]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRGlyphView *now = playGlyphOf(play);
+            SGLog(@"redesign player: %.1f s after tap: paused %d, glyph %@ a%.2f, spinner %d, glyph frontmost %d", after.doubleValue,
+                  SGPlayerState().isPaused, now.symbol, now.alpha, spinnerShowing(objc_getAssociatedObject(play, &kPlayButtonKey)),
+                  now.superview.subviews.lastObject == now);
+        });
+    }
+}
+
 // The action the play button's own UIButton sends (objc-methods.txt: -[PlayButtonView uiButtonTapped]).
 // Only the player's button turns the glyph: the sticky header and every page with a play button of
 // its own use the same class.
 %hook _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView
 - (void)uiButtonTapped {
     if ([sg_playViews containsObject:(UIView *)self]) {
+        logTap((UIView *)self);
         playTapped((UIView *)self);
         static dispatch_once_t once;
         dispatch_once(&once, ^{ SGLog(@"redesign player: play glyph turned at the tap"); });
