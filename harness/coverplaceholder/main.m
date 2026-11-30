@@ -173,14 +173,14 @@ static UIImage *picture(UIColor *color) {
 
     // 7
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(20, 300, 374, 64)];
-    UIView *art = [[element alloc] initWithFrame:CGRectMake(8, 8, 48, 48)];
-    UIImageView *artImage = [[UIImageView alloc] initWithFrame:art.bounds];
-    UIView *artPlaceholder = [[elementPlaceholder alloc] initWithFrame:art.bounds];
-    [art addSubview:artImage];
-    [art addSubview:artPlaceholder];
+    UIView *cardArt = [[element alloc] initWithFrame:CGRectMake(8, 8, 48, 48)];
+    UIImageView *artImage = [[UIImageView alloc] initWithFrame:cardArt.bounds];
+    UIView *artPlaceholder = [[elementPlaceholder alloc] initWithFrame:cardArt.bounds];
+    [cardArt addSubview:artImage];
+    [cardArt addSubview:artPlaceholder];
     UIImageView *button = [[UIImageView alloc] initWithFrame:CGRectMake(320, 14, 36, 36)];
     button.image = spotify;
-    [card addSubview:art];
+    [card addSubview:cardArt];
     [card addSubview:button];
     [root addSubview:card];
     artImage.image = cover;
