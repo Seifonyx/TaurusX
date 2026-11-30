@@ -23,6 +23,8 @@ STOP_AT=${STOP_AT:-19200}     # 320 min
 BEGAN=$(date +%s)
 SEEN="$RUNNER_TEMP/keeper-seen"
 : > "$SEEN"
+OURS="$RUNNER_TEMP/keeper-ours"
+: > "$OURS"
 relayed=no
 last_heads=""
 hot_until=0
@@ -59,9 +61,43 @@ tested() {
     return 1
 }
 
+# Each check run carries the keeper run that made it (external_id).
 new_check() { # sha name -> id
-    gh api -X POST "repos/$R/check-runs" -f name="$2" -f head_sha="$1" -f status=in_progress -f details_url="$URL" --jq .id
+    gh api -X POST "repos/$R/check-runs" -f name="$2" -f head_sha="$1" -f status=in_progress -f details_url="$URL" \
+        -f external_id="$ME" --jq .id
 }
+
+abandon_check() { # id why
+    gh api -X PATCH "repos/$R/check-runs/$1" -f status=completed -f conclusion=cancelled -f "output[title]=$2" \
+        -f "output[summary]=$2" >/dev/null 2>&1
+}
+
+# A push already the keepers': a check run of that name done, or in progress under a keeper still running. One left in
+# progress by a keeper that stopped (cancelled, or out of time mid-push) is marked abandoned and the push is taken again:
+# left as it was, it kept every later keeper away from the push (1 December, trial 3).
+taken() { # sha name
+    q=$(printf '%s' "$2" | sed 's/ /%20/g')
+    gh api "repos/$R/commits/$1/check-runs?check_name=$q" --jq '.check_runs[] | "\(.id) \(.status) \(.external_id // "-")"' \
+        > "$RUNNER_TEMP/keeper-checks" 2>/dev/null || return 0
+    while read -r c_id c_status c_owner; do
+        [ "$c_status" = completed ] && return 0
+        [ "$c_owner" = "$ME" ] && return 0
+        owner=$(gh api "repos/$R/actions/runs/$c_owner" --jq .status 2>/dev/null)
+        [ "$owner" = in_progress ] && return 0
+        say "check run $c_id on $1 left in progress by keeper run $c_owner ($owner), abandoned"
+        abandon_check "$c_id" "abandoned: keeper run $c_owner stopped before finishing"
+    done < "$RUNNER_TEMP/keeper-checks"
+    return 1
+}
+
+# Stopped (cancelled, or the job's time is up): the check run being worked on is closed as cancelled, not left open.
+current_check=""
+on_stop() {
+    [ -n "$current_check" ] && abandon_check "$current_check" "cancelled: keeper run $ME was stopped"
+    say "stopped"
+    exit 1
+}
+trap on_stop INT TERM
 
 finish_check() { # id conclusion title summary-file text-file
     gh api -X PATCH "repos/$R/check-runs/$1" -f status=completed -f conclusion="$2" -f "output[title]=$3" \
@@ -78,15 +114,16 @@ process() { # sha branch
     case $branch in
         taurus-060) kind=release ;;
         test/*) kind=tests ;;
-        *) return ;;
+        *) return 1 ;;
     esac
     name="keeper $kind"
-    [ "$(check_count "$sha" "$name")" -gt 0 ] 2>/dev/null && return
-    cid=$(new_check "$sha" "$name") || { say "could not make the check run for $sha"; return; }
+    taken "$sha" "$name" && return 1
+    cid=$(new_check "$sha" "$name") || { say "could not make the check run for $sha"; return 1; }
+    current_check=$cid
     say "$branch $sha: $name (check run $cid)"
     git fetch -q origin "$sha" && git checkout -qf --detach "$sha" || {
         printf 'could not check out %s\n' "$sha" > "$RUNNER_TEMP/s.txt"; cp "$RUNNER_TEMP/s.txt" "$RUNNER_TEMP/t.txt"
-        finish_check "$cid" failure "checkout failed" "$RUNNER_TEMP/s.txt" "$RUNNER_TEMP/t.txt"; return; }
+        finish_check "$cid" failure "checkout failed" "$RUNNER_TEMP/s.txt" "$RUNNER_TEMP/t.txt"; current_check=""; return 0; }
     tests=yes
     if [ $kind = release ]; then
         case $(git log -1 --format=%B) in *"[quick]"*) tests=no ;; esac
@@ -116,11 +153,13 @@ process() { # sha branch
     tail -c 60000 "$log" > "$RUNNER_TEMP/t.txt"
     if [ $kind = release ]; then title="release $(tr -d '\r\n ' < version.txt): $conclusion"; else title="tests: $conclusion"; fi
     finish_check "$cid" $conclusion "$title in $secs s" "$RUNNER_TEMP/s.txt" "$RUNNER_TEMP/t.txt" || say "could not finish check run $cid"
+    current_check=""
     if [ $kind = release ] && [ $tests = yes ] && [ $st -eq 0 ] && [ "$(check_count "$sha" "keeper tests")" = 0 ]; then
         t=$(new_check "$sha" "keeper tests") && finish_check "$t" success "tests: success (in the release run)" "$RUNNER_TEMP/s.txt" "$RUNNER_TEMP/t.txt"
     fi
     say "$branch $sha: $conclusion in $secs s"
     clean_simulators
+    return 0
 }
 
 # Pushes that are the keeper's: the workflow's run of a branch's current head, done, with its Mac job left out.
@@ -131,9 +170,11 @@ scan() {
     while read -r id sha branch; do
         grep -qx "$id" "$SEEN" && continue
         printf '%s\n' "$heads" | awk -v s="$sha" -v r="refs/heads/$branch" '$1 == s && $2 == r { f = 1 } END { exit !f }' || continue
-        echo "$id" >> "$SEEN"
-        n=$(gh api "repos/$R/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="ci" and .conclusion=="skipped")] | length' 2>/dev/null)
-        [ "${n:-0}" -gt 0 ] && echo "$sha $branch"
+        # The keepers' pushes are looked at again on each scan (taken() decides), so one a stopped keeper left is
+        # taken again; the workflow's own are not looked at again.
+        if grep -qx "$id" "$OURS"; then echo "$sha $branch"; continue; fi
+        n=$(gh api "repos/$R/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="ci" and .conclusion=="skipped")] | length' 2>/dev/null) || continue
+        if [ "${n:-0}" -gt 0 ]; then echo "$id" >> "$OURS"; echo "$sha $branch"; else echo "$id" >> "$SEEN"; fi
     done
 }
 
@@ -160,8 +201,10 @@ while :; do
         work=$(scan "$last_heads")
         if [ -n "$work" ]; then
             printf '%s\n' "$work" > "$RUNNER_TEMP/keeper-work"
-            while read -r w_sha w_branch; do process "$w_sha" "$w_branch" < /dev/null; done < "$RUNNER_TEMP/keeper-work"
-            continue
+            did=no
+            while read -r w_sha w_branch; do process "$w_sha" "$w_branch" < /dev/null && did=yes; done < "$RUNNER_TEMP/keeper-work"
+            # After work, straight to the next look; with every push taken already, the usual wait.
+            [ $did = yes ] && continue
         fi
     fi
     sleep 10
