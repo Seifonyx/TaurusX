@@ -13,7 +13,7 @@ void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) { HarnessObser
 
 void SGLogMessage(NSString *message) {
     if ([message containsString:@"target set"]) HarnessTargetsSet++;
-    NSLog(@"[tweak] %@", message);
+    NSLog(@"[harness] tweak: %@", message);
 }
 
 NSArray<NSString *> *SGLockScreenAvailableStarViews(void) { return @[@"canvas", @"lyrics"]; }

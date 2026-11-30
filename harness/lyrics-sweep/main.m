@@ -101,6 +101,8 @@ int main(int argc, char **argv) {
         printf("%s sweep written in %.2f s, %.1f MB, %.0fx%.0f, line sung over %.1f s\n", ok ? "PASS" : "FAIL", took,
                [attributes fileSize] / 1e6, size.width, size.height, t);
         if (!ok) return 1;
+        printf("sweep: %lu frames drawn, %lu stored; drawing %.2f s, JPEG %.2f s\n", (unsigned long)SGLyricsClipLastSweep.drawn,
+               (unsigned long)SGLyricsClipLastSweep.stored, SGLyricsClipLastSweep.drawSeconds, SGLyricsClipLastSweep.encodeSeconds);
 
         // 2: distinct frames while the line is sung.
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];

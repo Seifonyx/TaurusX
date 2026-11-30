@@ -97,5 +97,6 @@ typedef struct {
     double seconds;
     NSUInteger drawn, stored;
     CGFloat fontSize, column;
+    double drawSeconds, encodeSeconds;
 } SGLyricsClipSweepStats;
 extern SGLyricsClipSweepStats SGLyricsClipLastSweep;

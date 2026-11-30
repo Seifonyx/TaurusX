@@ -84,6 +84,9 @@ static void songChange(void) {
     [NSUserDefaults.standardUserDefaults setObject:@"canvas" forKey:@"harness.view"];
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"spotifyglass.lockscreen.star"];
     spin(0.3);
+    extern id HarnessObserver;
+    NSLog(@"[harness] star default %d, tweak observer %@", [NSUserDefaults.standardUserDefaults boolForKey:@"spotifyglass.lockscreen.star"],
+          HarnessObserver);
 
     // 1
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];

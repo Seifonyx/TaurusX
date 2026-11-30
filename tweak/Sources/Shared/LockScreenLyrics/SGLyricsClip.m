@@ -1768,13 +1768,20 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         if (plan.neighboursImage) CGContextDrawImage(paint, bounds, plan.neighboursImage);
         still = CGBitmapContextCreateImage(paint);
     }
+    // Each frame draws only within `changing`, so the layers are cut to it once: a draw of a whole-frame image, even
+    // clipped to a sliver, cost more than the sliver.
+    CGRect cut = CGRectMake(changing.origin.x, size.height - CGRectGetMaxY(changing), changing.size.width, changing.size.height);
+    CGImageRef stillBand = still ? CGImageCreateWithImageInRect(still, cut) : NULL;
+    CGImageRef dimBand = dimImage ? CGImageCreateWithImageInRect(dimImage, cut) : NULL;
+    CGImageRef litBand = litImage ? CGImageCreateWithImageInRect(litImage, cut) : NULL;
+    double drawSeconds = 0, encodeSeconds = 0;
 
     NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
     [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
     CMVideoFormatDescriptionRef format = NULL;
     AVAssetWriterInput *input = nil;
-    BOOL ok = writer && paint && still && dimImage && litImage && layout && dimLayout && ramp
+    BOOL ok = writer && paint && stillBand && dimBand && litBand && layout && dimLayout && ramp
         && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) == noErr;
     if (ok) {
         input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil sourceFormatHint:format];
@@ -1822,7 +1829,8 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             // Only the rows' band is drawn again: the still under it, then every piece of the line over that.
             CGContextSaveGState(paint);
             CGContextClipToRect(paint, changing);
-            CGContextDrawImage(paint, bounds, still);
+            CFAbsoluteTime drawFrom = CFAbsoluteTimeGetCurrent();
+            CGContextDrawImage(paint, changing, stillBand);
             for (NSUInteger k = 0; k < pieceCount; k++) {
                 SweepPiece p = pieces[k];
                 double duration = MAX(p.end - p.start, 0.06);
@@ -1858,9 +1866,9 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                 }
                 CGContextClipToRect(paint, p.slice);
                 // Always under: its dark shadow keeps the white readable over a light cover.
-                CGContextDrawImage(paint, bounds, dimImage);
+                CGContextDrawImage(paint, changing, dimBand);
                 if (reach >= (double)p.to) {
-                    CGContextDrawImage(paint, bounds, litImage);
+                    CGContextDrawImage(paint, changing, litBand);
                 } else if (reach > (double)p.from) {
                     CGFloat edge = xAt(p, reach);
                     CGFloat solid = edge - feather / 2;
@@ -1868,14 +1876,14 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                     if (solid > minX) {
                         CGContextSaveGState(paint);
                         CGContextClipToRect(paint, CGRectMake(minX, p.slice.origin.y, solid - minX, p.slice.size.height));
-                        CGContextDrawImage(paint, bounds, litImage);
+                        CGContextDrawImage(paint, changing, litBand);
                         CGContextRestoreGState(paint);
                     }
                     // The soft edge: one draw through a ramp, light fading out over `feather`.
                     if (solid + feather > minX && solid < maxX) {
                         CGContextSaveGState(paint);
                         CGContextClipToMask(paint, CGRectMake(solid, p.slice.origin.y, feather, p.slice.size.height), ramp);
-                        CGContextDrawImage(paint, bounds, litImage);
+                        CGContextDrawImage(paint, changing, litBand);
                         CGContextRestoreGState(paint);
                     }
                 }
@@ -1883,9 +1891,18 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             }
             CGContextRestoreGState(paint);
 
-            CGImageRef drawn = CGBitmapContextCreateImage(paint);
+            // The frame read straight from the context's memory, not copied out of it first; done with before the next draw.
+            CFAbsoluteTime encodeFrom = CFAbsoluteTimeGetCurrent();
+            drawSeconds += encodeFrom - drawFrom;
+            size_t bytesPerRow = CGBitmapContextGetBytesPerRow(paint), rows = CGBitmapContextGetHeight(paint);
+            CGDataProviderRef bytes = CGDataProviderCreateWithData(NULL, CGBitmapContextGetData(paint), bytesPerRow * rows, NULL);
+            CGImageRef drawn = CGImageCreate(CGBitmapContextGetWidth(paint), rows, 8, 32, bytesPerRow,
+                                             CGBitmapContextGetColorSpace(paint), CGBitmapContextGetBitmapInfo(paint), bytes,
+                                             NULL, false, kCGRenderingIntentDefault);
+            CGDataProviderRelease(bytes);
             NSData *jpeg = drawn ? jpegOf(drawn, kSweepQuality) : nil;
             CGImageRelease(drawn);
+            encodeSeconds += CFAbsoluteTimeGetCurrent() - encodeFrom;
             drawnFrames++;
             ok = jpeg != nil;
             if (ok && held) {
@@ -1909,6 +1926,9 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     }
     if (paint) CGContextRelease(paint);
     CGImageRelease(still);
+    CGImageRelease(stillBand);
+    CGImageRelease(dimBand);
+    CGImageRelease(litBand);
     CGImageRelease(dimImage);
     CGImageRelease(litImage);
     CGImageRelease(ramp);
@@ -1931,7 +1951,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     BOOL moved = [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
     SGLyricsClipLastSweep = (SGLyricsClipSweepStats){
         .seconds = CFAbsoluteTimeGetCurrent() - began, .drawn = drawnFrames, .stored = keptFrames, .fontSize = fontSize,
-        .column = plan.lineBox.size.width / size.width,
+        .column = plan.lineBox.size.width / size.width, .drawSeconds = drawSeconds, .encodeSeconds = encodeSeconds,
     };
     return moved;
 }
