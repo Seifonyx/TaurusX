@@ -156,7 +156,8 @@ static HarnessShown *lastShownWith(NSString *prefix) {
 
     __block NSUInteger offersBeforeCover = 0;
     __block NSString *firstFile = nil;
-    at(2.4, ^{
+    __block NSInteger coverAt = 0;
+    at(2.0, ^{
         offersBeforeCover = sg_offers.count;
         NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
         NSURL *folder = [caches URLByAppendingPathComponent:@"spoti.pw/Lyrics" isDirectory:YES];
@@ -165,7 +166,8 @@ static HarnessShown *lastShownWith(NSString *prefix) {
         MPMediaItemArtwork *artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:cover.size
             requestHandler:^UIImage *(CGSize size) { return cover; }];
         MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = @{MPMediaItemPropertyTitle: @"Song", MPMediaItemPropertyArtwork: artwork};
-        NSLog(@"[harness] the cover came at %ld ms", (long)HarnessPositionMs());
+        coverAt = HarnessPositionMs();
+        NSLog(@"[harness] the cover came at %ld ms", (long)coverAt);
     });
     at(5.0, ^{
         HarnessLyricsOn = NO;
@@ -200,7 +202,7 @@ static HarnessShown *lastShownWith(NSString *prefix) {
         }
         if (!offersBeforeCover) [wrong addObject:@"no lines offered before the cover"];
         if (!redrawn) [wrong addObject:@"no lines offered again under new IDs after the cover"];
-        if (redrawn && redrawn.offeredAtMs > 4600) [wrong addObject:@"offered again only after the next line began"];
+        if (redrawn && redrawn.offeredAtMs - coverAt > 2500) [wrong addObject:@"offered again over 2.5 s after the cover came"];
         if (firstFile && ![NSFileManager.defaultManager fileExistsAtPath:firstFile]) [wrong addObject:@"the first clip's file was deleted under the lock screen"];
         checks++;
         if (wrong.count) failures++;

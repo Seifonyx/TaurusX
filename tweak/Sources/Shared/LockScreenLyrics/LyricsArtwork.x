@@ -247,6 +247,28 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
     return file;
 }
 
+// The line being sung goes before the lines drawn ahead: queued behind two or three of them (a cover coming late has
+// every line drawn again), it came seconds late. A line ahead finding one waiting goes to the back of the queue.
+static NSInteger sg_urgentWaiting;   // under sg_lock
+
+static void writeOnQueue(NSString *artworkID, SGLockLine *line, CGSize size, NSString *key, BOOL urgent) {
+    dispatch_async(sg_queue, ^{
+        BOOL wanted, yield = NO;
+        @synchronized (sg_lock) {
+            if (urgent) sg_urgentWaiting--;
+            else yield = sg_urgentWaiting > 0;
+            wanted = [sg_wanted containsObject:artworkID];
+        }
+        if (yield && wanted) {
+            writeOnQueue(artworkID, line, size, key, NO);
+            return;
+        }
+        BOOL ready = wanted && writeClip(artworkID, line, size) != nil;
+        @synchronized (sg_lock) { [sg_preparing removeObject:key]; }
+        if (ready && urgent) dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
+    });
+}
+
 // Pre-renders both preview and clip before handing an artworkID to SpringBoard, and draws upcoming lines ahead
 // so a line change hands both over from cache in 0 ms without flashing the plain album cover.
 static void drawAhead(NSString *artworkID, SGLockLine *line, BOOL urgent) {
@@ -260,15 +282,16 @@ static void drawAhead(NSString *artworkID, SGLockLine *line, BOOL urgent) {
         @synchronized (sg_lock) {
             if ([sg_preparing containsObject:key]) continue;
             [sg_preparing addObject:key];
+            if (video && urgent) sg_urgentWaiting++;
         }
-        dispatch_async(video ? sg_queue : sg_previewQueue, ^{
+        if (video) {
+            writeOnQueue(artworkID, line, size, key, urgent);
+            continue;
+        }
+        dispatch_async(sg_previewQueue, ^{
             BOOL wanted;
             @synchronized (sg_lock) { wanted = [sg_wanted containsObject:artworkID]; }
-            BOOL ready = NO;
-            if (wanted) {
-                if (video) ready = writeClip(artworkID, line, size) != nil;
-                else ready = (previewFor(artworkID, line, size) != nil);
-            }
+            BOOL ready = wanted && previewFor(artworkID, line, size) != nil;
             @synchronized (sg_lock) { [sg_preparing removeObject:key]; }
             if (ready && urgent) {
                 dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
