@@ -340,7 +340,7 @@ static NSString *trimmed(NSString *text) {
 
 - (void)showFind {
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
-    content.text = _finding ? @"Looking it up…" : @"Find info online";
+    content.text = _finding ? @"Looking it upâ€¦" : @"Find info online";
     content.secondaryText = @"Names and a full-size cover from Apple Music's catalog, matched to this file's length";
     content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     content.image = [UIImage systemImageNamed:@"magnifyingglass"];
@@ -392,8 +392,8 @@ static NSString *lengthText(NSInteger seconds) {
     __weak typeof(self) weakSelf = self;
     for (NSDictionary *match in [matches subarrayWithRange:NSMakeRange(0, MIN(matches.count, 6))]) {
         NSString *length = lengthText([match[@"seconds"] integerValue]);
-        NSString *album = [match[@"album"] length] ? [@" · " stringByAppendingString:match[@"album"]] : @"";
-        NSString *title = [NSString stringWithFormat:@"%@ — %@%@%@", match[@"title"], match[@"artist"], album,
+        NSString *album = [match[@"album"] length] ? [@" Â· " stringByAppendingString:match[@"album"]] : @"";
+        NSString *title = [NSString stringWithFormat:@"%@ â€” %@%@%@", match[@"title"], match[@"artist"], album,
                            length.length ? [NSString stringWithFormat:@" (%@)", length] : @""];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [weakSelf applyMatch:match];
