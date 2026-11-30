@@ -60,10 +60,15 @@ static void localCover(UIView *row, UIView *art) {
     SGForEachView(titleView ?: row, ^(UIView *v) {
         if (!title && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) title = ((UILabel *)v).text;
     });
-    UIImage *cover = title ? SGLocalFileCoverForRowTitle(title) : nil;
+    // Drawn at the artwork's own size: the row sizes itself from its picture, and the full cover made it hundreds of
+    // points tall, the cover a strip down its side.
+    CGFloat edge = MIN(art.bounds.size.width, art.bounds.size.height);
+    CGSize side = edge >= 24 && edge <= 96 ? CGSizeMake(edge, edge) : CGSizeMake(48, 48);
+    UIImage *cover = title ? SGMarkedCoverSized(SGLocalFileCoverForRowTitle(title), side) : nil;
     if (cover) {
-        if (image.image != cover) image.image = SGMarkedCover(cover);
+        if (image.image != cover) image.image = cover;
         image.contentMode = UIViewContentModeScaleAspectFill;
+        image.clipsToBounds = YES;
         SGShowMarkedCover(image, art);
     } else if (ours) {
         image.image = nil;

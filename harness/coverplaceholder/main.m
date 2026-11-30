@@ -7,7 +7,9 @@
 //   3 a placeholder added after the cover is hidden too; one outside Encore's image view is left alone
 //   4 a view of another kind (the player's ElementView): the cover brought over what Spotify drew above it, and its
 //     placeholder hidden
-// The log ends with "coverplaceholder checks: n of 4 right -- PASS".
+//   5 a list row that sizes itself from its picture (an image view with no size of its own in a stack): with the
+//     cover drawn at the artwork's size it stays 48 pt tall (the full cover made the row hundreds of points tall)
+// The log ends with "coverplaceholder checks: n of 5 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -114,6 +116,32 @@ static UIImage *picture(UIColor *color) {
     NSLog(@"[harness] check 4 another view: cover in front %d, placeholder alpha %.0f, Spotify's own picture left %d -- %@",
           box.subviews.lastObject == art || box.subviews[box.subviews.count - 3] == art, drawnOver.alpha, untouched,
           front && untouched ? @"ok" : @"WRONG");
+
+    // 5
+    UIGraphicsImageRendererFormat *big = [UIGraphicsImageRendererFormat preferredFormat];
+    big.scale = 1;
+    UIImage *full = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1200, 1200) format:big] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.purpleColor setFill];
+        UIRectFill(CGRectMake(0, 0, 1200, 1200));
+    }];
+    UIImage *thumb = SGMarkedCoverSized(full, CGSizeMake(48, 48));
+    CGFloat (^rowHeight)(UIImage *) = ^CGFloat(UIImage *picture) {
+        UIImageView *art = [[UIImageView alloc] initWithImage:picture];
+        art.contentMode = UIViewContentModeScaleAspectFill;
+        UILabel *title = [UILabel new];
+        title.text = @"Death Metal";
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[art, title]];
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 12;
+        [art.widthAnchor constraintEqualToConstant:48].active = YES;
+        return [row systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height;
+    };
+    CGFloat sized = rowHeight(thumb), whole = rowHeight(full);
+    BOOL kept = fabs(sized - 48) < 0.5 && SGIsMarkedCover(thumb) && thumb == SGMarkedCoverSized(full, CGSizeMake(48, 48));
+    checks++;
+    if (!kept) failures++;
+    NSLog(@"[harness] check 5 a self-sizing row: %.0f pt tall with the sized cover (the full one: %.0f pt) -- %@", sized, whole,
+          kept ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

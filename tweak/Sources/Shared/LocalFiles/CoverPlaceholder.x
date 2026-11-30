@@ -31,6 +31,32 @@ static void placeholdersFor(UIView *holder) {
     }
 }
 
+static char kSizedKey;
+
+UIImage *SGMarkedCoverSized(UIImage *cover, CGSize size) {
+    if (!cover || size.width < 1 || size.height < 1) return nil;
+    NSMutableDictionary<NSString *, UIImage *> *sized = objc_getAssociatedObject(cover, &kSizedKey);
+    if (!sized) {
+        sized = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(cover, &kSizedKey, sized, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSString *key = NSStringFromCGSize(size);
+    UIImage *made = sized[key];
+    if (made) return made;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = YES;
+    made = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        // Filled, as the image view's aspect fill would: the middle of a cover that is not square.
+        CGFloat scale = MAX(size.width / MAX(cover.size.width, 1), size.height / MAX(cover.size.height, 1));
+        CGSize drawn = CGSizeMake(cover.size.width * scale, cover.size.height * scale);
+        [cover drawInRect:CGRectMake((size.width - drawn.width) / 2, (size.height - drawn.height) / 2, drawn.width, drawn.height)];
+    }];
+    SGMarkedCover(made);
+    if (sized.count > 8) [sized removeAllObjects];
+    sized[key] = made;
+    return made;
+}
+
 void SGShowMarkedCover(UIImageView *image, UIView *root) {
     if (!image || !SGIsMarkedCover(image.image)) return;
     if (image.hidden) image.hidden = NO;

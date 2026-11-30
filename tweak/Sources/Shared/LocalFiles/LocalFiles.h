@@ -60,6 +60,9 @@ NSString *SGLocalFileCoverURL(NSString *path);
 // Spotify's PlaceholderView beside it, drawn over the picture, is hidden while it shows (LocalFileInfo.x).
 UIImage *SGMarkedCover(UIImage *image);
 BOOL SGIsMarkedCover(UIImage *image);
+// `cover` drawn at `size` (points, the screen's scale) and marked, kept per cover and size. For an image view whose
+// size comes from its picture (a list row's artwork): the full cover's own size made the row hundreds of points tall.
+UIImage *SGMarkedCoverSized(UIImage *cover, CGSize size);
 // The cover of the local file a row of that title is (an edit's, by SGLocalFileCoversByTitle); nil for none. Main thread.
 UIImage *SGLocalFileCoverForRowTitle(NSString *title);
 // `image`, just given a marked cover, put over whatever Spotify draws in its place: brought to the front of each view
