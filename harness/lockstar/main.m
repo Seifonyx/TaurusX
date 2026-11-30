@@ -73,7 +73,8 @@ static void songChange(void) {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
-    dispatch_async(dispatch_get_main_queue(), ^{ [self run]; });
+    // From a run-loop timer, not a main-queue block: the tweak's own main-queue work must run while this spins.
+    [self performSelector:@selector(run) withObject:nil afterDelay:0.1];
     return YES;
 }
 

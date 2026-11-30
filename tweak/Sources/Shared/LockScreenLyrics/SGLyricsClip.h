@@ -100,3 +100,5 @@ typedef struct {
     double drawSeconds, encodeSeconds;
 } SGLyricsClipSweepStats;
 extern SGLyricsClipSweepStats SGLyricsClipLastSweep;
+// For the harness: each frame is made to take this many times as long, as on a phone slower than the Mac it runs on.
+extern double SGLyricsClipSweepSlowdown;

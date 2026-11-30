@@ -4,15 +4,16 @@
 //   1 size: the line set across most of the screen's width (the lock screen shows the 3:4 clip at full width) and
 //     large, as Apple Music's lyrics are, not about 16 pt in the middle half
 //   2 smooth: at least 24 distinct frames a second while the line is sung
-//   3 quick: written in well under the time the line takes to sing (a locked phone is several times slower than
-//     this Mac, and the next lines must be ready before they are sung)
+//   3 keeps up: with every frame made three times as slow (a locked phone is several times slower than this Mac),
+//     still written in well under the time the line takes to sing, so the next lines are ready before they are sung;
+//     the writer spaces its frames out rather than fall behind
 //   4 on time: the lit share of the line grows word by word with the timings, and is all lit once the line is sung
 #import <AppKit/AppKit.h>
 #import "../../tweak/Sources/Shared/LockScreenLyrics/SGLyricsClip.m"
 
 static int failures = 0;
 // The longest a sweep may take to write, as a share of the time its line takes to sing, on the Mac that runs this.
-static const double kHarnessQuickest = 0.15;
+static const double kHarnessQuickest = 0.6;
 
 static void check(int n, NSString *what, BOOL ok, NSString *detail) {
     if (!ok) failures++;
@@ -123,10 +124,17 @@ int main(int argc, char **argv) {
                                                                    fps, (unsigned long)all]);
 
         // 3
-        double share = took / t;
-        check(3, @"quick", share <= kHarnessQuickest,
-              [NSString stringWithFormat:@"written in %.2f s, %.0f%% of the %.1f s it takes to sing; want %.0f%% or less on this Mac",
-                                          took, share * 100, t, kHarnessQuickest * 100]);
+        NSURL *slowFile = [NSURL fileURLWithPath:[out stringByAppendingPathComponent:@"sweep-slow.mov"]];
+        SGLyricsClipSweepSlowdown = 3;
+        CFAbsoluteTime slowFrom = CFAbsoluteTimeGetCurrent();
+        BOOL slowOK = SGLyricsClipWriteSweep(slowFile, backdrop, size, SGLyricsClipAnimated, SGLyricsClipWords, spec);
+        double slowTook = CFAbsoluteTimeGetCurrent() - slowFrom;
+        SGLyricsClipSweepSlowdown = 1;
+        double share = slowTook / t;
+        check(3, @"keeps up", slowOK && share <= kHarnessQuickest,
+              [NSString stringWithFormat:@"at full speed %.2f s (%.0f%% of the %.1f s line); three times slower %.2f s, %.0f%%, "
+                                          "%lu frames; want %.0f%% or less", took, took / t * 100, t, slowTook, share * 100,
+                                          (unsigned long)SGLyricsClipLastSweep.stored, kHarnessQuickest * 100]);
 
         // 4: lit share at each word's end, and once the line is sung.
         AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];

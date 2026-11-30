@@ -1635,6 +1635,7 @@ static uint64_t printStep(uint64_t print, int64_t value) {
 }
 
 SGLyricsClipSweepStats SGLyricsClipLastSweep;
+double SGLyricsClipSweepSlowdown = 1;
 
 BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
                             SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec) {
@@ -1903,6 +1904,8 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             NSData *jpeg = drawn ? jpegOf(drawn, kSweepQuality) : nil;
             CGImageRelease(drawn);
             encodeSeconds += CFAbsoluteTimeGetCurrent() - encodeFrom;
+            if (SGLyricsClipSweepSlowdown > 1)
+                [NSThread sleepForTimeInterval:(CFAbsoluteTimeGetCurrent() - drawFrom) * (SGLyricsClipSweepSlowdown - 1)];
             drawnFrames++;
             ok = jpeg != nil;
             if (ok && held) {
