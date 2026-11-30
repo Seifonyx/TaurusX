@@ -1,11 +1,12 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Playlist.h"
+#import "Shared/LocalFiles/LocalFiles.h"
 
 // Under the text rather than the whole row, as the Music app draws it; the trailing end clears the page margin.
 static const CGFloat kHairline = 0.5, kHairlineGap = 12;
 
-static char kRowKey, kArtKey, kSubtitleKey, kLineKey, kToolbarKey;
+static char kRowKey, kArtKey, kSubtitleKey, kLineKey, kToolbarKey, kTitleKey;
 
 static UIView *identified(UIView *root, NSString *identifier, const void *cacheKey) {
     return SGRFindByIdentifier(root, identifier, cacheKey);
@@ -35,6 +36,40 @@ static void applyHairline(UIView *row, CGFloat leading) {
     [CATransaction commit];
 }
 
+// A local file's row shows Spotify's placeholder: the file has no picture in it, and Spotify's list does not ask the mod
+// for the one set in Edit info (the player and the lock screen do). The row's title names the file, so its cover goes in
+// the row's artwork while the row shows the placeholder or a cover of ours; Spotify's own pictures are left alone, and
+// a reused row that is now another song gives the picture back to Spotify.
+static void localCover(UIView *row, UIView *art) {
+    UIImageView *image = nil;
+    for (UIView *part in art.subviews) {
+        if ([part isKindOfClass:UIImageView.class]) {
+            image = (UIImageView *)part;
+            break;
+        }
+    }
+    if (!image) return;
+    BOOL ours = SGIsMarkedCover(image.image);
+    // Spotify's own placeholder may be a picture in the view: a glyph, drawn as a template or far smaller than a cover.
+    UIImage *shown = image.image;
+    CGFloat pixels = MAX(shown.size.width, shown.size.height) * shown.scale;
+    BOOL placeholder = !shown || shown.renderingMode == UIImageRenderingModeAlwaysTemplate || pixels < 100;
+    if (!ours && !placeholder) return;
+    UIView *titleView = identified(row, @"Track.Row.Content.Title", &kTitleKey);
+    __block NSString *title = nil;
+    SGForEachView(titleView ?: row, ^(UIView *v) {
+        if (!title && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) title = ((UILabel *)v).text;
+    });
+    UIImage *cover = title ? SGLocalFileCoverForRowTitle(title) : nil;
+    if (cover) {
+        if (image.image != cover) image.image = SGMarkedCover(cover);
+        image.contentMode = UIViewContentModeScaleAspectFill;
+        SGShowMarkedCover(image, art);
+    } else if (ours) {
+        image.image = nil;
+    }
+}
+
 static void applyRow(UIView *cell) {
     clearSurface(cell);
     UIView *row = identified(cell, @"Encore.ListRow", &kRowKey);
@@ -54,6 +89,7 @@ static void applyRow(UIView *cell) {
         }
         CGRect frame = [row convertRect:art.bounds fromView:art];
         if (frame.size.width > 0) leading = CGRectGetMaxX(frame) + kHairlineGap;
+        localCover(row, art);
     }
 
     UIView *subtitle = identified(row, @"Track.Row.Content.Subtitle", &kSubtitleKey);

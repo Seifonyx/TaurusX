@@ -5,7 +5,9 @@
 //   3 only a near-certain match is applied without asking: not one with the wrong length, not one with no artist
 //   4 the same entry twice is offered once, and covers are asked for at full size
 //   5 songs added from the Files app: audio only, and a name already taken gets " 2" rather than replacing it
-// The log ends with "localmatch checks: n of 5 right -- PASS".
+//   6 a song played from a list (its URI with Spotify's "#..." after it) finds its edit; rows find their cover by
+//     title, a playing row's dots and case aside; a title two songs share with different covers finds none
+// The log ends with "localmatch checks: n of 6 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Shared/LocalFiles/LocalMatch.h"
 
@@ -108,6 +110,30 @@ static NSDictionary *song(NSString *title, NSString *artist, NSString *album, NS
     NSLog(@"[harness] check 5 songs added: %@, left %@, the song already there %@ -- %@", [placed componentsJoinedByString:@", "],
           [skipped componentsJoinedByString:@", "], kept, placedRight ? @"ok" : @"WRONG");
     [NSFileManager.defaultManager removeItemAtPath:root error:nil];
+
+    // 6
+    NSString *played = SGLocalFileBaseURI(@"spotify:local:::Death+Metal:59#1796051801398");
+    NSDictionary *edits = @{
+        @"spotify:local:::Death+Metal:59": @{@"cover": @"death.jpg"},
+        @"spotify:local:Yeat::Out+the+way:150": @{@"title": @"Out thë way", @"cover": @"yeat.jpg"},
+        @"spotify:local:::Intro:30": @{@"cover": @"one.jpg"},
+        @"spotify:local:Other::Intro:41": @{@"cover": @"two.jpg"},
+        @"spotify:local:::Plain:20": @{@"title": @"Plain"},
+    };
+    NSDictionary *byTitle = SGLocalFileCoversByTitle(edits, ^NSString *(NSString *uri) {
+        NSArray *parts = [uri componentsSeparatedByString:@":"];
+        return parts.count > 4 ? [parts[4] stringByReplacingOccurrencesOfString:@"+" withString:@" "] : nil;
+    });
+    NSString *row = byTitle[SGLocalFileTitleKey(@"… Death Metal")];
+    NSString *accented = byTitle[SGLocalFileTitleKey(@"OUT THE WAY")];
+    BOOL titled = [played isEqualToString:@"spotify:local:::Death+Metal:59"]
+        && [SGLocalFileBaseURI(@"spotify:track:abc#x") isEqualToString:@"spotify:track:abc#x"]
+        && [row isEqualToString:@"death.jpg"] && [accented isEqualToString:@"yeat.jpg"]
+        && !byTitle[SGLocalFileTitleKey(@"Intro")] && !byTitle[SGLocalFileTitleKey(@"Plain")];
+    checks++;
+    if (!titled) failures++;
+    NSLog(@"[harness] check 6 played from a list: %@; rows: playing row %@, accents %@, shared title %@ -- %@", played, row, accented,
+          byTitle[SGLocalFileTitleKey(@"Intro")] ?: @"none", titled ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] localmatch checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

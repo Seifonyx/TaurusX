@@ -195,3 +195,40 @@ NSArray<NSString *> *SGLocalFilePlaceImports(NSArray<NSURL *> *files, NSString *
     if (skipped) *skipped = left;
     return placed;
 }
+
+NSString *SGLocalFileBaseURI(NSString *uri) {
+    if (![uri isKindOfClass:NSString.class] || ![uri hasPrefix:@"spotify:local:"]) return uri;
+    NSRange mark = [uri rangeOfString:@"#"];
+    return mark.location == NSNotFound ? uri : [uri substringToIndex:mark.location];
+}
+
+NSString *SGLocalFileTitleKey(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return nil;
+    NSMutableCharacterSet *edge = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+    [edge formUnionWithCharacterSet:NSCharacterSet.punctuationCharacterSet];
+    [edge formUnionWithCharacterSet:NSCharacterSet.symbolCharacterSet];
+    [edge removeCharactersInString:@"()[]'\u2019!?&"];
+    NSString *trimmed = [title stringByTrimmingCharactersInSet:edge];
+    if (!trimmed.length) return nil;
+    return [trimmed stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch
+                                        locale:nil];
+}
+
+NSDictionary<NSString *, NSString *> *SGLocalFileCoversByTitle(NSDictionary<NSString *, NSDictionary *> *edits,
+                                                              NSString *(^fileTitle)(NSString *uri)) {
+    NSMutableDictionary<NSString *, NSString *> *covers = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *clashing = [NSMutableSet set];
+    for (NSString *uri in edits) {
+        NSDictionary *edit = edits[uri];
+        if (![edit isKindOfClass:NSDictionary.class]) continue;
+        NSString *cover = [edit[@"cover"] isKindOfClass:NSString.class] ? edit[@"cover"] : nil;
+        if (!cover.length) continue;
+        NSString *title = [edit[@"title"] isKindOfClass:NSString.class] && [edit[@"title"] length] ? edit[@"title"] : fileTitle(uri);
+        NSString *key = SGLocalFileTitleKey(title);
+        if (!key.length) continue;
+        if (covers[key] && ![covers[key] isEqualToString:cover]) [clashing addObject:key];
+        covers[key] = cover;
+    }
+    [covers removeObjectsForKeys:clashing.allObjects];
+    return covers;
+}

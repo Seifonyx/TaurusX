@@ -10,6 +10,7 @@
 #import <unistd.h>
 #import "Core/SGCore.h"
 #import "LocalFiles.h"
+#import "LocalMatch.h"
 
 static NSString *const kLocalPrefix = @"spotify:local:";
 // A cover is kept no larger than this on its longer side; the player draws it at under half that.
@@ -48,10 +49,39 @@ static void storeEdits(NSDictionary<NSString *, NSDictionary *> *edits) {
     else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyLocalFileEdits];
 }
 
+// Under the URI without what Spotify adds after "#" when it plays the file from a list: the first play after a launch
+// came that way, found no edit, and its cover was Spotify's placeholder until the song was played again.
 NSDictionary<NSString *, id> *SGLocalFileEditFor(NSString *uri) {
     if (!SGLocalFileIs(uri)) return nil;
-    id edit = allEdits()[uri];
+    NSDictionary *edits = allEdits();
+    id edit = edits[uri] ?: edits[SGLocalFileBaseURI(uri)];
     return [edit isKindOfClass:NSDictionary.class] ? edit : nil;
+}
+
+UIImage *SGLocalFileCoverForRowTitle(NSString *title) {
+    static NSDictionary<NSString *, NSString *> *byTitle;
+    static NSCache<NSString *, UIImage *> *images;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        images = [NSCache new];
+        images.countLimit = 64;
+        [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            byTitle = nil;
+            [images removeAllObjects];
+        }];
+    });
+    if (!byTitle) byTitle = SGLocalFileCoversByTitle(allEdits(), ^NSString *(NSString *uri) { return SGLocalFileTags(uri)[@"title"]; });
+    if (!byTitle.count) return nil;
+    NSString *name = byTitle[SGLocalFileTitleKey(title) ?: @""];
+    if (!name) return nil;
+    NSString *path = SGLocalFileCoverPath(@{@"cover": name});
+    UIImage *image = path ? [images objectForKey:path] : nil;
+    if (!image && path) {
+        image = [UIImage imageWithContentsOfFile:path];
+        if (image) [images setObject:image forKey:path];
+    }
+    return image;
 }
 
 NSString *SGLocalFileLyricsKey(NSString *uri) {
@@ -169,7 +199,7 @@ NSDictionary<NSString *, id> *SGTrackEditFor(NSString *uri, NSString *albumURI) 
     if (!stored.count && !local) return nil;
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     NSString *albumKey = trackEditKey(@"album", albumURI);
-    NSString *trackKey = trackEditKey(@"track", uri);
+    NSString *trackKey = trackEditKey(@"track", local ? SGLocalFileBaseURI(uri) : uri);
     NSDictionary *album = albumKey ? stored[albumKey] : nil;
     NSDictionary *track = trackKey ? stored[trackKey] : nil;
     if ([album isKindOfClass:NSDictionary.class]) [result addEntriesFromDictionary:album];

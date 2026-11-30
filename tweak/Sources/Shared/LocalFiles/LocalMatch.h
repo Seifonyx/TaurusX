@@ -27,3 +27,16 @@ void SGLocalFileMatchCover(NSDictionary<NSString *, id> *match, void (^done)(id 
 // be (the picker's copies are Spotify's to move) and copied otherwise. What is not audio, or could not be put there,
 // is left and named in `skipped`. Returns the names given, in the order picked. Any thread.
 NSArray<NSString *> *SGLocalFilePlaceImports(NSArray<NSURL *> *files, NSString *folder, NSArray<NSString *> **skipped);
+
+// A local file's URI without what Spotify puts after a "#" when it plays one from a list (spotify:local:::Song:59#17960518):
+// edits are kept under the URI without it. Anything else is returned as it is.
+NSString *SGLocalFileBaseURI(NSString *uri);
+
+// The covers of local files by the title their rows show, for rows that show Spotify's placeholder: `edits` are the
+// local files' edits by URI ({title, cover...}), `fileTitle` a file's own title from its URI. Keys are titles folded
+// for comparison (SGLocalFileTitleKey); a title two files share with different covers is left out.
+NSDictionary<NSString *, NSString *> *SGLocalFileCoversByTitle(NSDictionary<NSString *, NSDictionary *> *edits,
+                                                              NSString *(^fileTitle)(NSString *uri));
+// A row's title folded for SGLocalFileCoversByTitle: case, accents and width ignored, a playing row's leading dots or
+// marks and the spaces around it taken off.
+NSString *SGLocalFileTitleKey(NSString *title);
