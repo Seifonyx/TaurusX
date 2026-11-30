@@ -34,7 +34,9 @@ if [ "$TESTS" = yes ]; then
     SIM=$(sh "$HERE/sim.sh") || exit 1
     export SIM
     # shellcheck disable=SC2086
-    RESULTS="$HERE/build/results/checks" sh "$HERE/test.sh" $CHECKS || status=1
+    # 90 s each at most, not 30: the first app on a simulator just booted, on a Mac compiling, logged nothing in 30 s.
+    # A harness ends as soon as it logs PASS or FAIL, so the limit only costs time when one hangs.
+    LIMIT=90 RESULTS="$HERE/build/results/checks" sh "$HERE/test.sh" $CHECKS || status=1
 fi
 
 wait $build
