@@ -28,7 +28,7 @@ build_app() {
         -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Redesigned/Kit" -I"$SRC/App/About" -isysroot "$SDK" \
         -Wno-deprecated-declarations \
         $sources \
-        -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
+        -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation ${HARNESS_LDFLAGS:-} \
         -o "$OUT/$name.app/$name"
     cat > "$OUT/$name.app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

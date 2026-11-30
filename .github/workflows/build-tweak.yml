@@ -53,8 +53,21 @@ jobs:
           path: theos
           submodules: recursive
 
+      # The lock screen's lyrics as a locked phone draws them (JPEG frames, no encoder), read back as the lock screen
+      # reads them, and checked: size, smoothness, speed, timing. Frames kept as "sweep-preview".
+      - name: Lock screen lyrics sweep
+        run: sh harness/lyrics-sweep/run.sh
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: sweep-preview
+          path: harness/lyrics-sweep/build/*.png
+          retention-days: 7
+
       - name: Harness checks
-        run: sh harness/test.sh header drawer relaunch perfbase perf
+        if: always()
+        run: sh harness/test.sh header drawer relaunch lockstar perfbase perf
 
       - uses: actions/upload-artifact@v5
         if: always()
@@ -90,15 +103,6 @@ jobs:
       - name: Install tools
         run: brew install make ldid
 
-      # The lock screen sweep drawn on the Mac and read back as the lock screen would: frames to look at.
-      - name: Preview the lock screen sweep
-        run: sh harness/lyrics-sweep/run.sh
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: sweep-preview
-          path: harness/lyrics-sweep/build/*.png
-          retention-days: 3
       - name: Build
         run: env -u MAKELEVEL gmake -C tweak FINALPACKAGE=1
 

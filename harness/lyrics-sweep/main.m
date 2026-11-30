@@ -1,12 +1,49 @@
 // Renders a lock screen sweep the way a locked phone makes it (SGLyricsClipWriteSweep: JPEG frames, no encoder),
-// reads the movie back with AVFoundation the way the lock screen does, and saves frames across the line as PNGs in
-// build/, with how long it took. Run by run.sh, on the Mac.
+// reads the movie back with AVFoundation the way the lock screen does, saves frames across the line as PNGs in
+// build/, and checks it. Run by run.sh, on the Mac; exits 1 on a failed check.
+//   1 size: the line set across most of the screen's width (the lock screen shows the 3:4 clip at full width) and
+//     large, as Apple Music's lyrics are, not about 16 pt in the middle half
+//   2 smooth: at least 24 distinct frames a second while the line is sung
+//   3 quick: written in well under the time the line takes to sing (a locked phone is several times slower than
+//     this Mac, and the next lines must be ready before they are sung)
+//   4 on time: the lit share of the line grows word by word with the timings, and is all lit once the line is sung
 #import <AppKit/AppKit.h>
 #import "../../tweak/Sources/Shared/LockScreenLyrics/SGLyricsClip.m"
+
+static int failures = 0;
+// The longest a sweep may take to write, as a share of the time its line takes to sing, on the Mac that runs this.
+static const double kHarnessQuickest = 0.15;
+
+static void check(int n, NSString *what, BOOL ok, NSString *detail) {
+    if (!ok) failures++;
+    printf("check %d %s: %s -- %s\n", n, what.UTF8String, detail.UTF8String, ok ? "ok" : "WRONG");
+}
 
 static void save(CGImageRef image, NSString *path) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+// The share of the line's box (Core Graphics' bottom-up coordinates) that is near white.
+static double litShare(CGImageRef image, CGRect box, CGSize size) {
+    size_t w = (size_t)size.width, h = (size_t)size.height;
+    uint8_t *pixels = calloc(w * h, 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+    CGContextRelease(context);
+    size_t lit = 0, all = 0;
+    for (size_t y = (size_t)CGRectGetMinY(box); y < (size_t)CGRectGetMaxY(box) && y < h; y++) {
+        size_t row = h - 1 - y;   // the bitmap's rows run top down
+        for (size_t x = (size_t)CGRectGetMinX(box); x < (size_t)CGRectGetMaxX(box) && x < w; x++) {
+            uint8_t *p = pixels + (row * w + x) * 4;
+            all++;
+            if (p[0] > 225 && p[1] > 225 && p[2] > 225) lit++;
+        }
+    }
+    free(pixels);
+    return all ? (double)lit / all : 0;
 }
 
 int main(int argc, char **argv) {
@@ -40,10 +77,22 @@ int main(int argc, char **argv) {
             cursor += pieces[i].length + 1;
             t += length + 0.05;
         }
+        NSString *previous = @"Every light in the city is calling", *next = @"Tell me that you missed me";
         SGLyricsClipKaraokeSpec spec = {
-            .previous = @"Every light in the city is calling", .line = line, .next = @"Tell me that you missed me",
+            .previous = previous, .line = line, .next = next,
             .words = words, .wordCount = pieces.count, .sungDuration = t, .clipDuration = t + 0.8, .songTime = 42,
         };
+
+        // 1
+        KaraokePlan plan = makeKaraokePlan(previous, line, next, size);
+        double font = plan.activeFontSize / size.width, column = plan.lineBox.size.width / size.width;
+        // On a 393 pt wide screen.
+        check(1, @"size", font >= 0.07 && column >= 0.8,
+              [NSString stringWithFormat:@"font %.3f of the width (about %.0f pt on the screen), column %.2f of the width; "
+                                          "want 0.07+ and 0.8+", font, font * 393, column]);
+        CGRect lineBox = plan.lineBox;
+        freeKaraokePlan(plan);
+
         NSURL *file = [NSURL fileURLWithPath:[out stringByAppendingPathComponent:@"sweep.mov"]];
         CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
         BOOL ok = SGLyricsClipWriteSweep(file, backdrop, size, SGLyricsClipAnimated, SGLyricsClipWords, spec);
@@ -53,10 +102,55 @@ int main(int argc, char **argv) {
                [attributes fileSize] / 1e6, size.width, size.height, t);
         if (!ok) return 1;
 
+        // 2: distinct frames while the line is sung.
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
+        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+        AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+        [reader addOutput:output];
+        [reader startReading];
+        NSUInteger sung = 0, all = 0;
+        CMSampleBufferRef sample;
+        while ((sample = [output copyNextSampleBuffer])) {
+            if (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)) < t - 0.3) sung++;
+            all++;
+            CFRelease(sample);
+        }
+        double fps = sung / (t - 0.3);
+        check(2, @"smooth", fps >= 24, [NSString stringWithFormat:@"%.1f distinct frames a second while sung (%lu in all); want 24+",
+                                                                   fps, (unsigned long)all]);
+
+        // 3
+        double share = took / t;
+        check(3, @"quick", share <= kHarnessQuickest,
+              [NSString stringWithFormat:@"written in %.2f s, %.0f%% of the %.1f s it takes to sing; want %.0f%% or less on this Mac",
+                                          took, share * 100, t, kHarnessQuickest * 100]);
+
+        // 4: lit share at each word's end, and once the line is sung.
         AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
         generator.requestedTimeToleranceBefore = kCMTimeZero;
         generator.requestedTimeToleranceAfter = kCMTimeZero;
+        NSMutableArray<NSString *> *shares = [NSMutableArray array];
+        double last = -1, first = 0;
+        BOOL rising = YES;
+        for (NSUInteger i = 0; i <= pieces.count; i++) {
+            double at = i == 0 ? 0.02 : words[i - 1].end + 0.05;
+            CGImageRef frame = [generator copyCGImageAtTime:CMTimeMakeWithSeconds(at, 600) actualTime:NULL error:nil];
+            if (!frame) {
+                rising = NO;
+                [shares addObject:@"none"];
+                continue;
+            }
+            double lit = litShare(frame, lineBox, size);
+            CGImageRelease(frame);
+            if (i == 0) first = lit;
+            if (lit + 0.002 < last) rising = NO;
+            last = lit;
+            [shares addObject:[NSString stringWithFormat:@"%.3f", lit]];
+        }
+        check(4, @"on time", rising && last > first + 0.05,
+              [NSString stringWithFormat:@"lit share at each word's end: %@", [shares componentsJoinedByString:@" "]]);
+
         int saved = 0;
         for (double at = 0; at <= t + 0.7; at += t / 11) {
             NSError *error = nil;
@@ -68,18 +162,11 @@ int main(int argc, char **argv) {
             save(frame, [out stringByAppendingPathComponent:[NSString stringWithFormat:@"sweep-%02d-%.2fs.png", saved++, at]]);
             CGImageRelease(frame);
         }
-        printf("PASS %d frames read back from the movie\n", saved);
-        // The old look, for comparison: the preview drawing at the same moments.
-        for (int i = 0; i < 3; i++) {
-            SGLyricsClipKaraokeSpec now = spec;
-            now.elapsedInLine = t * (i + 1) / 4;
-            CGImageRef old = SGLyricsClipKaraokeFrame(backdrop, cover, size, SGLyricsClipAnimated, SGLyricsClipWords, now);
-            save(old, [out stringByAppendingPathComponent:[NSString stringWithFormat:@"old-%d.png", i]]);
-            CGImageRelease(old);
-        }
+        printf("%d frames saved\n", saved);
         free(words);
         CGImageRelease(backdrop);
         CGImageRelease(cover);
     }
-    return 0;
+    printf("lyrics-sweep checks: %d of 4 right -- %s\n", 4 - failures, failures ? "FAIL" : "PASS");
+    return failures ? 1 : 0;
 }
