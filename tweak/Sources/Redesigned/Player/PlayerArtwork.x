@@ -382,9 +382,11 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
     UIImage *custom = currentCustomCover();
     if (!custom || !inCoverCell(tilt)) return;
     SGForEachView(tilt, ^(UIView *view) {
-        if ([view isKindOfClass:UIImageView.class]) {
+        if ([view isKindOfClass:UIImageView.class] && view.bounds.size.width >= kCoverMinWidth * 0.5) {
             UIImageView *image = (UIImageView *)view;
             if (image.image != custom) image.image = custom;
+            // Over Spotify's placeholder, which it draws above the picture for a file without a cover of its own.
+            SGShowMarkedCover(image, tilt);
         }
     });
 }

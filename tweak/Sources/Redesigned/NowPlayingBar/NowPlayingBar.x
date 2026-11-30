@@ -258,6 +258,7 @@ static void restyleCardContent(UIView *card) {
                     image.image = customCover;
                     image.contentMode = UIViewContentModeScaleAspectFill;
                     image.clipsToBounds = YES;
+                    SGShowMarkedCover(image, image.superview.superview);
                 }
             }
         });

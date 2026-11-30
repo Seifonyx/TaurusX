@@ -60,6 +60,10 @@ NSString *SGLocalFileCoverURL(NSString *path);
 // Spotify's PlaceholderView beside it, drawn over the picture, is hidden while it shows (LocalFileInfo.x).
 UIImage *SGMarkedCover(UIImage *image);
 BOOL SGIsMarkedCover(UIImage *image);
+// `image`, just given a marked cover, put over whatever Spotify draws in its place: brought to the front of each view
+// up to `root`, and the views named as placeholders under `root` hidden. For covers in views other than Encore's
+// (the player's ElementView of ImageDataElementInput since 9.1.9x), whose placeholder is not known by class.
+void SGShowMarkedCover(UIImageView *image, UIView *root);
 NSString *SGLocalFileCoverInURL(NSString *url);
 // Posted on the main thread after an edit is stored or forgotten, object the URI.
 extern NSNotificationName const SGLocalFileEditsDidChangeNotification;

@@ -5,7 +5,9 @@
 //   1 the mod's cover set: the placeholder is hidden
 //   2 Spotify's own picture set again: the placeholder is back as Spotify had it
 //   3 a placeholder added after the cover is hidden too; one outside Encore's image view is left alone
-// The log ends with "coverplaceholder checks: n of 3 right -- PASS".
+//   4 a view of another kind (the player's ElementView): the cover brought over what Spotify drew above it, and its
+//     placeholder hidden
+// The log ends with "coverplaceholder checks: n of 4 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -83,6 +85,35 @@ static UIImage *picture(UIColor *color) {
     checks++;
     if (!right) failures++;
     NSLog(@"[harness] check 3 added late %.0f, outside Encore %.0f -- %@", late.alpha, otherPlaceholder.alpha, right ? @"ok" : @"WRONG");
+
+    // 4
+    Class element = objc_allocateClassPair(UIView.class, "_TtGC13Element_UIKit11ElementViewHarness", 0);
+    objc_registerClassPair(element);
+    Class elementPlaceholder = objc_allocateClassPair(UIView.class, "_TtC13Element_UIKit20ImagePlaceholderLayerView", 0);
+    objc_registerClassPair(elementPlaceholder);
+    UIView *tilt = [[UIView alloc] initWithFrame:CGRectMake(20, 520, 200, 200)];
+    UIView *box = [[element alloc] initWithFrame:tilt.bounds];
+    UIImageView *art = [[UIImageView alloc] initWithFrame:box.bounds];
+    UIView *drawnOver = [[elementPlaceholder alloc] initWithFrame:box.bounds];
+    [box addSubview:art];
+    [box addSubview:drawnOver];
+    [tilt addSubview:box];
+    [root addSubview:tilt];
+    art.image = cover;
+    SGShowMarkedCover(art, tilt);
+    BOOL front = box.subviews.lastObject == art && drawnOver.alpha == 0;
+    UIImageView *plain = [[UIImageView alloc] initWithFrame:box.bounds];
+    UIView *other = [[UIView alloc] initWithFrame:box.bounds];
+    [box addSubview:plain];
+    [box addSubview:other];
+    plain.image = spotify;
+    SGShowMarkedCover(plain, tilt);
+    BOOL untouched = box.subviews.lastObject == other;
+    checks++;
+    if (!front || !untouched) failures++;
+    NSLog(@"[harness] check 4 another view: cover in front %d, placeholder alpha %.0f, Spotify's own picture left %d -- %@",
+          box.subviews.lastObject == art || box.subviews[box.subviews.count - 3] == art, drawnOver.alpha, untouched,
+          front && untouched ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

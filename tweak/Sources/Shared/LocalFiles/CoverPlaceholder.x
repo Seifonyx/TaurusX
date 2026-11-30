@@ -31,6 +31,27 @@ static void placeholdersFor(UIView *holder) {
     }
 }
 
+void SGShowMarkedCover(UIImageView *image, UIView *root) {
+    if (!image || !SGIsMarkedCover(image.image)) return;
+    if (image.hidden) image.hidden = NO;
+    if (image.alpha < 1) image.alpha = 1;
+    for (UIView *view = image; view && view != root && view.superview; view = view.superview) {
+        if (view.superview.subviews.lastObject != view) [view.superview bringSubviewToFront:view];
+        if (view.superview == root) break;
+    }
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root ?: image.superview];
+    while (queue.count) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if (view != image && ![view isKindOfClass:UIImageView.class] && [NSStringFromClass(view.class) containsString:@"Placeholder"]) {
+            if (view.alpha != 0) view.alpha = 0;
+            objc_setAssociatedObject(view, &kMarkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            continue;
+        }
+        [queue addObjectsFromArray:view.subviews];
+    }
+}
+
 %hook _TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView
 - (void)layoutSubviews {
     %orig;
