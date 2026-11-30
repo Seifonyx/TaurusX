@@ -101,7 +101,18 @@ moving files -- those go test, pass, release.
 
 The workflow is one job on one Mac (`harness/ci.sh`): the build runs in the background while the harnesses run, and a
 failing harness or build blocks the release. A commit counts as tested only by a run that left a `tests-passed`
-artifact. A harness is only a model of
+artifact, or by a passed `keeper tests` check run on it.
+
+### The keeper
+
+`.github/workflows/keeper.yml` holds a Mac for up to 6 hours (`harness/keeper.sh`) and builds, tests and publishes
+each push to taurus-060 and test/* as it comes, so a push does not wait for GitHub to give a Mac. While a keeper is in
+its loop, the workflow's own run of a push skips its Mac job (`route`), and the keeper takes it: results are check
+runs on the commit, `keeper tests` (test branches) and `keeper release` (taurus-060), with the checks' lines as the
+summary and the end of the log as the text (`gh api repos/Seifonyx/TaurusX/commits/<sha>/check-runs`). Before 6 hours
+the keeper starts the next one, and a schedule every 20 minutes starts one if none is running or waiting. With no keeper,
+the workflow's Mac job runs as before. Packaging and publishing are `harness/package.sh` and `harness/publish.sh`, used
+by both. A harness is only a model of
 Spotify's views: when a device report disagrees with a passing test, change the mock to match the
 device first, see the test fail, then fix.
 

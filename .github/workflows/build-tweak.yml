@@ -21,6 +21,32 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/test/') }}
 
 jobs:
+  # On Linux, which starts at once: is a keeper (keeper.yml, harness/keeper.sh) in its loop on a Mac of its own? Then
+  # this push is the keeper's, which builds, tests and publishes it at once, and the Mac job below is left out (the
+  # keeper looks for runs whose "ci" was skipped). A keeper past 320 minutes is handing over and takes no more pushes.
+  # Without one, the Mac job runs as before.
+  route:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      mac: ${{ steps.r.outputs.mac }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mac=yes
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/keeper.yml/runs?status=in_progress&per_page=10" --jq '.workflow_runs[].id' 2>/dev/null); do
+              n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" \
+                --jq '[.jobs[] | select(.name=="keeper" and .status=="in_progress" and ((now - (.started_at | fromdateiso8601)) < 19200))] | length' 2>/dev/null)
+              [ "${n:-0}" -gt 0 ] && { mac=no; echo "keeper run $id has this push"; }
+            done
+          fi
+          echo "Mac job here: $mac"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+
   # One job on one Mac: the tests and the build together (harness/ci.sh). Waiting for a Mac runner was most of a run's
   # time, and two jobs waited twice. The build runs in the background while the harnesses do; nothing is released
   # unless every check passes: the redesign's own code run in the harnesses on an iOS 26 simulator, each checking
@@ -33,11 +59,14 @@ jobs:
   # it builds and publishes at once, and the same commit pushed to a test/<name> branch is tested there meanwhile
   # (AGENTS.md, "Small changes: release, then test").
   ci:
+    needs: route
+    if: needs.route.outputs.mac == 'yes'
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
       contents: write
       actions: read
+      checks: read
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
@@ -55,6 +84,9 @@ jobs:
           for id in $ids; do
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[].name' | grep -qx tests-passed; then passed=$id; break; fi
           done
+          # Or tested by a keeper: its "keeper tests" check run on the commit, passed.
+          k=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=keeper%20tests" --jq '[.check_runs[] | select(.conclusion=="success")] | length' 2>/dev/null)
+          [ "${k:-0}" -gt 0 ] && [ "$passed" = 0 ] && passed=keeper
           echo "tested and passed in run: ${passed}; quick release: $QUICK"
           if [ "$passed" != 0 ] || [ "$QUICK" = true ]; then echo "tests=no" >> "$GITHUB_OUTPUT"; else echo "tests=yes" >> "$GITHUB_OUTPUT"; fi
           echo "theos=$(git ls-remote https://github.com/theos/theos HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
@@ -116,30 +148,11 @@ jobs:
           path: harness/lyrics-sweep/build/*.png
           retention-days: 7
 
-      # Ready to drop into Spotify.app/Frameworks: Substrate from the IPA's own bundle (what cyan does on
-      # injection), the library's own name as Spotify loads it, re-signed after the changes.
-      - name: Point it at the bundled Substrate and re-sign
-        run: |
-          F=tweak/.theos/obj/spotifyglass.dylib
-          install_name_tool -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
-            @rpath/CydiaSubstrate.framework/CydiaSubstrate "$F"
-          install_name_tool -id @rpath/spotifyglass.dylib "$F"
-          ldid -S "$F"
-          ls -l "$F"
-          otool -L "$F" | head -4
-          otool -L "$F" | grep -q '@rpath/CydiaSubstrate' || { echo "::error::Substrate path not fixed"; exit 1; }
+      # Ready to ship (harness/package.sh): Substrate from the IPA's own bundle, the library's own name, re-signed; the
+      # Tweaks folder copy and the in-app placeholder; TaurusFixes beside them.
+      - name: Package
+        run: sh harness/package.sh
 
-      # The same library for LiveContainer's Tweaks folder (its own install name, so it never meets the placeholder's),
-      # and the placeholder that keeps the app's reference to spotifyglass.dylib satisfied.
-      - name: Tweaks folder copy and in-app placeholder
-        run: |
-          cp tweak/.theos/obj/spotifyglass.dylib TaurusX.dylib
-          install_name_tool -id @rpath/TaurusX.dylib TaurusX.dylib
-          ldid -S TaurusX.dylib
-          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -miphoneos-version-min=15.0 \
-            -install_name @rpath/spotifyglass.dylib -o spotifyglass-placeholder.dylib placeholder/placeholder.c
-          ldid -S spotifyglass-placeholder.dylib
-          ls -l TaurusX.dylib spotifyglass-placeholder.dylib
       - uses: actions/upload-artifact@v5
         with:
           name: spotifyglass
@@ -147,24 +160,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      # TaurusFixes rides along in the same release (built by harness/ci.sh); the in-app update installs both.
-      - name: TaurusFixes
-        run: ls -l taurus-fixes/.theos/obj/TaurusFixes.dylib
-
       # A new version.txt on taurus-060 becomes a release: what Taurus's update row finds and installs.
       - name: Publish the release
         if: success() && github.ref == 'refs/heads/taurus-060'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          v=$(tr -d '\r\n ' < version.txt)
-          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
-          cp tweak/.theos/obj/spotifyglass.dylib taurus-fixes/.theos/obj/TaurusFixes.dylib .
-          # No shared concurrency group on taurus-060, on purpose: a push never cancels a run that is publishing (a queued
-          # group would drop a waiting run for a newer one). Two runs of one version can then publish at once; the one
-          # that finds the release made by the other in the meantime is done, not failed.
-          if ! gh release create "v$v" spotifyglass.dylib TaurusX.dylib spotifyglass-placeholder.dylib TaurusFixes.dylib --target "$GITHUB_SHA" \
-            --title "TaurusX $v" --notes "$(git log -1 --format=%B | grep -v '^Co-Authored-By')"; then
-            gh release view "v$v" >/dev/null 2>&1 || exit 1
-            echo "v$v was published by another run meanwhile"
-          fi
+        run: sh harness/publish.sh "$GITHUB_SHA"
