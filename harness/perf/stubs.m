@@ -4,4 +4,3 @@
 void SGPlayerMenuWatchMoreButton(UIView *button) {}
 void SGRPlayerMenuWatchMoreButton(UIView *button) {}
 UIColor *SGRAccentColor(void) { return nil; }
-UIColor *SGRAccent(void) { return UIColor.systemGreenColor; }

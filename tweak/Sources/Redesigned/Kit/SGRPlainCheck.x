@@ -70,21 +70,42 @@ static void showState(UIButton *button) {
 }
 %end
 
-static BOOL isExplicitView(UIView *view) {
-    NSString *identifier = view.accessibilityIdentifier;
-    if ([identifier isEqualToString:@"Components.UI.ExplicitIcon"] ||
-        [identifier isEqualToString:@"Podcast.Row.MarkAsPlayed.ExplicitIcon"] ||
-        [identifier isEqualToString:@"Components.UI.19andOverIcon"]) return YES;
-    // Run on every layout of every view: the class's answer is kept, so its name is built once per class.
-    static CFMutableDictionaryRef seen;
-    if (!NSThread.isMainThread) return [NSStringFromClass(view.class) hasSuffix:@"ExplicitBadge"];
-    if (!seen) seen = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+static BOOL isExplicitIdentifier(NSString *identifier) {
+    return [identifier isEqualToString:@"Components.UI.ExplicitIcon"] ||
+           [identifier isEqualToString:@"Podcast.Row.MarkAsPlayed.ExplicitIcon"] ||
+           [identifier isEqualToString:@"Components.UI.19andOverIcon"];
+}
+
+// Asked on every layout of every view, so the answer is kept by class (main thread only): a class whose name ends
+// in ExplicitBadge is one; a class that has been given one of the explicit icons' identifiers has its views'
+// identifiers read; any other class costs one table lookup. Reading every view's identifier and comparing it
+// three times was most of what the hooks added to a laid-out frame (harness/perf: +1.6 ms over 1,736 views).
+static CFMutableDictionaryRef sg_explicitClasses;
+static const void *const kReadIdentifier = &kReadIdentifier;
+
+static const void *classVerdict(Class cls) {
+    if (!sg_explicitClasses) sg_explicitClasses = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    const void *known = CFDictionaryGetValue(sg_explicitClasses, (__bridge const void *)cls);
+    if (known) return known;
+    known = [NSStringFromClass(cls) hasSuffix:@"ExplicitBadge"] ? kCFBooleanTrue : kCFBooleanFalse;
+    CFDictionarySetValue(sg_explicitClasses, (__bridge const void *)cls, known);
+    return known;
+}
+
+static void noteIdentifier(UIView *view, NSString *identifier) {
+    if (!NSThread.isMainThread || !isExplicitIdentifier(identifier)) return;
     Class cls = object_getClass(view);
-    const void *known = CFDictionaryGetValue(seen, (__bridge const void *)cls);
-    if (known) return known == kCFBooleanTrue;
-    BOOL badge = [NSStringFromClass(cls) hasSuffix:@"ExplicitBadge"];
-    CFDictionarySetValue(seen, (__bridge const void *)cls, badge ? kCFBooleanTrue : kCFBooleanFalse);
-    return badge;
+    if (classVerdict(cls) == kCFBooleanFalse) CFDictionarySetValue(sg_explicitClasses, (__bridge const void *)cls, kReadIdentifier);
+}
+
+static BOOL isExplicitView(UIView *view) {
+    if (!NSThread.isMainThread) {
+        return isExplicitIdentifier(view.accessibilityIdentifier) || [NSStringFromClass(view.class) hasSuffix:@"ExplicitBadge"];
+    }
+    const void *verdict = classVerdict(object_getClass(view));
+    if (verdict == kCFBooleanFalse) return NO;
+    if (verdict == kCFBooleanTrue) return YES;
+    return isExplicitIdentifier(view.accessibilityIdentifier);
 }
 
 static UIImage *explicitBadgeImage(BOOL nineteenPlus) {
@@ -174,6 +195,12 @@ static void styleExplicitView(UIView *view) {
 }
 
 %hook UIView
+// Classes that hold an explicit icon are learnt as the icon is named, which Spotify does as it builds the view.
+- (void)setAccessibilityIdentifier:(NSString *)identifier {
+    %orig;
+    noteIdentifier(self, identifier);
+}
+
 - (void)layoutSubviews {
     %orig;
     if (isExplicitView(self)) styleExplicitView(self);

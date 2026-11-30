@@ -4,13 +4,15 @@
 //
 // A screen like a busy Spotify page -- a list of 60 rows, each a picture, three labels, two buttons and nested
 // views, about 1,500 views in all, plus a collection view of small cells -- is changed and laid out again 400 times:
-// new texts, new widths, a scroll of the collection view, 40 notifications. Each pass is timed. A frame at 120 Hz is
-// 8.3 ms and the hooks must leave Spotify nearly all of it, so the pass must average under kAverageBudget ms and its
-// slowest (after warm-up) stay under kWorstBudget ms. The log ends with "perf checks: n of 2 right -- PASS" or FAIL.
+// new texts, new widths, a scroll of the collection view, 40 notifications. Each pass is timed, and the same build
+// without any hook (harness/perfbase, SG_PERF_BASELINE) times the same passes first. A frame at 120 Hz is 8.3 ms and
+// the hooks must leave Spotify nearly all of it: what they add to the median pass must stay under
+// kAddedMedianBudget ms (12% of a frame) and to the 95th percentile under kAddedP95Budget ms. The log ends with
+// "perf checks: n of 2 right -- PASS" or "-- FAIL".
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-static const double kAverageBudget = 4.0, kWorstBudget = 16.0;
+static const double kAddedMedianBudget = 1.0, kAddedP95Budget = 2.0;
 static const NSUInteger kRows = 60, kPasses = 400;
 
 @interface HarnessDelegate : UIResponder <UIApplicationDelegate, UICollectionViewDataSource>
@@ -138,12 +140,30 @@ static UIView *nest(UIView *parent, NSUInteger depth) {
     // The first passes warm caches (class answers, glyphs); the worst is taken after them.
     double steadyWorst = 0, first = times.firstObject.doubleValue;
     for (NSUInteger i = 20; i < times.count; i++) steadyWorst = MAX(steadyWorst, times[i].doubleValue);
-    BOOL averageOK = average < kAverageBudget, worstOK = steadyWorst < kWorstBudget;
-    NSLog(@"[harness] check 1 average pass: %.2f ms (p95 %.2f, budget %.1f) -- %@", average, p95, kAverageBudget, averageOK ? @"ok" : @"TOO SLOW");
-    NSLog(@"[harness] check 2 slowest pass after warm-up: %.2f ms (first %.2f, budget %.1f) -- %@", steadyWorst, first, kWorstBudget,
-          worstOK ? @"ok" : @"TOO SLOW");
-    NSUInteger right = (averageOK ? 1 : 0) + (worstOK ? 1 : 0);
+    double median = sorted[sorted.count / 2].doubleValue;
+#ifdef SG_PERF_BASELINE
+    // The same screen and passes with no hooks at all: what UIKit alone costs on this machine.
+    NSLog(@"[harness] baseline: median %.3f ms, p95 %.3f ms, average %.3f ms, slowest %.2f ms -- PASS", median, p95, average, steadyWorst);
+#else
+    // What the hooks add over the same work without them (harness/perfbase, run just before on the same simulator;
+    // harness/test.sh hands its numbers over): the absolute time is the CI machine's, the difference is the hooks'.
+    const char *given = getenv("HARNESS_BASELINE");
+    double baseMedian = -1, baseP95 = -1;
+    if (given) sscanf(given, "%lf %lf", &baseMedian, &baseP95);
+    if (baseMedian < 0 || baseP95 < 0) {
+        NSLog(@"[harness] perf: no baseline handed over (run perfbase before perf) -- FAIL");
+        return;
+    }
+    double addedMedian = median - baseMedian, addedP95 = p95 - baseP95;
+    BOOL medianOK = addedMedian < kAddedMedianBudget, p95OK = addedP95 < kAddedP95Budget;
+    NSLog(@"[harness] check 1 median pass: %.3f ms, %.3f without the hooks: +%.3f ms (%.0f%% of a 120 Hz frame, budget +%.1f) -- %@",
+          median, baseMedian, addedMedian, addedMedian / 8.33 * 100, kAddedMedianBudget, medianOK ? @"ok" : @"TOO SLOW");
+    NSLog(@"[harness] check 2 p95 pass: %.3f ms, %.3f without the hooks: +%.3f ms (budget +%.1f) -- %@",
+          p95, baseP95, addedP95, kAddedP95Budget, p95OK ? @"ok" : @"TOO SLOW");
+    NSLog(@"[harness] perf: average %.3f ms, slowest after warm-up %.2f ms, first %.2f ms", average, steadyWorst, first);
+    NSUInteger right = (medianOK ? 1 : 0) + (p95OK ? 1 : 0);
     NSLog(@"[harness] perf checks: %lu of 2 right -- %@", (unsigned long)right, right == 2 ? @"PASS" : @"FAIL");
+#endif
 }
 @end
 

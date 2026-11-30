@@ -24,7 +24,7 @@ build_app() {
     for f in $mfiles; do sources="$sources $SRC/$f"; done
     SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
     # shellcheck disable=SC2086
-    xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -g -O2 \
+    xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -g -O2 ${HARNESS_CFLAGS:-} \
         -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Redesigned/Kit" -I"$SRC/App/About" -isysroot "$SDK" \
         -Wno-deprecated-declarations \
         $sources \

@@ -43,7 +43,9 @@ for run in "$@"; do
     scenario=$name
     log="$RESULTS/$name.log"
     xcrun simctl terminate "$SIM" "$bundle" 2>/dev/null || true
-    SIMCTL_CHILD_HARNESS_SCENARIO=${run#*:} xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
+    # perf is measured against perfbase, run before it: its median and p95 are handed over.
+    baseline=$(sed -n 's/.*baseline: median \([0-9.]*\) ms, p95 \([0-9.]*\) ms.*/\1 \2/p' "$RESULTS/perfbase.log" 2>/dev/null | head -1)
+    SIMCTL_CHILD_HARNESS_BASELINE=$baseline SIMCTL_CHILD_HARNESS_SCENARIO=${run#*:} xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
     launcher=$!
     i=0
     while [ $i -lt "$LIMIT" ]; do
