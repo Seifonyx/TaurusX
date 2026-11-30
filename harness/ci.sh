@@ -3,7 +3,7 @@
 # the background, a simulator boots meanwhile, and the harnesses run. What is timed is kept off a busy Mac: the lyrics
 # sweep, whose frame rate follows how fast the Mac draws, runs first, before the build and the simulator start (it fell
 # to 9 frames a second beside the build, and to 20 beside a booted simulator); the perf pair, which compares two runs
-# of its own, waits for the build to be done. Waiting for a Mac was most of a
+# of its own, and lockdrift, which plays a song on a clock, wait for the build to be done. Waiting for a Mac was most of a
 # run's time, twice (one for the tests, one for the build), so there is one job now.
 #
 #     sh harness/ci.sh yes   # build and test
@@ -12,7 +12,9 @@
 # Exits non-zero if the build or any check failed. The harnesses to run are named here.
 set -u
 TESTS=${1:-yes}
-CHECKS="header drawer relaunch lockstar lockdrift localmatch coverplaceholder menutidy libraryhide playglyph lcprompt"
+CHECKS="header drawer relaunch lockstar localmatch coverplaceholder menutidy libraryhide playglyph lcprompt"
+# Timed against a clock, so run once the build is done: lockdrift's player clock ran 3.3 s behind beside the build.
+TIMED="lockdrift perfbase perf"
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 status=0
@@ -47,6 +49,7 @@ if [ $built -ne 0 ]; then
 fi
 
 if [ "$TESTS" = yes ]; then
-    RESULTS="$HERE/build/results/perf" sh "$HERE/test.sh" perfbase perf || status=1
+    # shellcheck disable=SC2086
+    RESULTS="$HERE/build/results/timed" sh "$HERE/test.sh" $TIMED || status=1
 fi
 exit $status
