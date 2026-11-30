@@ -11,7 +11,9 @@
 //     cover drawn at the artwork's size it stays 48 pt tall (the full cover made the row hundreds of points tall)
 //   6 the cover over a box whose picture view Spotify has not made yet: on top of what is there, filling it, on top
 //     again after Spotify adds a view, not put in itself, and gone when there is no cover
-// The log ends with "coverplaceholder checks: n of 6 right -- PASS".
+//   7 the next song has no cover of the mod's: its overlay goes, the marked cover leaves its image view, the
+//     placeholder it hid shows again, and a picture of Spotify's beside it is left as it was
+// The log ends with "coverplaceholder checks: n of 7 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -166,6 +168,29 @@ static UIImage *picture(UIColor *color) {
     if (!overlaid) failures++;
     NSLog(@"[harness] check 6 the cover over an empty box: placed %d, on top again %d, not in itself %d, gone without a cover %d -- %@",
           placed, onTop, notNested, gone, overlaid ? @"ok" : @"WRONG");
+
+    // 7
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(20, 300, 374, 64)];
+    UIView *art = [[element alloc] initWithFrame:CGRectMake(8, 8, 48, 48)];
+    UIImageView *artImage = [[UIImageView alloc] initWithFrame:art.bounds];
+    UIView *artPlaceholder = [[elementPlaceholder alloc] initWithFrame:art.bounds];
+    [art addSubview:artImage];
+    [art addSubview:artPlaceholder];
+    UIImageView *button = [[UIImageView alloc] initWithFrame:CGRectMake(320, 14, 36, 36)];
+    button.image = spotify;
+    [card addSubview:art];
+    [card addSubview:button];
+    [root addSubview:card];
+    artImage.image = cover;
+    SGShowMarkedCover(artImage, card);
+    SGOverlayCover(artImage, cover);
+    SGUnshowMarkedCovers(card);
+    BOOL overlayGone = artImage.subviews.count == 0;
+    BOOL cleared = artImage.image == nil && artPlaceholder.alpha == 1 && button.image == spotify && button.subviews.count == 0;
+    checks++;
+    if (!overlayGone || !cleared) failures++;
+    NSLog(@"[harness] check 7 the next song without a cover: overlay gone %d, cover out %d, placeholder back %.0f, Spotify's picture kept %d -- %@",
+          overlayGone, artImage.image == nil, artPlaceholder.alpha, button.image == spotify, overlayGone && cleared ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

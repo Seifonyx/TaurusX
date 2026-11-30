@@ -67,6 +67,10 @@ UIImage *SGMarkedCoverSized(UIImage *cover, CGSize size);
 // away. For Spotify's views that make their picture view only once their own loading returns (the player's cover in
 // 9.2.2): the cover box stayed empty for seconds on a local song's first play, with the cover known all along.
 void SGOverlayCover(UIView *box, UIImage *cover);
+// Everything of the above under `root` taken back, for a song with no cover of the mod's: its overlays removed, marked
+// covers out of their image views (Spotify sets its own), and the placeholders it hid shown again. The next local song
+// kept the last one's cover in the now playing bar until the app was opened again.
+void SGUnshowMarkedCovers(UIView *root);
 // The cover of the local file a row of that title is (an edit's, by SGLocalFileCoversByTitle); nil for none. Main thread.
 UIImage *SGLocalFileCoverForRowTitle(NSString *title);
 // `image`, just given a marked cover, put over whatever Spotify draws in its place: brought to the front of each view

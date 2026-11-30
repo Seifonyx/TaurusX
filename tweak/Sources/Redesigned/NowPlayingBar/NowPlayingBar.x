@@ -259,9 +259,15 @@ static void restyleCardContent(UIView *card) {
                     image.contentMode = UIViewContentModeScaleAspectFill;
                     image.clipsToBounds = YES;
                     SGShowMarkedCover(image, image.superview.superview);
+                    // Over the artwork's own picture view only: put over every rounded square of the card, it covered
+                    // the Connect and play buttons as well, and play no longer showed whether it played.
+                    SGOverlayCover(image, customCover);
                 }
             }
         });
+    } else {
+        // A song with no cover of the mod's: the last one's comes off, and Spotify's own shows.
+        SGUnshowMarkedCovers(card);
     }
     SGForEachView(card, ^(UIView *v) {
         CGSize size = v.bounds.size;
@@ -273,8 +279,6 @@ static void restyleCardContent(UIView *card) {
             roundView(u, radius);
             u.clipsToBounds = YES;
             outer = u;
-            // The cover set in Edit info in the artwork's box at once, not after Spotify's loading has a picture view.
-            if (u == v) SGOverlayCover(u, customCover);
         }
         sg_cardArtwork = outer;
     });

@@ -92,6 +92,27 @@ void SGOverlayCover(UIView *box, UIImage *cover) {
     overlay.layer.cornerCurve = box.layer.cornerCurve;
 }
 
+void SGUnshowMarkedCovers(UIView *root) {
+    if (!root) return;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+    NSMutableArray<UIView *> *overlays = [NSMutableArray array];
+    while (queue.count) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if ([view isKindOfClass:SGCoverOverlay.class]) {
+            [overlays addObject:view];
+            continue;
+        }
+        if ([view isKindOfClass:UIImageView.class] && SGIsMarkedCover(((UIImageView *)view).image)) ((UIImageView *)view).image = nil;
+        if (![view isKindOfClass:UIImageView.class] && objc_getAssociatedObject(view, &kMarkedKey)) {
+            view.alpha = 1;
+            objc_setAssociatedObject(view, &kMarkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [queue addObjectsFromArray:view.subviews];
+    }
+    for (UIView *overlay in overlays) [overlay removeFromSuperview];
+}
+
 void SGShowMarkedCover(UIImageView *image, UIView *root) {
     if (!image || !SGIsMarkedCover(image.image)) return;
     if (image.hidden) image.hidden = NO;

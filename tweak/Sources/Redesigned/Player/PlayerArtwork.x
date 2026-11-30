@@ -383,7 +383,11 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
     UIImage *custom = currentCustomCover();
     // Over the cover box at once: Spotify's own picture view there comes only once its loading returns.
     SGOverlayCover(coverIn(tilt), custom);
-    if (!custom) return;
+    if (!custom) {
+        // The last song's cover comes off: the next one, with none of the mod's, kept it.
+        SGUnshowMarkedCovers(tilt);
+        return;
+    }
     SGForEachView(tilt, ^(UIView *view) {
         if ([view isKindOfClass:UIImageView.class] && view.bounds.size.width >= kCoverMinWidth * 0.5) {
             UIImageView *image = (UIImageView *)view;
