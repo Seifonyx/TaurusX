@@ -1,7 +1,7 @@
 // Covers the mod puts in an image view itself, and Spotify's placeholder drawn over them (LocalFiles.h, SGMarkedCover).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
-#import "LocalFiles.h"
+#import "Shared/LocalFiles/LocalFiles.h"
 
 static char kMarkedKey;
 
