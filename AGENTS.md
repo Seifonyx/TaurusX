@@ -75,7 +75,8 @@ Nothing reaches the app untested. For every change, feature or fix:
 
 1. **Test.** Give it a check in a harness (`harness/<screen>/`) that reproduces the problem or exercises
    the feature and logs `-- PASS` or `-- FAIL` -- for the player header, `harness/header/main.m`; for a new screen, a new
-   harness folder named in `CHECKS` in `harness/ci.sh` (the workflow's one job runs it). Check what the user
+   harness folder named in `CHECKS` in `harness/ci.sh` (the workflow's one job runs it), or in `TIMED` there if it
+   measures time or speed (those run after the build, on a Mac that is not compiling). Check what the user
    sees (geometry, colour, visibility), not that code ran. Where you can, show it failing first: push
    the check without the fix to a `test/<name>` branch (the workflow runs there and releases nothing).
 2. **Pass.** Push the fix, with `version.txt` already bumped (the fourth number, e.g. 0.60.6.16 ->
