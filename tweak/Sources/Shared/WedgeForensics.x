@@ -23,20 +23,24 @@ static os_log_t sgWedgeLog(void) {
   return wedgeLog;
 }
 
-static NSMutableArray *wedgeRing(void) {
-  NSMutableDictionary *mine = [NSThread currentThread].threadDictionary;
-  NSMutableArray *ring = mine[@"sgWedgeRing"];
-  if (!ring) {
-    ring = [[NSMutableArray alloc] init];
-    mine[@"sgWedgeRing"] = ring;
-  }
-  return ring;
-}
+// The last three names posted on this thread, for the narration below. Kept in a fixed per-thread ring: every
+// notification the app posts comes through here, and a thread dictionary and an array edited each time was a
+// lookup and an allocation on every one of them.
+static __thread CFStringRef wedgeNames[3];
+static __thread unsigned wedgeNext;
 
 static void wedgeRemember(NSString *name) {
-  NSMutableArray *ring = wedgeRing();
-  [ring addObject:name ?: @""];
-  while (ring.count > 3) [ring removeObjectAtIndex:0];
+  CFStringRef kept = name ? (CFStringRef)CFBridgingRetain(name) : NULL;
+  unsigned slot = wedgeNext++ % 3;
+  CFStringRef old = wedgeNames[slot];
+  wedgeNames[slot] = kept;
+  if (old) CFRelease(old);
+}
+
+// Oldest first, "-" for none.
+static NSString *wedgeName(unsigned age) {
+  CFStringRef name = wedgeNames[(wedgeNext + age) % 3];
+  return name ? (__bridge NSString *)name : @"-";
 }
 
 // Exact base of CoreFoundation, so a name-substring match cannot sweep in libswiftCoreFoundation.
@@ -66,11 +70,9 @@ static void *sgCoreFoundationBase(void) {
     static int32_t rescueMeter = 0;
     int32_t old = __sync_fetch_and_add(&rescueMeter, 1);
     if (old < 40) {
-      NSMutableArray *ring = wedgeRing();
       os_log(sgWedgeLog(),
              "rescue: not waiting op=%{public}@ thread=%{public}@ lastposts=[%{public}@ | %{public}@ | %{public}@]",
-             self.description, [NSThread currentThread].description,
-             ring.count > 0 ? ring[0] : @"-", ring.count > 1 ? ring[1] : @"-", ring.count > 2 ? ring[2] : @"-");
+             self.description, [NSThread currentThread].description, wedgeName(0), wedgeName(1), wedgeName(2));
     }
     return;
   }
@@ -78,12 +80,10 @@ static void *sgCoreFoundationBase(void) {
   static int32_t ringMeter = 0;
   int32_t narrated = __sync_fetch_and_add(&ringMeter, 1);
   if (narrated < 40) {
-    NSMutableArray *ring = wedgeRing();
     os_log(sgWedgeLog(),
            "wtf thread=%{public}@ lane=%{public}@ lastposts=[%{public}@ | %{public}@ | %{public}@] op=%{public}@",
            [NSThread currentThread].description, [NSOperationQueue currentQueue].description,
-           ring.count > 0 ? ring[0] : @"-", ring.count > 1 ? ring[1] : @"-", ring.count > 2 ? ring[2] : @"-",
-           self.description);
+           wedgeName(0), wedgeName(1), wedgeName(2), self.description);
   }
   %orig;
 }

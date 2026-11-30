@@ -75,7 +75,16 @@ static BOOL isExplicitView(UIView *view) {
     if ([identifier isEqualToString:@"Components.UI.ExplicitIcon"] ||
         [identifier isEqualToString:@"Podcast.Row.MarkAsPlayed.ExplicitIcon"] ||
         [identifier isEqualToString:@"Components.UI.19andOverIcon"]) return YES;
-    return [NSStringFromClass(view.class) hasSuffix:@"ExplicitBadge"];
+    // Run on every layout of every view: the class's answer is kept, so its name is built once per class.
+    static CFMutableDictionaryRef seen;
+    if (!NSThread.isMainThread) return [NSStringFromClass(view.class) hasSuffix:@"ExplicitBadge"];
+    if (!seen) seen = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    Class cls = object_getClass(view);
+    const void *known = CFDictionaryGetValue(seen, (__bridge const void *)cls);
+    if (known) return known == kCFBooleanTrue;
+    BOOL badge = [NSStringFromClass(cls) hasSuffix:@"ExplicitBadge"];
+    CFDictionarySetValue(seen, (__bridge const void *)cls, badge ? kCFBooleanTrue : kCFBooleanFalse);
+    return badge;
 }
 
 static UIImage *explicitBadgeImage(BOOL nineteenPlus) {

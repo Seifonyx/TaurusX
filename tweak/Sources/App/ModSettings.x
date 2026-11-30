@@ -858,7 +858,16 @@ static void updatePlanBadge(UIView *root) {
     SGTaurusSettingsPage *embedded = objc_getAssociatedObject(self, &kEmbedKey);
     if (embedded) placeEmbedded(self, embedded);
     SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
-    BOOL drawerList = [NSStringFromClass(self.class) containsString:@"SideDrawerListCollectionView"];
+    // Every collection view, on every scrolled frame: the class's answer is kept, so its name is built once.
+    static CFMutableDictionaryRef seen;
+    if (!seen) seen = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    Class cls = object_getClass(self);
+    const void *known = CFDictionaryGetValue(seen, (__bridge const void *)cls);
+    if (!known) {
+        known = [NSStringFromClass(cls) containsString:@"SideDrawerListCollectionView"] ? kCFBooleanTrue : kCFBooleanFalse;
+        CFDictionarySetValue(seen, (__bridge const void *)cls, known);
+    }
+    BOOL drawerList = known == kCFBooleanTrue;
     if (drawerList) {
         updatePlanBadge(self);
         renameSettingsIn(self);

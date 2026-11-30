@@ -54,7 +54,7 @@ jobs:
           submodules: recursive
 
       - name: Harness checks
-        run: sh harness/test.sh header
+        run: sh harness/test.sh header drawer relaunch perf
 
       - uses: actions/upload-artifact@v5
         if: always()

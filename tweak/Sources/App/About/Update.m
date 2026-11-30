@@ -6,6 +6,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "About.h"
+#import "Relaunch.h"
 
 static NSString *const kGitHubURL = @"https://api.github.com/repos/Seifonyx/TaurusX/releases?per_page=20";
 NSString *const SGUpdateCheckedNotification = @"spotifyglass.update.checked.notification";
@@ -414,9 +415,28 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _busy = NO;
     _installed = YES;
     [_poll invalidate];
+    _kicker.text = @"Installed";
+    // From the Tweaks folder LiveContainer signs the new library itself as the app starts, so Spotify is opened
+    // again straight away, through LiveContainer. Inside the app it needs a Force Sign first, which only the user
+    // can do, and outside LiveContainer nothing can open the app again: then it is left to them, as before.
+    if (!_signNote && SGCanRelaunch()) {
+        [self showStatus:@"Installed. Restarting Spotify…" progress:1];
+        _install.enabled = NO;
+        [_install setTitle:@"Restarting…" forState:UIControlStateNormal];
+        SGLog(@"update: restarting through LiveContainer (%@)", SGRelaunchURL().absoluteString);
+        __weak SGUpdateSheet *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (SGRelaunch()) return;
+            SGUpdateSheet *sheet = weakSelf;
+            SGLog(@"update: LiveContainer did not restart Spotify");
+            [sheet showStatus:@"Installed. LiveContainer signs it as Spotify opens again." progress:1];
+            sheet->_install.enabled = YES;
+            [sheet->_install setTitle:@"Close Spotify" forState:UIControlStateNormal];
+        });
+        return;
+    }
     [self showStatus:_signNote ? @"Installed. Force Sign Spotify in LiveContainer, then open it again."
                                 : @"Installed. LiveContainer signs it as Spotify opens again." progress:1];
-    _kicker.text = @"Installed";
     _install.enabled = YES;
     [_install setTitle:@"Close Spotify" forState:UIControlStateNormal];
 }

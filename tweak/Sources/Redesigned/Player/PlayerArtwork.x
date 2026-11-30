@@ -340,13 +340,37 @@ static UIImage *currentCustomCover(void) {
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSDictionary *edit = SGTrackEditFor(uri, albumURI);
     NSString *path = SGTrackArtworkCoverPath(edit);
-    return path.length ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (!path.length) return nil;
+    // Read from disk once per cover, not on every layout of the image view (each one a file read and a decode on
+    // the main thread, mid-animation). An edit keeps its file name for a new cover, so the edits' notification
+    // clears what is kept.
+    static NSString *keptPath;
+    static UIImage *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            keptPath = nil;
+            kept = nil;
+        }];
+    });
+    if (![keptPath isEqualToString:path]) {
+        keptPath = path;
+        kept = [UIImage imageWithContentsOfFile:path];
+    }
+    return kept;
 }
 
 static BOOL playerCoverImage(UIView *view) {
+    // Asked for every image view in the app on every layout and picture: the class is looked up once, not by name
+    // at each step up the tree.
+    static Class tiltClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ tiltClass = NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"); });
+    if (!tiltClass) return NO;
     UIView *root = view;
     for (UIView *ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
-        if ([ancestor isKindOfClass:NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView")]) {
+        if ([ancestor isKindOfClass:tiltClass]) {
             root = ancestor;
             break;
         }
