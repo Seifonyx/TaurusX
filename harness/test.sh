@@ -35,7 +35,7 @@ xcrun simctl bootstatus "$SIM" -b
 failed=""
 # perf against perfbase is two runs of separate apps on a shared CI machine, whose noise reaches the budget: a pair
 # that fails is run once more (perfbase:again, perf:again) and fails only if it fails again.
-case " $* " in *" perfbase "*" perf "*) set -- "$@" perfbase:again perf:again ;; esac
+case " $* " in *" perfbase "*) case " $* " in *" perf "*) set -- "$@" perfbase:again perf:again ;; esac ;; esac
 for run in "$@"; do
     case "$run" in
         *:again)
