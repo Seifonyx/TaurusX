@@ -130,8 +130,7 @@ int main(int argc, char **argv) {
         BOOL slowOK = SGLyricsClipWriteSweep(slowFile, backdrop, size, SGLyricsClipAnimated, SGLyricsClipWords, spec);
         double slowTook = CFAbsoluteTimeGetCurrent() - slowFrom;
         SGLyricsClipSweepSlowdown = 1;
-        printf("slow sweep: %lu frames drawn, %lu stored; drawing %.2f s, JPEG %.2f s, all %.2f s
-",
+        printf("slow sweep: %lu frames drawn, %lu stored; drawing %.2f s, JPEG %.2f s, all %.2f s\n",
                (unsigned long)SGLyricsClipLastSweep.drawn, (unsigned long)SGLyricsClipLastSweep.stored,
                SGLyricsClipLastSweep.drawSeconds, SGLyricsClipLastSweep.encodeSeconds, SGLyricsClipLastSweep.seconds);
         double share = slowTook / t;
