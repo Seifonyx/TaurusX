@@ -51,7 +51,9 @@ static NSUInteger _checks, _failures;
 
 - (void)run {
     UIWindowScene *scene = self.window.windowScene;
-    _own = promptWindow(scene, NSBundle.mainBundle.bundlePath.lastPathComponent, &_ownAlert);
+    UIAlertController *made = nil;
+    _own = promptWindow(scene, NSBundle.mainBundle.bundlePath.lastPathComponent, &made);
+    _ownAlert = made;
     [self performSelector:@selector(second) withObject:nil afterDelay:0.8];
 }
 
@@ -62,7 +64,9 @@ static NSUInteger _checks, _failures;
           own.presentingViewController != nil, _own.hidden, kept ? @"ok" : @"WRONG");
     _checks += 1;
     if (!kept) _failures += 1;
-    _other = promptWindow(self.window.windowScene, @"com.apple.example.app", &_otherAlert);
+    UIAlertController *made = nil;
+    _other = promptWindow(self.window.windowScene, @"com.apple.example.app", &made);
+    _otherAlert = made;
     [self performSelector:@selector(third) withObject:nil afterDelay:0.8];
 }
 

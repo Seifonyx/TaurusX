@@ -9,7 +9,9 @@
 //     placeholder hidden
 //   5 a list row that sizes itself from its picture (an image view with no size of its own in a stack): with the
 //     cover drawn at the artwork's size it stays 48 pt tall (the full cover made the row hundreds of points tall)
-// The log ends with "coverplaceholder checks: n of 5 right -- PASS".
+//   6 the cover over a box whose picture view Spotify has not made yet: on top of what is there, filling it, on top
+//     again after Spotify adds a view, not put in itself, and gone when there is no cover
+// The log ends with "coverplaceholder checks: n of 6 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -142,6 +144,28 @@ static UIImage *picture(UIColor *color) {
     if (!kept) failures++;
     NSLog(@"[harness] check 5 a self-sizing row: %.0f pt tall with the sized cover (the full one: %.0f pt) -- %@", sized, whole,
           kept ? @"ok" : @"WRONG");
+
+    // 6
+    UIView *coverBox = [[UIView alloc] initWithFrame:CGRectMake(20, 600, 300, 300)];
+    coverBox.layer.cornerRadius = 12;
+    [coverBox addSubview:[[UIView alloc] initWithFrame:coverBox.bounds]];
+    [root addSubview:coverBox];
+    SGOverlayCover(coverBox, cover);
+    UIImageView *overlay = (UIImageView *)coverBox.subviews.lastObject;
+    BOOL placed = [overlay isKindOfClass:UIImageView.class] && overlay.image == cover && CGRectEqualToRect(overlay.frame, coverBox.bounds)
+        && overlay.layer.cornerRadius == 12;
+    [coverBox addSubview:[[UIView alloc] initWithFrame:coverBox.bounds]];
+    SGOverlayCover(coverBox, cover);
+    BOOL onTop = coverBox.subviews.lastObject == overlay;
+    SGOverlayCover(overlay, cover);
+    BOOL notNested = overlay.subviews.count == 0;
+    SGOverlayCover(coverBox, nil);
+    BOOL gone = overlay.superview == nil;
+    BOOL overlaid = placed && onTop && notNested && gone;
+    checks++;
+    if (!overlaid) failures++;
+    NSLog(@"[harness] check 6 the cover over an empty box: placed %d, on top again %d, not in itself %d, gone without a cover %d -- %@",
+          placed, onTop, notNested, gone, overlaid ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

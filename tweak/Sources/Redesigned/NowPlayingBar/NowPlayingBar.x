@@ -273,6 +273,8 @@ static void restyleCardContent(UIView *card) {
             roundView(u, radius);
             u.clipsToBounds = YES;
             outer = u;
+            // The cover set in Edit info in the artwork's box at once, not after Spotify's loading has a picture view.
+            if (u == v) SGOverlayCover(u, customCover);
         }
         sg_cardArtwork = outer;
     });

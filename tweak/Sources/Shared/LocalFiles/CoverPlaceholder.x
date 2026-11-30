@@ -57,6 +57,41 @@ UIImage *SGMarkedCoverSized(UIImage *cover, CGSize size) {
     return made;
 }
 
+@interface SGCoverOverlay : UIImageView
+@end
+@implementation SGCoverOverlay
+@end
+
+static char kOverlayKey;
+
+void SGOverlayCover(UIView *box, UIImage *cover) {
+    // Never one in another: the overlay is itself a rounded square of the size a caller looks for.
+    if (!box || [box isKindOfClass:SGCoverOverlay.class]) return;
+    SGCoverOverlay *overlay = objc_getAssociatedObject(box, &kOverlayKey);
+    if (!cover) {
+        if (overlay) {
+            [overlay removeFromSuperview];
+            objc_setAssociatedObject(box, &kOverlayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    if (!overlay) {
+        overlay = [[SGCoverOverlay alloc] initWithFrame:box.bounds];
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        overlay.contentMode = UIViewContentModeScaleAspectFill;
+        overlay.clipsToBounds = YES;
+        overlay.userInteractionEnabled = NO;
+        overlay.accessibilityElementsHidden = YES;
+        objc_setAssociatedObject(box, &kOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (overlay.image != cover) overlay.image = SGIsMarkedCover(cover) ? cover : SGMarkedCover(cover);
+    if (overlay.superview != box) [box addSubview:overlay];
+    else if (box.subviews.lastObject != overlay) [box bringSubviewToFront:overlay];
+    if (!CGRectEqualToRect(overlay.frame, box.bounds)) overlay.frame = box.bounds;
+    overlay.layer.cornerRadius = box.layer.cornerRadius;
+    overlay.layer.cornerCurve = box.layer.cornerCurve;
+}
+
 void SGShowMarkedCover(UIImageView *image, UIView *root) {
     if (!image || !SGIsMarkedCover(image.image)) return;
     if (image.hidden) image.hidden = NO;
