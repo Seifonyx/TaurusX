@@ -27,6 +27,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "ContextMenu.h"
+#import "MenuTidy.h"
 
 // After a pick of Spotify's, how long its sheet has to start going, or to push a page of its own (which shows
 // it at once), before it is taken to have stayed up for some other reason and is shown.
@@ -659,14 +660,38 @@ static void raiseHost(UIWindow *window) {
     }];
 }
 
+// A row's symbol and look in the tidy menu (MenuTidy.h): the system symbol for what the row does, else Spotify's own
+// glyph, else a plain one, so no row is left without; the destructive ones red.
+static UIImage *tidyImage(NSString *title, UIImage *spotify) {
+    SGRMenuRowKind kind = SGRMenuKindOf(title);
+    UIImage *symbol = kind.symbol ? [UIImage systemImageNamed:@(kind.symbol)] : nil;
+    return symbol ?: spotify ?: [UIImage systemImageNamed:@"ellipsis.circle"];
+}
+
+// A group of the tidy menu: inline, but for three or more rows of the Other section (sleep timer, taste profile,
+// hide, report...), which go under one submenu so the menu reads as what is used, not all there is.
+static UIMenuElement *tidyGroup(NSArray<UIMenuElement *> *actions) {
+    if (actions.count >= 3 && SGRMenuKindOf(actions.firstObject.title).section == SGRMenuSectionOther
+        && SGRMenuKindOf(actions.firstObject.title).known)
+        return [UIMenu menuWithTitle:@"Other" image:[UIImage systemImageNamed:@"ellipsis.circle"] identifier:nil options:0 children:actions];
+    return inlineGroup(actions);
+}
+
+static void tidyAttributes(UIAction *action, NSString *title) {
+    if (SGRMenuKindOf(title).destructive) action.attributes |= UIMenuElementAttributesDestructive;
+}
+
 - (NSArray<UIMenuElement *> *)rowElements {
     NSMutableArray<UIMenuElement *> *groups = [NSMutableArray array];
-    for (NSArray<SGRSheetRow *> *group in _groups) {
+    NSArray<NSArray<SGRSheetRow *> *> *tidy = (NSArray<NSArray<SGRSheetRow *> *> *)SGRMenuTidy(_groups ?: @[], ^NSString *(id row) {
+        return ((SGRSheetRow *)row).title;
+    });
+    for (NSArray<SGRSheetRow *> *group in tidy) {
         NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
         for (SGRSheetRow *row in group) {
             if (!row.quick) [actions addObject:[self actionFor:row]];
         }
-        if (actions.count) [groups addObject:inlineGroup(actions)];
+        if (actions.count) [groups addObject:tidyGroup(actions)];
     }
     return groups;
 }
@@ -689,6 +714,12 @@ static NSString *storedKey(NSString *kind) {
     if (![groups isKindOfClass:NSArray.class]) return nil;
     __weak SGRMenuSession *weakSelf = self;
     NSMutableArray<UIMenuElement *> *elements = [NSMutableArray array];
+    NSMutableArray<NSArray<NSDictionary *> *> *valid = [NSMutableArray array];
+    for (NSArray<NSDictionary *> *group in groups) if ([group isKindOfClass:NSArray.class]) [valid addObject:group];
+    groups = (NSArray *)SGRMenuTidy(valid, ^NSString *(id row) {
+        id title = [row isKindOfClass:NSDictionary.class] ? ((NSDictionary *)row)[@"title"] : nil;
+        return [title isKindOfClass:NSString.class] ? title : @"";
+    });
     for (NSArray<NSDictionary *> *group in groups) {
         if (![group isKindOfClass:NSArray.class]) continue;
         NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
@@ -697,15 +728,16 @@ static NSString *storedKey(NSString *kind) {
             if (![title isKindOfClass:NSString.class]) continue;
             NSData *glyph = row[@"image"];
             UIImage *image = [glyph isKindOfClass:NSData.class] ? [NSKeyedUnarchiver unarchivedObjectOfClass:UIImage.class fromData:glyph error:nil] : nil;
-            UIAction *action = [UIAction actionWithTitle:title image:image identifier:nil handler:^(UIAction *picked) {
+            UIAction *action = [UIAction actionWithTitle:title image:tidyImage(title, image) identifier:nil handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
             NSString *subtitle = row[@"subtitle"];
             if ([subtitle isKindOfClass:NSString.class]) action.subtitle = subtitle;
             if ([row[@"enabled"] isEqual:@NO]) action.attributes = UIMenuElementAttributesDisabled;
+            tidyAttributes(action, title);
             [actions addObject:action];
         }
-        if (actions.count) [elements addObject:inlineGroup(actions)];
+        if (actions.count) [elements addObject:tidyGroup(actions)];
     }
     return elements;
 }
@@ -742,11 +774,12 @@ static NSString *storedKey(NSString *kind) {
 
 - (UIAction *)actionFor:(SGRSheetRow *)row {
     __weak SGRMenuSession *weakSelf = self;
-    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:nil handler:^(UIAction *picked) {
+    UIAction *action = [UIAction actionWithTitle:row.title image:tidyImage(row.title, row.image) identifier:nil handler:^(UIAction *picked) {
         weakSelf.pick = ^{ [weakSelf fire:row]; };
     }];
     action.subtitle = row.subtitle;
     if (!row.enabled) action.attributes = UIMenuElementAttributesDisabled;
+    tidyAttributes(action, row.title);
     return action;
 }
 
