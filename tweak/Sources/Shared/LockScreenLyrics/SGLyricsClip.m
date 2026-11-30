@@ -1775,7 +1775,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     CGImageRef stillBand = still ? CGImageCreateWithImageInRect(still, cut) : NULL;
     CGImageRef dimBand = dimImage ? CGImageCreateWithImageInRect(dimImage, cut) : NULL;
     CGImageRef litBand = litImage ? CGImageCreateWithImageInRect(litImage, cut) : NULL;
-    double drawSeconds = 0, encodeSeconds = 0;
+    double drawSeconds = 0, encodeSeconds = 0, frameSeconds = 0;
 
     NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
     [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
@@ -1904,8 +1904,12 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             NSData *jpeg = drawn ? jpegOf(drawn, kSweepQuality) : nil;
             CGImageRelease(drawn);
             encodeSeconds += CFAbsoluteTimeGetCurrent() - encodeFrom;
-            if (SGLyricsClipSweepSlowdown > 1)
-                [NSThread sleepForTimeInterval:(CFAbsoluteTimeGetCurrent() - drawFrom) * (SGLyricsClipSweepSlowdown - 1)];
+            if (SGLyricsClipSweepSlowdown > 1) {
+                // Held busy rather than asleep: a sleep this short overshoots by tens of milliseconds on a loaded machine.
+                CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + (CFAbsoluteTimeGetCurrent() - drawFrom) * (SGLyricsClipSweepSlowdown - 1);
+                while (CFAbsoluteTimeGetCurrent() < until) {}
+            }
+            frameSeconds += CFAbsoluteTimeGetCurrent() - drawFrom;
             drawnFrames++;
             ok = jpeg != nil;
             if (ok && held) {
@@ -1914,11 +1918,10 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
             }
             held = jpeg;
             heldAt = when;
-            // The next frame: 1/kSweepFPS on, or further while drawing runs over the budget.
-            double spent = CFAbsoluteTimeGetCurrent() - began;
-            double done = MAX((double)when / timescale, 1.0 / kSweepFPS) / sweep;
-            double pace = done > 0 ? spent / done / budget : 1;
-            double gap = MIN(MAX(pace, 1.0) / kSweepFPS, 1.0 / kSweepSlowestFPS);
+            // The next frame: 1/kSweepFPS on, or as far on as keeps the whole line within the budget at what a frame
+            // has cost so far (the budget over that cost is how many frames it buys, spread over the sweep).
+            double perFrame = frameSeconds / (double)drawnFrames;
+            double gap = MIN(MAX(perFrame * sweep / budget, 1.0 / kSweepFPS), 1.0 / kSweepSlowestFPS);
             when += MAX((int32_t)lround(gap * timescale), (int32_t)lround(timescale / kSweepFPS));
         }
     }
