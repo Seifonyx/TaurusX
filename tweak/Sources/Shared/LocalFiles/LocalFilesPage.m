@@ -118,6 +118,9 @@ static void tagUntagged(NSArray<SGScannedLocalSong *> *songs, UIViewController *
         if (progress.presentingViewController) [progress dismissViewControllerAnimated:YES completion:report];
         else report();
     };
+    // `next` holds itself through the callbacks it starts; finish sets it to nil, which ends the loop and the cycle.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-retain-cycles"
     next = ^{
         if (stopped || index >= queue.count || !weakPage) {
             finish();
@@ -143,6 +146,7 @@ static void tagUntagged(NSArray<SGScannedLocalSong *> *songs, UIViewController *
         });
     };
     next();
+#pragma clang diagnostic pop
 }
 
 @interface SGLocalAudioImportDelegate : NSObject <UIDocumentPickerDelegate>
