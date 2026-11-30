@@ -707,7 +707,10 @@ static void tick(void) {
             // drawn ahead and ready, ran that far behind the song all line long (turning the lyrics on mid-line did it).
             if (!resting && index >= 0 && (resync || (joining && !joinShown) || (!shownThisLine && late > kJoinLateMs))) {
                 // Joined mid-line: drawn from where the song will be once the clip is written, offered when it gets there.
-                if (!joining || sg_joinAt < late) {
+                // A join is moved on only once the song has passed it by more than a join allows (its clip was not
+                // written in time). Moved on as soon as the song reached it, it was moved on at the very tick it was
+                // due, every time, and never shown: the line's clip from its start stayed up, seconds behind.
+                if (!joining || late > sg_joinAt + kJoinLateMs) {
                     sg_joinTrack = trackID;
                     sg_joinIndex = index;
                     sg_joinAt = (late + (NSInteger)(sg_writeSeconds * 1250) + 200 + 99) / 100 * 100;

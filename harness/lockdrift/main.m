@@ -156,7 +156,7 @@ static HarnessShown *lastShownWith(NSString *prefix) {
 
     __block NSUInteger offersBeforeCover = 0;
     __block NSString *firstFile = nil;
-    at(1.2, ^{
+    at(2.4, ^{
         offersBeforeCover = sg_offers.count;
         NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
         NSURL *folder = [caches URLByAppendingPathComponent:@"spoti.pw/Lyrics" isDirectory:YES];
@@ -200,7 +200,7 @@ static HarnessShown *lastShownWith(NSString *prefix) {
         }
         if (!offersBeforeCover) [wrong addObject:@"no lines offered before the cover"];
         if (!redrawn) [wrong addObject:@"no lines offered again under new IDs after the cover"];
-        if (redrawn && redrawn.offeredAtMs > 4000) [wrong addObject:@"offered again only at the next line"];
+        if (redrawn && redrawn.offeredAtMs > 4600) [wrong addObject:@"offered again only after the next line began"];
         if (firstFile && ![NSFileManager.defaultManager fileExistsAtPath:firstFile]) [wrong addObject:@"the first clip's file was deleted under the lock screen"];
         checks++;
         if (wrong.count) failures++;
