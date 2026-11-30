@@ -1468,9 +1468,9 @@ BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds) {
 // scaled as that word is. Only the words look (SGLyricsClipWords) sweeps; NO for the others and for a line with
 // nothing to sweep, which take a still instead.
 // 30 a second, as smooth as the lock screen plays it; only frames that differ from the last are drawn and stored.
-static const double kSweepFPS = 30, kSweepSlowestFPS = 12;
+static const double kSweepFPS = 30, kSweepSlowestFPS = 8;
 // The share of the line's sung length a clip may take to write before its frames are spaced out.
-static const double kSweepBudget = 0.45;
+static const double kSweepBudget = 0.35;
 static const CGFloat kSweepQuality = 0.92;   // text edges smear below this
 static const CGFloat kSweepDim = 0.34;       // the line not yet sung
 static const CGFloat kSweepFeather = 0.55;   // the fill's soft edge, as a share of the font size

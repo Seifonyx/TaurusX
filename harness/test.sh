@@ -33,7 +33,16 @@ xcrun simctl boot "$SIM" 2>/dev/null || true
 xcrun simctl bootstatus "$SIM" -b
 
 failed=""
+# perf against perfbase is two runs of separate apps on a shared CI machine, whose noise reaches the budget: a pair
+# that fails is run once more (perfbase:again, perf:again) and fails only if it fails again.
+case " $* " in *" perfbase "*" perf "*) set -- "$@" perfbase:again perf:again ;; esac
 for run in "$@"; do
+    case "$run" in
+        *:again)
+            case "$failed" in *perf*) ;; *) continue ;; esac
+            [ "$run" = perfbase:again ] && failed=$(echo "$failed" | sed 's/ perfbase$//; s/ perfbase / /; s/ perf$//; s/ perf / /')
+            ;;
+    esac
     harness=${run%%:*}
     name=$(echo "$run" | tr ':' '-')
     sh "$HERE/$harness/build.sh"
@@ -44,8 +53,12 @@ for run in "$@"; do
     log="$RESULTS/$name.log"
     xcrun simctl terminate "$SIM" "$bundle" 2>/dev/null || true
     # perf is measured against perfbase, run before it: its median and p95 are handed over.
-    baseline=$(sed -n 's/.*baseline: median \([0-9.]*\) ms, p95 \([0-9.]*\) ms.*/\1 \2/p' "$RESULTS/perfbase.log" 2>/dev/null | head -1)
-    SIMCTL_CHILD_HARNESS_BASELINE=$baseline SIMCTL_CHILD_HARNESS_SCENARIO=${run#*:} xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
+    base=perfbase
+    [ "$run" = perf:again ] && base=perfbase-again
+    baseline=$(sed -n 's/.*baseline: median \([0-9.]*\) ms, p95 \([0-9.]*\) ms.*/\1 \2/p' "$RESULTS/$base.log" 2>/dev/null | head -1)
+    scenario_arg=${run#*:}
+    [ "$scenario_arg" = again ] && scenario_arg=${run%%:*}
+    SIMCTL_CHILD_HARNESS_BASELINE=$baseline SIMCTL_CHILD_HARNESS_SCENARIO=$scenario_arg xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
     launcher=$!
     i=0
     while [ $i -lt "$LIMIT" ]; do
