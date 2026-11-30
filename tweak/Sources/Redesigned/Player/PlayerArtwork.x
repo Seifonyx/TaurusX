@@ -20,6 +20,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Player.h"
+#import "PlayerCoverPick.h"
 #import <objc/runtime.h>
 
 static const CGFloat kPausedScale = 0.84;
@@ -34,6 +35,10 @@ static NSHashTable<UIView *> *sg_tilts;
 static NSMapTable<UIView *, UIView *> *sg_covers;
 
 static void enforceCustomCoverInTilt(UIView *tilt);
+// The one cover cell that has the playing song's cover of the mod's, and the song it was put there for
+// (PlayerCoverPick.h): the other cells are other songs of the queue.
+static __weak UIView *sg_coveredTilt;
+static NSString *sg_coveredURI;
 
 static CGFloat currentScale(void) {
     SPTPlayerState *state = SGPlayerState();
@@ -361,33 +366,78 @@ static UIImage *currentCustomCover(void) {
     return kept;
 }
 
-static BOOL playerCoverImage(UIView *view) {
+// The player cover view a picture is in, nil for any other picture.
+static UIView *playerTiltOf(UIView *view) {
     // Asked for every image view in the app on every layout and picture: the class is looked up once, not by name
     // at each step up the tree.
     static Class tiltClass;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ tiltClass = NSClassFromString(@"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView"); });
-    if (!tiltClass) return NO;
-    UIView *root = view;
+    if (!tiltClass) return nil;
     for (UIView *ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
-        if ([ancestor isKindOfClass:tiltClass]) {
-            root = ancestor;
-            break;
-        }
+        if ([ancestor isKindOfClass:tiltClass]) return inCoverCell(ancestor) ? ancestor : nil;
     }
-    return root != view && inCoverCell(root);
+    return nil;
+}
+
+// The cover of the mod's for a picture in the player: only in the cell that has it, and only while the song it was
+// put there for plays.
+static UIImage *customCoverForPicture(UIView *view) {
+    UIView *tilt = sg_coveredTilt;
+    if (!tilt || playerTiltOf(view) != tilt) return nil;
+    if (![SGURIString(SGPlayerState().track.URI) isEqualToString:sg_coveredURI]) return nil;
+    return currentCustomCover();
+}
+
+// A cell that should not have the cover: the overlay comes off, the marked pictures leave, the placeholder shows
+// again, and Spotify's own picture for its song goes back in.
+static void uncoverTilt(UIView *tilt) {
+    if (!tilt) return;
+    SGOverlayCover(coverIn(tilt), nil);
+    SGUnshowMarkedCovers(tilt);
+    SGForEachView(tilt, ^(UIView *view) {
+        if (![view isKindOfClass:UIImageView.class]) return;
+        UIImage *official = objc_getAssociatedObject(view, &kCustomCoverOfficialImageKey);
+        if (official && ((UIImageView *)view).image != official) ((UIImageView *)view).image = official;
+    });
 }
 
 static void enforceCustomCoverInTilt(UIView *tilt) {
     if (!inCoverCell(tilt)) return;
     UIImage *custom = currentCustomCover();
-    // Over the cover box at once: Spotify's own picture view there comes only once its loading returns.
-    SGOverlayCover(coverIn(tilt), custom);
+    NSString *uri = SGURIString(SGPlayerState().track.URI) ?: @"";
     if (!custom) {
         // The last song's cover comes off: the next one, with none of the mod's, kept it.
-        SGUnshowMarkedCovers(tilt);
+        if (sg_coveredTilt) uncoverTilt(sg_coveredTilt);
+        sg_coveredTilt = nil;
+        sg_coveredURI = nil;
+        uncoverTilt(tilt);
         return;
     }
+    if (![uri isEqualToString:sg_coveredURI ?: @""]) {
+        // Another song: its cell is found again (the one that had the cover is now the last song's).
+        if (sg_coveredTilt) uncoverTilt(sg_coveredTilt);
+        sg_coveredTilt = nil;
+        sg_coveredURI = [uri copy];
+    }
+    BOOL moving = NO;
+    static Class cellClass;
+    if (!cellClass) cellClass = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
+    UIView *picked = SGRPickCoverTilt(sg_tilts.allObjects, cellClass, &moving);
+    if (picked && picked != sg_coveredTilt) {
+        UIView *before = sg_coveredTilt;
+        if (before) uncoverTilt(before);
+        sg_coveredTilt = picked;
+        SGLog(@"redesign player: '%@' has a cover of the mod's, on the middle cover cell of %lu%@",
+              SGPlayerState().track.trackTitle ?: @"", (unsigned long)sg_tilts.count, before ? @", taken off the one before" : @"");
+    }
+    if (tilt != sg_coveredTilt) {
+        // Another song's cell (the one before or after), or none picked yet while the list moves.
+        uncoverTilt(tilt);
+        return;
+    }
+    // Over the cover box at once: Spotify's own picture view there comes only once its loading returns.
+    SGOverlayCover(coverIn(tilt), custom);
     SGForEachView(tilt, ^(UIView *view) {
         if ([view isKindOfClass:UIImageView.class] && view.bounds.size.width >= kCoverMinWidth * 0.5) {
             UIImageView *image = (UIImageView *)view;
@@ -398,18 +448,25 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
     });
 }
 
+// Every cover cell again: after a song change, and as the list settles on the new song's cell.
+static void enforceEveryTilt(void) {
+    for (UIView *tilt in sg_tilts.allObjects) enforceCustomCoverInTilt(tilt);
+}
+
 %hook UIImageView
 - (void)setImage:(UIImage *)image {
     UIImageView *view = (UIImageView *)self;
-    UIImage *custom = playerCoverImage(view) ? currentCustomCover() : nil;
-    if (!custom && image) objc_setAssociatedObject(view, &kCustomCoverOfficialImageKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIImage *custom = customCoverForPicture(view);
+    // Spotify's own picture is kept whatever is shown, to go back in when the cover of the mod's comes off.
+    if (image && !SGIsMarkedCover(image) && playerTiltOf(view))
+        objc_setAssociatedObject(view, &kCustomCoverOfficialImageKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig(custom ?: image);
 }
 
 - (void)layoutSubviews {
     %orig;
     UIImageView *view = (UIImageView *)self;
-    UIImage *custom = playerCoverImage(view) ? currentCustomCover() : nil;
+    UIImage *custom = customCoverForPicture(view);
     if (custom) {
         if (view.image != custom) view.image = custom;
     } else {
@@ -463,6 +520,8 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
 
 @implementation SGRPlayerArtworkWatcher {
     NSInteger _paused;
+    NSString *_trackURI;
+    NSUInteger _trackGeneration;
 }
 
 - (instancetype)init {
@@ -472,6 +531,18 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    NSString *uri = SGURIString(state.track.URI) ?: @"";
+    if (![uri isEqualToString:_trackURI ?: @""]) {
+        _trackURI = [uri copy];
+        NSUInteger generation = ++_trackGeneration;
+        enforceEveryTilt();
+        // The list settles on the new song's cell a moment after the state says it plays.
+        for (NSNumber *delay in @[@0.3, @0.8, @2]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (generation == self->_trackGeneration) enforceEveryTilt();
+            });
+        }
+    }
     NSInteger paused = state.isPaused ? 1 : 0;
     if (paused == _paused) return;
     _paused = paused;

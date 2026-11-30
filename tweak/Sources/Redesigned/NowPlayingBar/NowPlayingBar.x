@@ -263,6 +263,18 @@ static void restyleCardContent(UIView *card) {
         SGLog(@"now playing bar: \"%@\" %@, on %lu picture(s), taken off %lu", track.trackTitle ?: @"",
               customCover ? @"has a cover of the mod's" : @"has none of the mod's", (unsigned long)shown, (unsigned long)removed);
     }
+    // The cover is wanted and the artwork's picture is not there yet (a first play: Spotify makes it a moment later,
+    // and the bar was not laid out again until the list was scrolled, so it showed grey). Tried again shortly, once
+    // per song.
+    static NSString *sg_retriedTrack;
+    if (customCover && !shown && ![trackURI isEqualToString:sg_retriedTrack ?: @""]) {
+        sg_retriedTrack = [trackURI copy];
+        for (NSNumber *delay in @[@0.25, @0.6, @1.2, @2.5]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if ([SGURIString(SGPlayerState().track.URI) ?: @"" isEqualToString:trackURI]) SGRNowPlayingBarRefresh();
+            });
+        }
+    }
     SGForEachView(card, ^(UIView *v) {
         CGSize size = v.bounds.size;
         BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
