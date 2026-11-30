@@ -21,3 +21,9 @@ void SGLocalFileFindMatches(NSString *title, NSString *artist, NSInteger seconds
 
 // A match's cover, downloaded; nil when it has none or it did not come. Main queue.
 void SGLocalFileMatchCover(NSDictionary<NSString *, id> *match, void (^done)(id image));
+
+// Songs picked in the Files app, put into `folder` (Spotify's Documents, which its Local Files reads) under their own
+// names; a name taken gets " 2", " 3" and so on rather than replacing the song there. Each file is moved when it can
+// be (the picker's copies are Spotify's to move) and copied otherwise. What is not audio, or could not be put there,
+// is left and named in `skipped`. Returns the names given, in the order picked. Any thread.
+NSArray<NSString *> *SGLocalFilePlaceImports(NSArray<NSURL *> *files, NSString *folder, NSArray<NSString *> **skipped);

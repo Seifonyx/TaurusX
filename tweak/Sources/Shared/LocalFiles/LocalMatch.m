@@ -164,3 +164,34 @@ void SGLocalFileMatchCover(NSDictionary<NSString *, id> *match, void (^done)(id 
         dispatch_async(dispatch_get_main_queue(), ^{ done(image); });
     }] resume];
 }
+
+NSArray<NSString *> *SGLocalFilePlaceImports(NSArray<NSURL *> *files, NSString *folder, NSArray<NSString *> **skipped) {
+    static NSSet<NSString *> *audio;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        audio = [NSSet setWithObjects:@"mp3", @"m4a", @"flac", @"wav", @"aac", @"ogg", @"alac", @"aif", @"aiff", @"opus", nil];
+    });
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *placed = [NSMutableArray array], *left = [NSMutableArray array];
+    [manager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    for (NSURL *file in files) {
+        NSString *name = file.lastPathComponent;
+        if (!name.length || ![audio containsObject:name.pathExtension.lowercaseString]) {
+            if (name.length) [left addObject:name];
+            continue;
+        }
+        NSString *base = name.stringByDeletingPathExtension, *extension = name.pathExtension;
+        NSString *given = name;
+        for (NSUInteger n = 2; [manager fileExistsAtPath:[folder stringByAppendingPathComponent:given]] && n < 1000; n++)
+            given = [[NSString stringWithFormat:@"%@ %lu", base, (unsigned long)n] stringByAppendingPathExtension:extension];
+        NSString *destination = [folder stringByAppendingPathComponent:given];
+        BOOL scoped = [file startAccessingSecurityScopedResource];
+        BOOL ok = [manager moveItemAtPath:file.path toPath:destination error:nil]
+               || [manager copyItemAtPath:file.path toPath:destination error:nil];
+        if (scoped) [file stopAccessingSecurityScopedResource];
+        if (ok) [placed addObject:given];
+        else [left addObject:name];
+    }
+    if (skipped) *skipped = left;
+    return placed;
+}

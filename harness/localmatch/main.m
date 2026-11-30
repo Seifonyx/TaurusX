@@ -4,7 +4,8 @@
 //   2 the version whose length matches the file wins over the same song at another length and over a cover version
 //   3 only a near-certain match is applied without asking: not one with the wrong length, not one with no artist
 //   4 the same entry twice is offered once, and covers are asked for at full size
-// The log ends with "localmatch checks: n of 4 right -- PASS".
+//   5 songs added from the Files app: audio only, and a name already taken gets " 2" rather than replacing it
+// The log ends with "localmatch checks: n of 5 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Shared/LocalFiles/LocalMatch.h"
 
@@ -82,6 +83,31 @@ static NSDictionary *song(NSString *title, NSString *artist, NSString *album, NS
     if (once.count != results.count || !big) failures++;
     NSLog(@"[harness] check 4 %lu answers for %lu entries, cover %@ -- %@", (unsigned long)once.count, (unsigned long)twice.count,
           once.firstObject[@"artwork"], once.count == results.count && big ? @"ok" : @"WRONG");
+
+    // 5
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSString *docs = [root stringByAppendingPathComponent:@"Documents"], *picked = [root stringByAppendingPathComponent:@"Inbox"];
+    [NSFileManager.defaultManager createDirectoryAtPath:docs withIntermediateDirectories:YES attributes:nil error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:picked withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"mine" writeToFile:[docs stringByAppendingPathComponent:@"Song.mp3"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSMutableArray<NSURL *> *pickedFiles = [NSMutableArray array];
+    for (NSString *name in @[@"Song.mp3", @"Other.M4A", @"notes.txt"]) {
+        NSString *path = [picked stringByAppendingPathComponent:name];
+        [name writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [pickedFiles addObject:[NSURL fileURLWithPath:path]];
+    }
+    NSArray<NSString *> *skipped = nil;
+    NSArray<NSString *> *placed = SGLocalFilePlaceImports(pickedFiles, docs, &skipped);
+    NSString *kept = [NSString stringWithContentsOfFile:[docs stringByAppendingPathComponent:@"Song.mp3"] encoding:NSUTF8StringEncoding error:nil];
+    NSString *second = [NSString stringWithContentsOfFile:[docs stringByAppendingPathComponent:@"Song 2.mp3"] encoding:NSUTF8StringEncoding error:nil];
+    BOOL placedRight = [placed isEqualToArray:@[@"Song 2.mp3", @"Other.M4A"]] && [skipped isEqualToArray:@[@"notes.txt"]]
+        && [kept isEqualToString:@"mine"] && [second isEqualToString:@"Song.mp3"]
+        && ![NSFileManager.defaultManager fileExistsAtPath:[docs stringByAppendingPathComponent:@"notes.txt"]];
+    checks++;
+    if (!placedRight) failures++;
+    NSLog(@"[harness] check 5 songs added: %@, left %@, the song already there %@ -- %@", [placed componentsJoinedByString:@", "],
+          [skipped componentsJoinedByString:@", "], kept, placedRight ? @"ok" : @"WRONG");
+    [NSFileManager.defaultManager removeItemAtPath:root error:nil];
 
     NSLog(@"[harness] localmatch checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

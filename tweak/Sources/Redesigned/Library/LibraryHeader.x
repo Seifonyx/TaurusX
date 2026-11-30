@@ -2,6 +2,8 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Library.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Shared/LocalFiles/LocalFiles.h"
+#import "Settings/SGPageStyle.h"
 
 NSString *const SGRLibraryListIdentifier = @"YourLibraryContent.collectionView";
 
@@ -146,6 +148,45 @@ static UIView *faceIn(UIView *header) {
     return found;
 }
 
+#pragma mark - adding songs
+
+static char kAddSongsKey;
+
+static UIButton *buttonIn(UIView *view) {
+    if ([view isKindOfClass:UIButton.class]) return (UIButton *)view;
+    for (UIView *sub in view.subviews) {
+        UIButton *found = buttonIn(sub);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// Spotify's own "+" (Create) does what it did, as the menu's first item, and the second adds songs from the Files app
+// to Local Files without leaving Spotify. Its target is sent the tap it would have had: the menu takes the tap itself.
+static void offerAddSongs(UIView *plus) {
+    UIButton *button = buttonIn(plus);
+    if (!button || objc_getAssociatedObject(button, &kAddSongsKey)) return;
+    objc_setAssociatedObject(button, &kAddSongsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIButton *weakButton = button;
+    UIAction *create = [UIAction actionWithTitle:@"Create" image:[UIImage systemImageNamed:@"plus"] identifier:nil
+                                         handler:^(UIAction *action) {
+        UIButton *spotify = weakButton;
+        if (!spotify) return;
+        BOOL tapTargets = NO;
+        for (id target in spotify.allTargets)
+            if ([spotify actionsForTarget:target forControlEvent:UIControlEventTouchUpInside].count) tapTargets = YES;
+        [spotify sendActionsForControlEvents:tapTargets ? UIControlEventTouchUpInside : UIControlEventPrimaryActionTriggered];
+    }];
+    UIAction *add = [UIAction actionWithTitle:@"Add songs from Files" image:[UIImage systemImageNamed:@"music.note.list"]
+                                   identifier:nil handler:^(UIAction *action) {
+        UIViewController *top = SGTopController();
+        if (top) SGLocalFilesPresentImporter(top);
+    }];
+    button.menu = [UIMenu menuWithChildren:@[create, add]];
+    button.showsMenuAsPrimaryAction = YES;
+    SGLog(@"redesign library: + offers Create and Add songs from Files (%@)", NSStringFromClass(button.class));
+}
+
 static NSArray<UIView *> *placeRoot(UIView *header) {
     UIView *spotifyTitle = SGRFindByIdentifier(header, @"YourLibraryHeader.title", &kHeaderTitleKey);
     vanish(spotifyTitle);
@@ -153,6 +194,8 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     NSMutableArray<UIView *> *trailing = controlsIn(header, @[
         @"YourLibraryHeader.recents", @"YourLibraryHeader.search", @"YourLibraryHeader.plus",
     ], keys);
+    UIView *plus = SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey);
+    if (plus) offerAddSongs(plus);
     UIView *face = faceIn(header);
     SGRNavbarSetProfilePhotoVisible(face);
     if (face && SGFlag(SGRKeyNavbarProfilePhoto, YES)) [trailing addObject:face];

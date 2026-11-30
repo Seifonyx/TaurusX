@@ -149,23 +149,74 @@ static void tagUntagged(NSArray<SGScannedLocalSong *> *songs, UIViewController *
 #pragma clang diagnostic pop
 }
 
-@interface SGLocalAudioImportDelegate : NSObject <UIDocumentPickerDelegate>
-@property (nonatomic, copy) void (^imported)(void);
-@end
+NSNotificationName const SGLocalFilesAddedNotification = @"spotifyglass.localfiles.added";
 
-@implementation SGLocalAudioImportDelegate
-- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    for (NSURL *url in urls) {
-        if (!url.lastPathComponent.length) continue;
-        NSString *dest = [docs stringByAppendingPathComponent:url.lastPathComponent];
-        [NSFileManager.defaultManager copyItemAtPath:url.path toPath:dest error:nil];
-    }
-    if (self.imported) self.imported();
-}
+// The picker's delegate, kept while the picker is up.
+@interface SGLocalAudioImportDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, weak) UIViewController *presenter;
 @end
 
 static SGLocalAudioImportDelegate *sg_audioImporter;
+
+static void presentOver(UIViewController *presenter, UIViewController *alert) {
+    UIViewController *top = presenter.view.window ? presenter : SGTopController();
+    while (top.presentedViewController) top = top.presentedViewController;
+    [top presentViewController:alert animated:YES completion:nil];
+}
+
+@implementation SGLocalAudioImportDelegate
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    __weak UIViewController *presenter = self.presenter;
+    sg_audioImporter = nil;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    // Moved off the main thread: a copy the picker could not hand over as its own is copied byte by byte.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<NSString *> *skipped = nil;
+        NSArray<NSString *> *placed = docs.length ? SGLocalFilePlaceImports(urls, docs, &skipped) : @[];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGLog(@"local files: %lu added, %lu left out", (unsigned long)placed.count, (unsigned long)skipped.count);
+            if (placed.count) [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFilesAddedNotification object:placed];
+            NSString *title = placed.count == 1 ? @"Song added" : [NSString stringWithFormat:@"%lu songs added", (unsigned long)placed.count];
+            NSString *message = placed.count ? @"They're in Local Files in Your Library and in Your Files." : @"Nothing was added.";
+            if (skipped.count)
+                message = [message stringByAppendingFormat:@" Not added (not a song, or it could not be copied): %@.",
+                           [[skipped subarrayWithRange:NSMakeRange(0, MIN(skipped.count, 5))] componentsJoinedByString:@", "]];
+            UIAlertController *done = [UIAlertController alertControllerWithTitle:title message:message
+                                                                   preferredStyle:UIAlertControllerStyleAlert];
+            if (placed.count && SGFlag(SGKeyLocalFilesSuggest, YES)) {
+                [done addAction:[UIAlertAction actionWithTitle:@"Find their info online" style:UIAlertActionStyleDefault
+                                                       handler:^(UIAlertAction *action) {
+                    NSSet<NSString *> *added = [NSSet setWithArray:placed];
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                        NSMutableArray<SGScannedLocalSong *> *songs = [NSMutableArray array];
+                        for (SGScannedLocalSong *song in scanDocumentsSongs())
+                            if ([added containsObject:song.filename]) [songs addObject:song];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            UIViewController *page = presenter.view.window ? presenter : SGTopController();
+                            if (page) tagUntagged(songs, page);
+                        });
+                    });
+                }]];
+            }
+            [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            presentOver(presenter, done);
+        });
+    });
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    sg_audioImporter = nil;
+}
+@end
+
+void SGLocalFilesPresentImporter(UIViewController *presenter) {
+    sg_audioImporter = [SGLocalAudioImportDelegate new];
+    sg_audioImporter.presenter = presenter;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeAudio] asCopy:YES];
+    picker.allowsMultipleSelection = YES;
+    picker.delegate = sg_audioImporter;
+    presentOver(presenter, picker);
+}
 
 UIViewController *SGYourFilesBrowserPage(void) {
     __block __weak SGModPage *weakPage;
@@ -207,13 +258,8 @@ UIViewController *SGYourFilesBrowserPage(void) {
         if (!songRows.count) {
             [songRows addObject:SGStatRow(@"No results in your files.", nil)];
         }
-        SGModRow *importBtn = SGWithSymbol(SGActionRow(@"Import audio files…", @"Copy MP3, M4A, FLAC or WAV files into Spotify's Documents folder", ^{
-            sg_audioImporter = [SGLocalAudioImportDelegate new];
-            sg_audioImporter.imported = ^{ if (weakPage) [weakPage viewWillAppear:NO]; };
-            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeAudio] asCopy:YES];
-            picker.allowsMultipleSelection = YES;
-            picker.delegate = sg_audioImporter;
-            [weakPage presentViewController:picker animated:YES completion:nil];
+        SGModRow *importBtn = SGWithSymbol(SGActionRow(@"Add songs from Files…", @"MP3, M4A, FLAC, WAV and more: they show in Local Files in Your Library", ^{
+            if (weakPage) SGLocalFilesPresentImporter(weakPage);
         }), @"plus.circle");
         NSUInteger untaggedCount = 0;
         for (SGScannedLocalSong *song in songs) if (untagged(song)) untaggedCount++;
@@ -226,7 +272,7 @@ UIViewController *SGYourFilesBrowserPage(void) {
             }), @"wand.and.stars")];
         }
         [page setSections:@[
-            SGSection(@"Import", tools),
+            SGSection(@"Add", tools),
             SGSection([NSString stringWithFormat:@"Songs (%lu)", (unsigned long)songs.count], songRows),
         ]];
     };
@@ -238,6 +284,9 @@ UIViewController *SGYourFilesBrowserPage(void) {
     weakPage = page;
     rebuild();
     [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        rebuild();
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFilesAddedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         rebuild();
     }];
     return page;

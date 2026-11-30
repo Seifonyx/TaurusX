@@ -76,3 +76,7 @@ UIImage *SGLocalFileFallbackCover(SPTPlayerTrack *track);
 
 UIViewController *SGLocalFilesSettingsPage(void);
 UIViewController *SGYourFilesBrowserPage(void);
+// The Files app picker for songs to add to Spotify's Documents (its Local Files), then what was added; any page.
+void SGLocalFilesPresentImporter(UIViewController *presenter);
+// Posted on main with the names given to the songs added.
+extern NSNotificationName const SGLocalFilesAddedNotification;
