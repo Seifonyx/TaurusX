@@ -1,8 +1,9 @@
 #!/bin/sh
 # Everything the workflow does on its one Mac, in the order that keeps the Mac busy: the tweak and TaurusFixes build in
-# the background from the start, a simulator boots meanwhile, and the harnesses run; what is timed (the lyrics sweep,
-# whose frame rate follows how fast the Mac draws, and the perf pair) waits for the build to be done, so it is not
-# measured on a machine that is compiling: the sweep fell to 9 frames a second beside the build. Waiting for a Mac was most of a
+# the background, a simulator boots meanwhile, and the harnesses run. What is timed is kept off a busy Mac: the lyrics
+# sweep, whose frame rate follows how fast the Mac draws, runs first, before the build and the simulator start (it fell
+# to 9 frames a second beside the build, and to 20 beside a booted simulator); the perf pair, which compares two runs
+# of its own, waits for the build to be done. Waiting for a Mac was most of a
 # run's time, twice (one for the tests, one for the build), so there is one job now.
 #
 #     sh harness/ci.sh yes   # build and test
@@ -15,6 +16,12 @@ CHECKS="header drawer relaunch lockstar lockdrift localmatch coverplaceholder me
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 status=0
+
+if [ "$TESTS" = yes ]; then
+    echo "::group::lock screen lyrics sweep"
+    sh "$HERE/lyrics-sweep/run.sh" || status=1
+    echo "::endgroup::"
+fi
 
 ( cd "$ROOT" && env -u MAKELEVEL gmake -C tweak FINALPACKAGE=1 && env -u MAKELEVEL gmake -C taurus-fixes FINALPACKAGE=1 ) \
     > "$ROOT/build.log" 2>&1 &
@@ -40,9 +47,6 @@ if [ $built -ne 0 ]; then
 fi
 
 if [ "$TESTS" = yes ]; then
-    echo "::group::lock screen lyrics sweep"
-    sh "$HERE/lyrics-sweep/run.sh" || status=1
-    echo "::endgroup::"
     RESULTS="$HERE/build/results/perf" sh "$HERE/test.sh" perfbase perf || status=1
 fi
 exit $status
