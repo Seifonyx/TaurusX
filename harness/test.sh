@@ -5,8 +5,10 @@
 #
 #     THEOS=$HOME/theos harness/test.sh header player:artwork
 #
-# SIM picks the simulator by UDID; without it, the first available iPhone on the newest iOS 26+ runtime is
-# created and booted. Each scenario runs for up to $LIMIT seconds (default 30).
+# SIM picks the simulator by UDID; without it, an iPhone on the newest iOS 26+ runtime is created and booted
+# (harness/sim.sh, which harness/ci.sh runs early so the boot overlaps other work). Each scenario runs for up to $LIMIT
+# seconds (default 30) and ends as soon as it logs PASS or FAIL. The harnesses are built first, BUILD_JOBS (default 3)
+# at a time.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 LIMIT=${LIMIT:-30}
@@ -14,21 +16,14 @@ LIMIT=${LIMIT:-30}
 RESULTS=${RESULTS:-$HERE/build/results}
 rm -rf "$RESULTS"; mkdir -p "$RESULTS"
 
-if [ -z "${SIM:-}" ]; then
-    RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
-import json, sys
-rs = [r for r in json.load(sys.stdin)["runtimes"] if r.get("platform", "iOS") == "iOS" and r["isAvailable"]
-      and int(r["version"].split(".")[0]) >= 26]
-rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
-print(rs[-1]["identifier"] if rs else "")')
-    [ -n "$RUNTIME" ] || { echo "::error::no iOS 26+ simulator runtime"; xcrun simctl list runtimes; exit 1; }
-    DEVICE=$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-names = [d["identifier"] for d in json.load(sys.stdin)["devicetypes"] if d["name"].startswith("iPhone") and "Pro" in d["name"] and "Max" not in d["name"]]
-print(names[-1] if names else "")')
-    SIM=$(xcrun simctl create harness "$DEVICE" "$RUNTIME")
-    echo "simulator $SIM ($DEVICE, $RUNTIME)"
+[ -n "${SIM:-}" ] || SIM=$(sh "$HERE/sim.sh")
+
+# Every harness named, built before any runs, a few at a time: one after another they were most of a run's time.
+for run in "$@"; do echo "${run%%:*}"; done | sort -u > "$RESULTS/harnesses.txt"
+if ! xargs -P "${BUILD_JOBS:-3}" -I{} sh -c 'sh "$1/$2/build.sh" > "$3/build-$2.log" 2>&1 || { echo "::error::harness $2 did not build"; tail -40 "$3/build-$2.log"; exit 1; }'         _ "$HERE" {} "$RESULTS" < "$RESULTS/harnesses.txt"; then
+    exit 1
 fi
+
 xcrun simctl boot "$SIM" 2>/dev/null || true
 xcrun simctl bootstatus "$SIM" -b
 
@@ -45,7 +40,6 @@ for run in "$@"; do
     esac
     harness=${run%%:*}
     name=$(echo "$run" | tr ':' '-')
-    sh "$HERE/$harness/build.sh"
     app=$(ls -d "$HERE/$harness/build/"*.app | head -1)
     bundle=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist")
     xcrun simctl install "$SIM" "$app"
@@ -60,14 +54,13 @@ for run in "$@"; do
     [ "$scenario_arg" = again ] && scenario_arg=${run%%:*}
     SIMCTL_CHILD_HARNESS_BASELINE=$baseline SIMCTL_CHILD_HARNESS_SCENARIO=$scenario_arg xcrun simctl launch --console-pty "$SIM" "$bundle" > "$log" 2>&1 &
     launcher=$!
+    # Looked at four times a second, and only the end is photographed: a screenshot a second took longer than the checks.
     i=0
-    while [ $i -lt "$LIMIT" ]; do
-        sleep 1
+    while [ $i -lt $((LIMIT * 4)) ]; do
+        sleep 0.25
         i=$((i + 1))
-        xcrun simctl io "$SIM" screenshot "$RESULTS/$scenario-$(printf %02d $i)s.png" >/dev/null 2>&1 || true
         grep -q -E -- "-- (PASS|FAIL)" "$log" && break
     done
-    sleep 1
     xcrun simctl io "$SIM" screenshot "$RESULTS/$scenario-end.png" >/dev/null 2>&1 || true
     xcrun simctl terminate "$SIM" "$bundle" 2>/dev/null || true
     kill $launcher 2>/dev/null || true

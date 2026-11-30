@@ -14,9 +14,10 @@ permissions:
   contents: write
 
 jobs:
-  # Every change is tested before it is built, and nothing is released unless this passes: the redesign's own code
-  # run in the harnesses (harness/test.sh) on an iOS 26 simulator, each checking itself and logging PASS or FAIL.
-  # The screenshots of each run are kept for a week (artifact "harness-results").
+  # One job on one Mac: the tests and the build together (harness/ci.sh). Waiting for a Mac runner was most of a run's
+  # time, and two jobs waited twice. The build runs in the background while the harnesses do; nothing is released
+  # unless every check passes: the redesign's own code run in the harnesses on an iOS 26 simulator, each checking
+  # itself and logging PASS or FAIL. Screenshots are kept for a week (artifact "harness-results").
   #
   # A commit that already passed in an earlier run (the usual release: the test/<name> branch's last commit,
   # fast-forwarded onto taurus-060) is not tested twice; any other commit is.
@@ -24,69 +25,33 @@ jobs:
   # A small, low-risk change can be released first: "[quick]" in its message on taurus-060 skips the tests here, so
   # it builds and publishes at once, and the same commit pushed to a test/<name> branch is tested there meanwhile
   # (AGENTS.md, "Small changes: release, then test").
-  tested:
-    runs-on: ubuntu-latest
+  ci:
+    runs-on: macos-latest
+    timeout-minutes: 45
     permissions:
+      contents: write
       actions: read
-    outputs:
-      already: ${{ steps.look.outputs.already }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
-      - id: look
+      - name: Tested already?
+        id: look
         env:
           GH_TOKEN: ${{ github.token }}
+          QUICK: ${{ github.ref == 'refs/heads/taurus-060' && contains(github.event.head_commit.message, '[quick]') }}
         run: |
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=50"                 --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .name == \"$GITHUB_WORKFLOW\")] | length")
-          echo "already=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "earlier passing runs of $GITHUB_SHA: ${n:-0}"
+          # Only a run whose tests ran and passed counts: it leaves a "tests-passed" artifact. A [quick] release's run
+          # succeeds without tests, and its commit is still to be tested on its test branch.
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=50" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .name == \"$GITHUB_WORKFLOW\") | .id")
+          passed=0
+          for id in $ids; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[].name' | grep -qx tests-passed; then passed=$id; break; fi
+          done
+          echo "tested and passed in run: ${passed}; quick release: $QUICK"
+          if [ "$passed" != 0 ] || [ "$QUICK" = true ]; then echo "tests=no" >> "$GITHUB_OUTPUT"; else echo "tests=yes" >> "$GITHUB_OUTPUT"; fi
+          echo "theos=$(git ls-remote https://github.com/theos/theos HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
 
-  test:
-    needs: tested
-    if: >-
-      needs.tested.outputs.already != 'true'
-      && !(github.ref == 'refs/heads/taurus-060' && contains(github.event.head_commit.message, '[quick]'))
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-
-      - uses: actions/checkout@v5
-        with:
-          repository: theos/theos
-          path: theos
-          submodules: recursive
-
-      # The lock screen's lyrics as a locked phone draws them (JPEG frames, no encoder), read back as the lock screen
-      # reads them, and checked: size, smoothness, speed, timing. Frames kept as "sweep-preview".
-      - name: Lock screen lyrics sweep
-        run: sh harness/lyrics-sweep/run.sh
-
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: sweep-preview
-          path: harness/lyrics-sweep/build/*.png
-          retention-days: 7
-
-      - name: Harness checks
-        if: always()
-        run: sh harness/test.sh header drawer relaunch lockstar lockdrift localmatch coverplaceholder menutidy libraryhide playglyph lcprompt perfbase perf
-
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: harness-results
-          path: harness/build/results
-          retention-days: 7
-
-  build:
-    needs: [tested, test]
-    if: always() && needs.tested.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
-    runs-on: macos-latest
-    steps:
       - uses: actions/checkout@v5
 
       - uses: maxim-lobanov/setup-xcode@v1
@@ -96,11 +61,18 @@ jobs:
       - name: Check for an iOS 26+ SDK
         run: |
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
           v=$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)
           [ "$v" -ge 26 ] || { echo "::error::needs the iOS 26 SDK, got $v"; exit 1; }
 
+      # Theos is kept between runs, by its commit: a fresh clone with its submodules took a minute every run.
+      - uses: actions/cache@v4
+        id: theos-cache
+        with:
+          path: theos
+          key: theos-${{ steps.look.outputs.theos }}
+
       - uses: actions/checkout@v5
+        if: steps.theos-cache.outputs.cache-hit != 'true'
         with:
           repository: theos/theos
           path: theos
@@ -109,8 +81,33 @@ jobs:
       - name: Install tools
         run: brew install make ldid
 
-      - name: Build
-        run: env -u MAKELEVEL gmake -C tweak FINALPACKAGE=1
+      - name: Build and test
+        run: sh harness/ci.sh ${{ steps.look.outputs.tests }}
+
+      - name: Mark the commit tested
+        if: success() && steps.look.outputs.tests == 'yes'
+        run: echo "$GITHUB_SHA" > tests-passed.txt
+
+      - uses: actions/upload-artifact@v5
+        if: success() && steps.look.outputs.tests == 'yes'
+        with:
+          name: tests-passed
+          path: tests-passed.txt
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v5
+        if: always() && steps.look.outputs.tests == 'yes'
+        with:
+          name: harness-results
+          path: harness/build/results
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v5
+        if: always() && steps.look.outputs.tests == 'yes'
+        with:
+          name: sweep-preview
+          path: harness/lyrics-sweep/build/*.png
+          retention-days: 7
 
       # Ready to drop into Spotify.app/Frameworks: Substrate from the IPA's own bundle (what cyan does on
       # injection), the library's own name as Spotify loads it, re-signed after the changes.
@@ -143,15 +140,13 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      # TaurusFixes rides along in the same release; the in-app update installs both.
-      - name: Build TaurusFixes
-        run: |
-          env -u MAKELEVEL gmake -C taurus-fixes FINALPACKAGE=1
-          ls -l taurus-fixes/.theos/obj/TaurusFixes.dylib
+      # TaurusFixes rides along in the same release (built by harness/ci.sh); the in-app update installs both.
+      - name: TaurusFixes
+        run: ls -l taurus-fixes/.theos/obj/TaurusFixes.dylib
 
       # A new version.txt on taurus-060 becomes a release: what Taurus's update row finds and installs.
       - name: Publish the release
-        if: github.ref == 'refs/heads/taurus-060'
+        if: success() && github.ref == 'refs/heads/taurus-060'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
