@@ -96,8 +96,10 @@ process() { # sha branch
     log="$RUNNER_TEMP/item.log"
     t0=$(date +%s)
     echo "::group::$branch $sha ($kind, tests $tests)"
-    sh harness/ci.sh $tests > "$log" 2>&1
-    st=$?
+    # Each line with the time it came (UTC), so a slow part shows in the check run's text.
+    { sh harness/ci.sh $tests 2>&1; echo $? > "$RUNNER_TEMP/keeper-status"; } |
+        perl -MPOSIX -pe '$| = 1; print strftime("%H:%M:%S ", gmtime)' > "$log"
+    st=$(cat "$RUNNER_TEMP/keeper-status" 2>/dev/null || echo 1)
     if [ $st -eq 0 ] && [ $kind = release ]; then
         { sh "$TOOLS/package.sh" && sh "$TOOLS/publish.sh" "$sha"; } >> "$log" 2>&1 || st=1
     fi
