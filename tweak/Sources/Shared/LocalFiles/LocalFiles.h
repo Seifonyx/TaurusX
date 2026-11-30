@@ -62,6 +62,8 @@ extern NSNotificationName const SGLocalFileEditsDidChangeNotification;
 
 // EditInfoMenu.x: the editor for a track, presented over `presenter`.
 void SGTrackPresentEditor(UIViewController *presenter, NSString *uri, NSString *albumURI, NSDictionary *metadata);
+// The same editor for a local file, looking it up online as it opens (LocalMatch.h).
+void SGLocalFilePresentFinder(UIViewController *presenter, NSString *uri);
 
 // LocalCover.m: the file's own cover for a local track whose player shows Spotify's placeholder, from the
 // image fields of its metadata or the system's now playing artwork; nil for any other track, for one with a

@@ -5,6 +5,7 @@
 #import "Settings/SGPageStyle.h"
 #import "LocalFiles.h"
 #import "LocalLyrics.h"
+#import "LocalMatch.h"
 
 @interface SGScannedLocalSong : NSObject
 @property (nonatomic, copy) NSString *path, *filename, *title, *artist, *album, *uri;
@@ -75,52 +76,73 @@ static NSArray<SGScannedLocalSong *> *scanDocumentsSongs(void) {
     return songs;
 }
 
-static void suggestTagsForSong(SGScannedLocalSong *song, UITableViewController *page) {
-    NSString *query = [NSString stringWithFormat:@"%@ %@", song.artist ?: @"", song.title ?: song.filename];
-    NSString *escaped = [query stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=%@", escaped]];
-    if (!url) return;
-    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-        NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-        NSArray *results = [json isKindOfClass:NSDictionary.class] ? json[@"results"] : nil;
-        NSDictionary *first = [results isKindOfClass:NSArray.class] ? results.firstObject : nil;
-        if (![first isKindOfClass:NSDictionary.class]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIAlertController *a = [UIAlertController alertControllerWithTitle:@"No tag match found"
-                                                                           message:@"Could not find matching metadata for this file."
+// A song with no artist or album of its own (or of the user's) is one to tag.
+static BOOL untagged(SGScannedLocalSong *song) {
+    NSDictionary *tags = SGLocalFileInfo(song.uri);
+    return ![tags[@"artist"] length] || ![tags[@"album"] length];
+}
+
+// Every untagged song looked up in turn; only a near-certain match (names close, length within 3 s) is applied, with
+// its cover, and the rest are left for the user to pick in Find info online. One request at a time, as the catalog
+// asks of its callers.
+static void tagUntagged(NSArray<SGScannedLocalSong *> *songs, UIViewController *page) {
+    NSMutableArray<SGScannedLocalSong *> *queue = [NSMutableArray array];
+    for (SGScannedLocalSong *song in songs) if (untagged(song)) [queue addObject:song];
+    if (!queue.count) {
+        UIAlertController *done = [UIAlertController alertControllerWithTitle:@"All tagged"
+            message:@"Every song here already has an artist and album." preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [page presentViewController:done animated:YES completion:nil];
+        return;
+    }
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Tagging songs"
+        message:[NSString stringWithFormat:@"0 of %lu", (unsigned long)queue.count] preferredStyle:UIAlertControllerStyleAlert];
+    __block BOOL stopped = NO;
+    [progress addAction:[UIAlertAction actionWithTitle:@"Stop" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { stopped = YES; }]];
+    [page presentViewController:progress animated:YES completion:nil];
+    __block NSUInteger index = 0, tagged = 0;
+    NSMutableArray<NSString *> *unsure = [NSMutableArray array];
+    __block void (^next)(void);
+    __weak UIViewController *weakPage = page;
+    void (^finish)(void) = ^{
+        next = nil;
+        NSString *message = [NSString stringWithFormat:@"Tagged %lu of %lu.", (unsigned long)tagged, (unsigned long)queue.count];
+        if (unsure.count) message = [message stringByAppendingFormat:@" Not sure about: %@. Open one and use Find info online to pick.",
+                                     [[unsure subarrayWithRange:NSMakeRange(0, MIN(unsure.count, 5))] componentsJoinedByString:@", "]];
+        void (^report)(void) = ^{
+            UIAlertController *done = [UIAlertController alertControllerWithTitle:@"Tagging done" message:message
                                                                     preferredStyle:UIAlertControllerStyleAlert];
-                [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-                [page presentViewController:a animated:YES completion:nil];
-            });
+            [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [weakPage presentViewController:done animated:YES completion:nil];
+        };
+        if (progress.presentingViewController) [progress dismissViewControllerAnimated:YES completion:report];
+        else report();
+    };
+    next = ^{
+        if (stopped || index >= queue.count || !weakPage) {
+            finish();
             return;
         }
-        NSString *sTitle = first[@"trackName"] ?: song.title;
-        NSString *sArtist = first[@"artistName"] ?: song.artist;
-        NSString *sAlbum = first[@"collectionName"] ?: song.album;
-        NSString *artURL = [first[@"artworkUrl100"] stringByReplacingOccurrencesOfString:@"100x100bb" withString:@"600x600bb"];
-        void (^applySuggestion)(UIImage *) = ^(UIImage *cover) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Suggested Tags"
-                                                                                 message:[NSString stringWithFormat:@"Title: %@\nArtist: %@\nAlbum: %@", sTitle, sArtist, sAlbum]
-                                                                          preferredStyle:UIAlertControllerStyleAlert];
-                [confirm addAction:[UIAlertAction actionWithTitle:@"Apply" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
-                    NSError *saveError = nil;
-                    SGLocalFileSaveEdit(song.uri, @{@"title": sTitle ?: @"", @"artist": sArtist ?: @"", @"album": sAlbum ?: @""}, cover, cover != nil, &saveError);
-                    [page.tableView reloadData];
-                }]];
-                [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-                [page presentViewController:confirm animated:YES completion:nil];
+        SGScannedLocalSong *song = queue[index++];
+        progress.message = [NSString stringWithFormat:@"%lu of %lu: %@", (unsigned long)index, (unsigned long)queue.count, song.title];
+        NSDictionary *tags = SGLocalFileInfo(song.uri);
+        SGLocalFileFindMatches(tags[@"title"] ?: song.title, tags[@"artist"], song.seconds, ^(NSArray<NSDictionary *> *matches) {
+            NSDictionary *best = matches.firstObject;
+            if (!SGLocalFileMatchConfident(best, song.seconds)) {
+                [unsure addObject:song.title];
+                next();
+                return;
+            }
+            SGLocalFileMatchCover(best, ^(UIImage *cover) {
+                NSError *error = nil;
+                if (SGLocalFileSaveEdit(song.uri, @{@"title": best[@"title"], @"artist": best[@"artist"], @"album": best[@"album"] ?: @""},
+                                        cover, YES, &error)) tagged++;
+                else [unsure addObject:song.title];
+                next();
             });
-        };
-        if (artURL.length) {
-            [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:artURL] completionHandler:^(NSData *imgData, NSURLResponse *r, NSError *e) {
-                UIImage *img = imgData ? [UIImage imageWithData:imgData] : nil;
-                applySuggestion(img);
-            }] resume];
-        } else {
-            applySuggestion(nil);
-        }
-    }] resume];
+        });
+    };
+    next();
 }
 
 @interface SGLocalAudioImportDelegate : NSObject <UIDocumentPickerDelegate>
@@ -143,10 +165,22 @@ static SGLocalAudioImportDelegate *sg_audioImporter;
 
 UIViewController *SGYourFilesBrowserPage(void) {
     __block __weak SGModPage *weakPage;
+    __block NSUInteger generation = 0;
+    __block void (^show)(NSArray<SGScannedLocalSong *> *songs);
+    // The files are read off the main thread: each one is opened for its tags and length, which took seconds on
+    // the main thread for a few hundred songs.
     void (^rebuild)(void) = ^{
+        NSUInteger mine = ++generation;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSArray<SGScannedLocalSong *> *songs = scanDocumentsSongs();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (mine == generation && show) show(songs);
+            });
+        });
+    };
+    show = ^(NSArray<SGScannedLocalSong *> *songs) {
         SGModPage *page = weakPage;
         if (!page) return;
-        NSArray<SGScannedLocalSong *> *songs = scanDocumentsSongs();
         NSMutableArray<SGModRow *> *songRows = [NSMutableArray array];
         for (SGScannedLocalSong *song in songs) {
             NSString *sub = song.album.length ? [NSString stringWithFormat:@"%@ • %@", song.artist, song.album] : song.artist;
@@ -156,8 +190,8 @@ UIViewController *SGYourFilesBrowserPage(void) {
                     SGTrackPresentEditor(weakPage, song.uri, nil, nil);
                 }]];
                 if (SGFlag(SGKeyLocalFilesSuggest, YES)) {
-                    [sheet addAction:[UIAlertAction actionWithTitle:@"Suggest tags & cover" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                        suggestTagsForSong(song, weakPage);
+                    [sheet addAction:[UIAlertAction actionWithTitle:@"Find info online" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                        SGLocalFilePresentFinder(weakPage, song.uri);
                     }]];
                 }
                 [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -177,14 +211,24 @@ UIViewController *SGYourFilesBrowserPage(void) {
             picker.delegate = sg_audioImporter;
             [weakPage presentViewController:picker animated:YES completion:nil];
         }), @"plus.circle");
+        NSUInteger untaggedCount = 0;
+        for (SGScannedLocalSong *song in songs) if (untagged(song)) untaggedCount++;
+        NSMutableArray<SGModRow *> *tools = [NSMutableArray arrayWithObject:importBtn];
+        if (SGFlag(SGKeyLocalFilesSuggest, YES) && untaggedCount) {
+            [tools addObject:SGWithSymbol(SGActionRow(@"Tag untagged songs",
+                [NSString stringWithFormat:@"%lu without an artist or album: looked up online, applied only when sure",
+                 (unsigned long)untaggedCount], ^{
+                if (weakPage) tagUntagged(songs, weakPage);
+            }), @"wand.and.stars")];
+        }
         [page setSections:@[
-            SGSection(@"Import", @[importBtn]),
+            SGSection(@"Import", tools),
             SGSection([NSString stringWithFormat:@"Songs (%lu)", (unsigned long)songs.count], songRows),
         ]];
     };
 
     SGModPage *page = [[SGModPage alloc] initWithTitle:@"Your Files"
-                                                 intro:@"Tap any local song to edit its title, artist, album or cover, or automatically suggest tags."
+                                                 intro:@"Tap a song to edit its title, artist, album or cover, or find them online."
                                               sections:@[]
                                                 footer:nil];
     weakPage = page;

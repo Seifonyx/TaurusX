@@ -15,6 +15,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "LocalFiles.h"
+#import "LocalMatch.h"
 
 // The sheet's own measures, as Speed and pitch has them.
 static const CGFloat kRowHeight = 56, kSideMargin = 16, kIconSide = 24;
@@ -52,6 +53,8 @@ static NSString *trimmed(NSString *text) {
 @interface SGTrackEditor : UITableViewController <UITextFieldDelegate, UIAdaptivePresentationControllerDelegate,
                                                    UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIDocumentPickerDelegate>
 - (instancetype)initWithURI:(NSString *)uri albumURI:(NSString *)albumURI metadata:(NSDictionary *)metadata;
+// Looks the song up online as soon as the sheet is up (Your Files' Find info online).
+@property (nonatomic) BOOL findOnOpen;
 @end
 
 @implementation SGTrackEditor {
@@ -71,6 +74,8 @@ static NSString *trimmed(NSString *text) {
     SGMotionChange _motionChange;
     BOOL _hasStoredCover, _hasStoredMotion, _pickingMotion, _motionIsTemporary, _motionPreparing;
     BOOL _coverAlbumWide, _motionAlbumWide;
+    UITableViewCell *_findCell;
+    BOOL _finding, _foundOnOpen;
 }
 
 - (instancetype)initWithURI:(NSString *)uri albumURI:(NSString *)albumURI metadata:(NSDictionary *)metadata {
@@ -173,11 +178,21 @@ static NSString *trimmed(NSString *text) {
     _motionAlbumCell.accessoryView = _motionAlbumSwitch;
     _motionAlbumCell.selectionStyle = UITableViewCellSelectionStyleNone;
     _restoreCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    _findCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    [self showFind];
     [self fitLabels];
     [self showCover];
     [self showMotion];
     [self changed];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(fitLabels) name:UIContentSizeCategoryDidChangeNotification object:nil];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.findOnOpen && !_foundOnOpen && self.canFind) {
+        _foundOnOpen = YES;
+        [self find];
+    }
 }
 
 - (void)dealloc {
@@ -273,6 +288,14 @@ static NSString *trimmed(NSString *text) {
             [weakSelf pickCoverFromFiles:YES];
         }],
     ]];
+    // Checking for an image does not read the clipboard; only picking this does, and iOS asks then.
+    if (UIPasteboard.generalPasteboard.hasImages) {
+        [items addObject:[UIAction actionWithTitle:@"Paste image" image:[UIImage systemImageNamed:@"doc.on.clipboard"] identifier:nil
+                                           handler:^(UIAction *action) {
+            UIImage *image = UIPasteboard.generalPasteboard.image;
+            if (image) [weakSelf useCover:image];
+        }]];
+    }
     if (_cover) {
         UIAction *remove = [UIAction actionWithTitle:@"Remove cover" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *action) {
             [weakSelf useCover:nil];
@@ -306,6 +329,94 @@ static NSString *trimmed(NSString *text) {
     }
     _motionButton.menu = [UIMenu menuWithChildren:items];
     [_motionButton sizeToFit];
+}
+
+#pragma mark - find online
+
+// Local files only: a catalog track has its names already, and Spotify's own.
+- (BOOL)canFind {
+    return SGLocalFileIs(_uri);
+}
+
+- (void)showFind {
+    UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
+    content.text = _finding ? @"Looking it up…" : @"Find info online";
+    content.secondaryText = @"Names and a full-size cover from Apple Music's catalog, matched to this file's length";
+    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    content.image = [UIImage systemImageNamed:@"magnifyingglass"];
+    content.textProperties.color = self.view.tintColor ?: UIColor.systemBlueColor;
+    _findCell.contentConfiguration = content;
+    UIActivityIndicatorView *spinner = nil;
+    if (_finding) {
+        spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+    }
+    _findCell.accessoryView = spinner;
+    _findCell.userInteractionEnabled = !_finding;
+    _findCell.accessibilityTraits = UIAccessibilityTraitButton;
+}
+
+- (void)find {
+    if (_finding || !self.canFind) return;
+    [self.view endEditing:YES];
+    _finding = YES;
+    [self showFind];
+    NSInteger seconds = [SGLocalFileInfo(_uri)[@"seconds"] integerValue];
+    __weak typeof(self) weakSelf = self;
+    SGLocalFileFindMatches([self effectiveName:0], [self effectiveName:1], seconds, ^(NSArray<NSDictionary *> *matches) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_finding = NO;
+        [strongSelf showFind];
+        [strongSelf offerMatches:matches seconds:seconds];
+    });
+}
+
+static NSString *lengthText(NSInteger seconds) {
+    return seconds > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)] : @"";
+}
+
+- (void)offerMatches:(NSArray<NSDictionary *> *)matches seconds:(NSInteger)seconds {
+    if (!matches.count) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Nothing found"
+            message:@"Correct the title or artist above, then try again." preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    NSString *message = seconds > 0
+        ? [NSString stringWithFormat:@"Best match first. This file runs %@. Nothing is kept until you tap Save.", lengthText(seconds)]
+        : @"Best match first. Nothing is kept until you tap Save.";
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Pick the right song" message:message
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSDictionary *match in [matches subarrayWithRange:NSMakeRange(0, MIN(matches.count, 6))]) {
+        NSString *length = lengthText([match[@"seconds"] integerValue]);
+        NSString *album = [match[@"album"] length] ? [@" · " stringByAppendingString:match[@"album"]] : @"";
+        NSString *title = [NSString stringWithFormat:@"%@ — %@%@%@", match[@"title"], match[@"artist"], album,
+                           length.length ? [NSString stringWithFormat:@" (%@)", length] : @""];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [weakSelf applyMatch:match];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = _findCell;
+    sheet.popoverPresentationController.sourceRect = _findCell.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+// The names go in the fields and the cover in its row, as if typed and picked: Cancel still undoes all of it.
+- (void)applyMatch:(NSDictionary *)match {
+    NSArray<NSString *> *keys = fieldKeys();
+    for (NSUInteger i = 0; i < keys.count && i < _fields.count; i++) {
+        NSString *value = [match[keys[i]] isKindOfClass:NSString.class] ? match[keys[i]] : nil;
+        if (value.length) _fields[i].text = value;
+    }
+    [self changed];
+    __weak typeof(self) weakSelf = self;
+    SGLocalFileMatchCover(match, ^(UIImage *image) {
+        if (image) [weakSelf useCover:image];
+    });
 }
 
 - (void)useCover:(UIImage *)image {
@@ -509,7 +620,7 @@ static NSString *trimmed(NSString *text) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return (NSInteger)_fields.count;
     if (section == 1 || section == 2) return 2;
-    return 1;
+    return self.canFind ? 2 : 1;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -521,7 +632,7 @@ static NSString *trimmed(NSString *text) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 1) return indexPath.row == 0 ? _coverCell : _coverAlbumCell;
     if (indexPath.section == 2) return indexPath.row == 0 ? _motionCell : _motionAlbumCell;
-    if (indexPath.section == 3) return _restoreCell;
+    if (indexPath.section == 3) return self.canFind && indexPath.row == 0 ? _findCell : _restoreCell;
     // One cell per name, made once: the field keeps what was typed while the table scrolls.
     UIStackView *stack = _stacks[(NSUInteger)indexPath.row];
     if (stack.superview) return (UITableViewCell *)stack.superview.superview;
@@ -541,7 +652,8 @@ static NSString *trimmed(NSString *text) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) [_fields[(NSUInteger)indexPath.row] becomeFirstResponder];
-    if (indexPath.section == 3) [self restore];
+    if (indexPath.section == 3 && self.canFind && indexPath.row == 0) [self find];
+    else if (indexPath.section == 3) [self restore];
 }
 
 @end
@@ -552,9 +664,10 @@ static UIViewController *topOf(UIViewController *presenter) {
     return top;
 }
 
-void SGTrackPresentEditor(UIViewController *presenter, NSString *uri, NSString *albumURI, NSDictionary *metadata) {
+static void presentEditor(UIViewController *presenter, NSString *uri, NSString *albumURI, NSDictionary *metadata, BOOL find) {
     if (!presenter || (!SGLocalFileIs(uri) && ![uri hasPrefix:@"spotify:track:"])) return;
     SGTrackEditor *editor = [[SGTrackEditor alloc] initWithURI:uri albumURI:albumURI metadata:metadata];
+    editor.findOnOpen = find;
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:editor];
     navigation.modalPresentationStyle = UIModalPresentationFormSheet;
     // Outside Spotify's navigation stacks a sheet takes the system's appearance, light in light mode.
@@ -564,6 +677,14 @@ void SGTrackPresentEditor(UIViewController *presenter, NSString *uri, NSString *
     sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
     sheet.prefersGrabberVisible = YES;
     [topOf(presenter) presentViewController:navigation animated:YES completion:nil];
+}
+
+void SGTrackPresentEditor(UIViewController *presenter, NSString *uri, NSString *albumURI, NSDictionary *metadata) {
+    presentEditor(presenter, uri, albumURI, metadata, NO);
+}
+
+void SGLocalFilePresentFinder(UIViewController *presenter, NSString *uri) {
+    presentEditor(presenter, uri, nil, nil, YES);
 }
 
 #pragma mark - the row
