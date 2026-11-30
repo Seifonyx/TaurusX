@@ -56,6 +56,10 @@ BOOL SGTrackSaveEdit(NSString *uri, NSString *albumURI, NSDictionary<NSString *,
 // and the path percent escaped, ":" too, since the loader splits the address on it; and back, nil for
 // an address that is not one of these covers.
 NSString *SGLocalFileCoverURL(NSString *path);
+// A cover the mod puts in an image view itself (Edit info's, where Spotify's own loader shows its placeholder): marked so
+// Spotify's PlaceholderView beside it, drawn over the picture, is hidden while it shows (LocalFileInfo.x).
+UIImage *SGMarkedCover(UIImage *image);
+BOOL SGIsMarkedCover(UIImage *image);
 NSString *SGLocalFileCoverInURL(NSString *url);
 // Posted on the main thread after an edit is stored or forgotten, object the URI.
 extern NSNotificationName const SGLocalFileEditsDidChangeNotification;

@@ -196,6 +196,9 @@ static void ensureMiniProgress(UIView *card) {
     }
 }
 
+static NSString *sg_barCoverPath;
+static UIImage *sg_barCover;
+
 static UIImage *customCardCover(void) {
     SPTPlayerTrack *track = SGPlayerState().track;
     NSString *uri = SGURIString(track.URI);
@@ -203,7 +206,14 @@ static UIImage *customCardCover(void) {
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSString *path = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
-    return path.length ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (!path.length) return nil;
+    // Read once per cover: the card is restyled on every layout. An edit keeps its file name for a new cover, so the
+    // edits' notification forgets it (below).
+    if (![sg_barCoverPath isEqualToString:path] || !sg_barCover) {
+        sg_barCoverPath = path;
+        sg_barCover = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
+    }
+    return sg_barCover;
 }
 
 static void restyleCardContent(UIView *card) {
@@ -664,6 +674,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     sg_miniWatcher = [SGRMiniPlayerWatcher new];
     SGAddPlayerStateObserver(sg_miniWatcher);
     [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        sg_barCoverPath = nil;
+        sg_barCover = nil;
         refreshMini();
         dispatch_async(dispatch_get_main_queue(), ^{ refreshMini(); });
     }];

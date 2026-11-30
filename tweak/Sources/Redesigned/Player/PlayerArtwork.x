@@ -356,7 +356,7 @@ static UIImage *currentCustomCover(void) {
     });
     if (![keptPath isEqualToString:path]) {
         keptPath = path;
-        kept = [UIImage imageWithContentsOfFile:path];
+        kept = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
     }
     return kept;
 }

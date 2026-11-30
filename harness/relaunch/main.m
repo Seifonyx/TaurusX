@@ -2,7 +2,10 @@
 // again, so it must answer NO and do nothing. Then a stand-in for LiveContainer's LCSharedUtils is put in the
 // runtime, as LiveContainer's own process has it, and the link it is handed is read the way LiveContainer reads it
 // (LCSharedUtils.m, launchToGuestAppWithURL:): host livecontainer-launch, bundle-name this app's folder,
-// container-folder-name this app's data folder. The log ends with "relaunch checks: n of 2 right -- PASS".
+// container-folder-name this app's data folder. That start skips the signing LiveContainer's list does, so the new
+// libraries are signed first with its signer (a stand-in ZSigner here): 3 the files that exist, its certificate and
+// password and the host's bundle identifier are handed over, and it answers yes; 4 with no certificate it answers no,
+// and the way back is LiveContainer's list (bundle-name ui). The log ends with "relaunch checks: n of 4 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Relaunch.h"
@@ -14,6 +17,23 @@ static BOOL standInLaunch(id self, SEL _cmd, NSURL *url) {
     return YES;
 }
 
+static NSArray *sg_signed;
+static NSString *sg_signedID, *sg_signedPass;
+static NSData *sg_signedCert;
+
+static id standInSign(id self, SEL _cmd, NSArray *paths, NSString *bundleID, NSData *cert, NSString *pass,
+                      void (^done)(BOOL, NSError *)) {
+    sg_signed = paths;
+    sg_signedID = bundleID;
+    sg_signedCert = cert;
+    sg_signedPass = pass;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ done(YES, nil); });
+    return nil;
+}
+
+static id standInPassword(id self, SEL _cmd) { return @"secret"; }
+static id standInGroup(id self, SEL _cmd) { return @"group.harness.livecontainer"; }
+
 static NSString *query(NSURL *url, NSString *name) {
     for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems)
         if ([item.name isEqualToString:name]) return item.value;
@@ -24,7 +44,11 @@ static NSString *query(NSURL *url, NSString *name) {
 @property (nonatomic, strong) UIWindow *window;
 @end
 
-@implementation HarnessDelegate
+@implementation HarnessDelegate {
+    NSUInteger _checks, _failures;
+    BOOL _answered, _signedOK, _signedOnMain;
+    NSString *_signedWhy, *_tweak, *_fixes;
+}
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
@@ -53,8 +77,78 @@ static NSString *query(NSURL *url, NSString *name) {
     checks++;
     if (wrong.count) failures++;
     NSLog(@"[harness] check 2 in LiveContainer: %@ -- %@", sg_handed.absoluteString, wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
-    NSLog(@"[harness] relaunch checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks, failures ? @"FAIL" : @"PASS");
+    _checks = checks;
+    _failures = failures;
+
+    // 3: the new libraries signed with LiveContainer's signer and certificate.
+    Class signer = objc_allocateClassPair(NSObject.class, "ZSigner", 0);
+    class_addMethod(object_getClass(signer), NSSelectorFromString(@"signMachOPathArr:bundleId:cert:pass:completionHandler:"),
+                    (IMP)standInSign, "@@:@@@@@");
+    objc_registerClassPair(signer);
+    class_addMethod(object_getClass(utils), NSSelectorFromString(@"certificatePassword"), (IMP)standInPassword, "@@:");
+    class_addMethod(object_getClass(utils), NSSelectorFromString(@"appGroupID"), (IMP)standInGroup, "@@:");
+    NSUserDefaults *group = [[NSUserDefaults alloc] initWithSuiteName:@"group.harness.livecontainer"];
+    [group setObject:[@"certificate" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"LCCertificateData"];
+    NSString *dir = NSTemporaryDirectory();
+    _tweak = [dir stringByAppendingPathComponent:@"TaurusX.dylib"];
+    _fixes = [dir stringByAppendingPathComponent:@"TaurusFixes.dylib"];
+    [@"x" writeToFile:_tweak atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [@"x" writeToFile:_fixes atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSString *missing = [dir stringByAppendingPathComponent:@"Gone.dylib"];
+    [NSFileManager.defaultManager removeItemAtPath:missing error:nil];
+    SGSignForLiveContainer(@[_tweak, _fixes, missing], ^(BOOL ok, NSString *why) {
+        self->_signedOK = ok;
+        self->_signedWhy = why;
+        self->_signedOnMain = NSThread.isMainThread;
+        self->_answered = YES;
+    });
+    [self performSelector:@selector(afterSigning) withObject:nil afterDelay:1.0];
     return YES;
+}
+
+- (void)afterSigning {
+    NSUInteger checks = _checks, failures = _failures;
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    if (!_answered) [wrong addObject:@"no answer"];
+    if (!_signedOK) [wrong addObject:[NSString stringWithFormat:@"not signed: %@", _signedWhy]];
+    if (_answered && !_signedOnMain) [wrong addObject:@"answered off the main thread"];
+    if (![sg_signed isEqualToArray:@[_tweak, _fixes]]) [wrong addObject:[NSString stringWithFormat:@"files %@", sg_signed]];
+    if (![sg_signedID isEqualToString:NSBundle.mainBundle.bundleIdentifier]) [wrong addObject:[NSString stringWithFormat:@"bundle id %@", sg_signedID]];
+    if (![sg_signedPass isEqualToString:@"secret"] || sg_signedCert.length != 11) [wrong addObject:@"certificate or password not LiveContainer's"];
+    checks++;
+    if (wrong.count) failures++;
+    NSLog(@"[harness] check 3 signed before the restart: %lu files, bundle %@ -- %@", (unsigned long)sg_signed.count, sg_signedID,
+          wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
+    _checks = checks;
+    _failures = failures;
+
+    // 4: no certificate: not signed, and the way back is LiveContainer's list.
+    [[[NSUserDefaults alloc] initWithSuiteName:@"group.harness.livecontainer"] removeObjectForKey:@"LCCertificateData"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"LCCertificateData"];
+    sg_signed = nil;
+    _answered = NO;
+    SGSignForLiveContainer(@[_tweak], ^(BOOL ok, NSString *why) {
+        self->_signedOK = ok;
+        self->_signedWhy = why;
+        self->_answered = YES;
+    });
+    [self performSelector:@selector(withoutCertificate) withObject:nil afterDelay:0.5];
+}
+
+- (void)withoutCertificate {
+    NSUInteger checks = _checks, failures = _failures;
+    sg_handed = nil;
+    BOOL listed = SGRelaunchToList();
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    if (!_answered) [wrong addObject:@"no answer"];
+    if (_signedOK) [wrong addObject:@"said signed"];
+    if (sg_signed) [wrong addObject:@"signer called without a certificate"];
+    if (!listed || ![query(sg_handed, @"bundle-name") isEqualToString:@"ui"]) [wrong addObject:[NSString stringWithFormat:@"list link %@", sg_handed]];
+    checks++;
+    if (wrong.count) failures++;
+    NSLog(@"[harness] check 4 no certificate: %@, back to %@ -- %@", _signedWhy, sg_handed.absoluteString,
+          wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
+    NSLog(@"[harness] relaunch checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks, failures ? @"FAIL" : @"PASS");
 }
 @end
 

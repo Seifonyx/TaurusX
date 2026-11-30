@@ -220,7 +220,8 @@ static NSString *plainNotes(NSString *markdown) {
     UIButton *_install, *_later;
     NSTimer *_poll;
     NSURLSessionDataTask *_task;
-    BOOL _installed, _busy, _signNote;
+    BOOL _installed, _busy, _signNote, _toList;
+    NSArray<NSString *> *_signPaths;   // the libraries just put in place, for LiveContainer to sign
 }
 
 - (instancetype)initWithRelease:(SGUpdateRelease *)release {
@@ -348,7 +349,10 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
 }
 
 - (void)installTapped {
-    if (_installed) exit(0);
+    if (_installed) {
+        if (_toList && SGRelaunchToList()) return;
+        exit(0);
+    }
     if (_busy) return;
     // Run from the Tweaks folder, the library is TaurusX.dylib, which LiveContainer signs again by itself at the next
     // launch; run from inside the app (spotifyglass.dylib) it is replaced there, and needs a Force Sign.
@@ -385,6 +389,7 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
             NSString *fixesFailed = fixes && fixesPath ? replaceFile(fixesPath, fixes) : nil;
             if (fixesFailed) SGLog(@"update: TaurusFixes not replaced: %@", fixesFailed);
             SGLog(@"update: %@ installed%@", sheet->_release.version, fixes && !fixesFailed ? @", with TaurusFixes" : @"");
+            sheet->_signPaths = fixes && !fixesFailed ? @[own, fixesPath] : @[own];
             [sheet installed];
         };
         if (!fixesPath || !sheet->_release.fixesURL.length) {
@@ -416,22 +421,33 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _installed = YES;
     [_poll invalidate];
     _kicker.text = @"Installed";
-    // From the Tweaks folder LiveContainer signs the new library itself as the app starts, so Spotify is opened
-    // again straight away, through LiveContainer. Inside the app it needs a Force Sign first, which only the user
-    // can do, and outside LiveContainer nothing can open the app again: then it is left to them, as before.
+    // From the Tweaks folder the new libraries are signed here, with LiveContainer's own signer, and Spotify is opened
+    // again straight away. LiveContainer's restart goes straight into the app without the signing its list does, and
+    // a library left unsigned was refused ("Failed to load tweaks ... code signature invalid"). Where it cannot be
+    // signed here, Spotify goes back to LiveContainer's list, whose opening of it signs them. Inside the app it needs
+    // a Force Sign first, which only the user can do; outside LiveContainer nothing can open the app again.
     if (!_signNote && SGCanRelaunch()) {
-        [self showStatus:@"Installed. Restarting Spotify…" progress:1];
+        [self showStatus:@"Installed. Signing…" progress:1];
         _install.enabled = NO;
-        [_install setTitle:@"Restarting…" forState:UIControlStateNormal];
-        SGLog(@"update: restarting through LiveContainer (%@)", SGRelaunchURL().absoluteString);
+        [_install setTitle:@"Signing…" forState:UIControlStateNormal];
         __weak SGUpdateSheet *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (SGRelaunch()) return;
+        SGSignForLiveContainer(_signPaths ?: @[], ^(BOOL ok, NSString *why) {
             SGUpdateSheet *sheet = weakSelf;
-            SGLog(@"update: LiveContainer did not restart Spotify");
-            [sheet showStatus:@"Installed. LiveContainer signs it as Spotify opens again." progress:1];
-            sheet->_install.enabled = YES;
-            [sheet->_install setTitle:@"Close Spotify" forState:UIControlStateNormal];
+            if (!sheet) return;
+            if (ok) {
+                SGLog(@"update: signed %lu libraries, restarting through LiveContainer (%@)",
+                      (unsigned long)sheet->_signPaths.count, SGRelaunchURL().absoluteString);
+                [sheet showStatus:@"Installed. Restarting Spotify…" progress:1];
+                [sheet->_install setTitle:@"Restarting…" forState:UIControlStateNormal];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (SGRelaunch()) return;
+                    SGLog(@"update: LiveContainer did not restart Spotify");
+                    [sheet offerList];
+                });
+                return;
+            }
+            SGLog(@"update: not signed here (%@), Spotify goes back to LiveContainer's list", why);
+            [sheet offerList];
         });
         return;
     }
@@ -439,6 +455,13 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
                                 : @"Installed. LiveContainer signs it as Spotify opens again." progress:1];
     _install.enabled = YES;
     [_install setTitle:@"Close Spotify" forState:UIControlStateNormal];
+}
+// Opened from LiveContainer's list, Spotify has its new libraries signed on the way in.
+- (void)offerList {
+    _toList = YES;
+    [self showStatus:@"Installed. Open Spotify from LiveContainer's list to finish: it signs the update there." progress:1];
+    _install.enabled = YES;
+    [_install setTitle:@"Open LiveContainer" forState:UIControlStateNormal];
 }
 @end
 
