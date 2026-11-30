@@ -10,6 +10,8 @@
 // certificate, as its list would (LCUtils.m signFilesWithZSignWithURLs:); without them the app goes back to the list.
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <errno.h>
+#import <stdio.h>
 #import <mach-o/dyld.h>
 #import "Relaunch.h"
 
@@ -84,12 +86,51 @@ void SGSignForLiveContainer(NSArray<NSString *> *paths, void (^done)(BOOL ok, NS
         { answer(NO, @"no LiveContainer certificate (JIT setups sign nothing)"); return; }
     NSString *bundleID = hostBundleID();
     if (!bundleID.length) { answer(NO, @"LiveContainer's bundle identifier not found"); return; }
-    NSMutableArray<NSString *> *files = [NSMutableArray array];
-    for (NSString *path in paths) if (path.length && [NSFileManager.defaultManager fileExistsAtPath:path]) [files addObject:path];
-    if (!files.count) { answer(NO, @"nothing to sign"); return; }
+    // Copies are signed and then put in place of the files, each as a new file: the signer writes into what it is
+    // handed, and a library already loaded (TaurusX, re-signed from About) must not change under the process.
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *originals = [NSMutableArray array], *copies = [NSMutableArray array];
+    for (NSString *path in paths) {
+        if (!path.length || ![manager fileExistsAtPath:path]) continue;
+        NSString *copy = [path stringByAppendingString:@".signing"];
+        [manager removeItemAtPath:copy error:nil];
+        if (![manager copyItemAtPath:path toPath:copy error:nil]) continue;
+        [originals addObject:path];
+        [copies addObject:copy];
+    }
+    if (!copies.count) { answer(NO, @"nothing to sign"); return; }
     id (*call)(id, SEL, NSArray *, NSString *, NSData *, NSString *, void (^)(BOOL, NSError *)) =
         (id (*)(id, SEL, NSArray *, NSString *, NSData *, NSString *, void (^)(BOOL, NSError *)))[signer methodForSelector:sign];
-    call(signer, sign, files, bundleID, certificate, password, ^(BOOL success, NSError *error) {
-        answer(success, success ? nil : (error.localizedDescription ?: @"the signer failed"));
+    call(signer, sign, copies, bundleID, certificate, password, ^(BOOL success, NSError *error) {
+        NSString *why = success ? nil : (error.localizedDescription ?: @"the signer failed");
+        for (NSUInteger i = 0; i < copies.count; i++) {
+            if (success && rename(copies[i].fileSystemRepresentation, originals[i].fileSystemRepresentation) != 0) {
+                success = NO;
+                why = [NSString stringWithFormat:@"%@ could not be put in place (errno %d)", originals[i].lastPathComponent, errno];
+            }
+            [NSFileManager.defaultManager removeItemAtPath:copies[i] error:nil];
+        }
+        answer(success, why);
     });
+}
+
+NSArray<NSString *> *SGTweakLibraries(BOOL unloadedOnly) {
+    Dl_info info;
+    if (!dladdr((const void *)&SGTweakLibraries, &info) || !info.dli_fname) return @[];
+    NSString *own = @(info.dli_fname);
+    if (![own.lastPathComponent isEqualToString:@"TaurusX.dylib"]) return @[];
+    NSString *folder = own.stringByDeletingLastPathComponent;
+    NSMutableSet<NSString *> *loaded = [NSMutableSet set];
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name) [loaded addObject:@(name).stringByResolvingSymlinksInPath];
+    }
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil]) {
+        if (![name.pathExtension isEqualToString:@"dylib"]) continue;
+        NSString *path = [folder stringByAppendingPathComponent:name];
+        if (unloadedOnly && ([loaded containsObject:path.stringByResolvingSymlinksInPath] || [name isEqualToString:@"TaurusX.dylib"])) continue;
+        [found addObject:path];
+    }
+    return [found sortedArrayUsingSelector:@selector(compare:)];
 }

@@ -3,8 +3,8 @@
 // runtime, as LiveContainer's own process has it, and the link it is handed is read the way LiveContainer reads it
 // (LCSharedUtils.m, launchToGuestAppWithURL:): host livecontainer-launch, bundle-name this app's folder,
 // container-folder-name this app's data folder. That start skips the signing LiveContainer's list does, so the new
-// libraries are signed first with its signer (a stand-in ZSigner here): 3 the files that exist, its certificate and
-// password and the host's bundle identifier are handed over, and it answers yes; 4 with no certificate it answers no,
+// libraries are signed first with its signer (a stand-in ZSigner here): 3 copies of the files that exist are signed,
+// with its certificate and password and the host's bundle identifier, and put in place of them, none left over; 4 with no certificate it answers no,
 // and the way back is LiveContainer's list (bundle-name ui). The log ends with "relaunch checks: n of 4 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -27,6 +27,8 @@ static id standInSign(id self, SEL _cmd, NSArray *paths, NSString *bundleID, NSD
     sg_signedID = bundleID;
     sg_signedCert = cert;
     sg_signedPass = pass;
+    // As ZSign does: the signature written into the file it is handed.
+    for (NSString *path in paths) [@"signed" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ done(YES, nil); });
     return nil;
 }
@@ -112,7 +114,14 @@ static NSString *query(NSURL *url, NSString *name) {
     if (!_answered) [wrong addObject:@"no answer"];
     if (!_signedOK) [wrong addObject:[NSString stringWithFormat:@"not signed: %@", _signedWhy]];
     if (_answered && !_signedOnMain) [wrong addObject:@"answered off the main thread"];
-    if (![sg_signed isEqualToArray:@[_tweak, _fixes]]) [wrong addObject:[NSString stringWithFormat:@"files %@", sg_signed]];
+    NSArray *copies = @[[_tweak stringByAppendingString:@".signing"], [_fixes stringByAppendingString:@".signing"]];
+    if (![sg_signed isEqualToArray:copies]) [wrong addObject:[NSString stringWithFormat:@"signed %@, want copies", sg_signed]];
+    for (NSString *path in @[_tweak, _fixes]) {
+        NSString *now = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        if (![now isEqualToString:@"signed"]) [wrong addObject:[NSString stringWithFormat:@"%@ not replaced by its signed copy", path.lastPathComponent]];
+    }
+    for (NSString *copy in copies)
+        if ([NSFileManager.defaultManager fileExistsAtPath:copy]) [wrong addObject:[NSString stringWithFormat:@"%@ left over", copy.lastPathComponent]];
     if (![sg_signedID isEqualToString:NSBundle.mainBundle.bundleIdentifier]) [wrong addObject:[NSString stringWithFormat:@"bundle id %@", sg_signedID]];
     if (![sg_signedPass isEqualToString:@"secret"] || sg_signedCert.length != 11) [wrong addObject:@"certificate or password not LiveContainer's"];
     checks++;
@@ -143,6 +152,7 @@ static NSString *query(NSURL *url, NSString *name) {
     if (!_answered) [wrong addObject:@"no answer"];
     if (_signedOK) [wrong addObject:@"said signed"];
     if (sg_signed) [wrong addObject:@"signer called without a certificate"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:[_tweak stringByAppendingString:@".signing"]]) [wrong addObject:@"copy left over"];
     if (!listed || ![query(sg_handed, @"bundle-name") isEqualToString:@"ui"]) [wrong addObject:[NSString stringWithFormat:@"list link %@", sg_handed]];
     checks++;
     if (wrong.count) failures++;

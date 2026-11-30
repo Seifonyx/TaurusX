@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "About.h"
+#import "Relaunch.h"
 #import "App/Onboarding/Onboarding.h"
 #import "Shared/AutoMix/AutoMix.h"
 
@@ -112,5 +113,13 @@ UIViewController *SGAboutPage(void) {
         ]),
         SGSection(nil, @[clear, reset]),
     ]];
+    // In LiveContainer: the folder's libraries signed again here, as its list does, for a library left unsigned.
+    if (SGCanRelaunch() && SGTweakLibraries(NO).count) {
+        SGModRow *sign = withSymbol(SGActionRow(@"Sign tweaks and restart",
+            @"Signs TaurusX and TaurusFixes with LiveContainer's certificate, then opens Spotify again", ^{
+                SGSignTweaksAndRestart(SGTweakLibraries(NO));
+            }), @"signature");
+        [sections insertObject:SGSection(nil, @[sign]) atIndex:sections.count - 1];
+    }
     return [[SGModPage alloc] initWithTitle:@"Mod" intro:nil sections:sections footer:nil];
 }

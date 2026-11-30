@@ -476,3 +476,55 @@ void SGUpdateInstall(void) {
     presentation.preferredCornerRadius = 28;
     [SGTopController() presentViewController:sheet animated:YES completion:nil];
 }
+
+#pragma mark - signing the Tweaks folder again
+
+// Signs `paths` with LiveContainer's signer and opens Spotify again; where they cannot be signed here, says why and
+// offers LiveContainer's list, whose opening of Spotify signs them.
+void SGSignTweaksAndRestart(NSArray<NSString *> *paths) {
+    UIAlertController *working = [UIAlertController alertControllerWithTitle:@"Signing…"
+        message:[NSString stringWithFormat:@"%lu %@ with LiveContainer's certificate", (unsigned long)paths.count,
+                 paths.count == 1 ? @"library" : @"libraries"] preferredStyle:UIAlertControllerStyleAlert];
+    UIViewController *top = SGTopController();
+    [top presentViewController:working animated:YES completion:nil];
+    SGSignForLiveContainer(paths, ^(BOOL ok, NSString *why) {
+        SGLog(@"tweaks: %lu signed again here: %@", (unsigned long)paths.count, ok ? @"done, restarting" : why);
+        [working dismissViewControllerAnimated:YES completion:^{
+            if (ok && SGRelaunch()) return;
+            UIAlertController *failed = [UIAlertController alertControllerWithTitle:@"Not signed"
+                message:[NSString stringWithFormat:@"%@. Open Spotify from LiveContainer's list instead: it signs them as Spotify opens.",
+                         ok ? @"LiveContainer did not restart Spotify" : why]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [failed addAction:[UIAlertAction actionWithTitle:@"Open LiveContainer" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                if (!SGRelaunchToList()) exit(0);
+            }]];
+            [failed addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:nil]];
+            [SGTopController() presentViewController:failed animated:YES completion:nil];
+        }];
+    });
+}
+
+// Once a launch: a library of the Tweaks folder that did not load (LiveContainer refused it unsigned, "Failed to load
+// tweaks") is offered to be signed here and Spotify opened again.
+void SGOfferTweakRepairOnce(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!SGCanRelaunch()) return;
+            NSArray<NSString *> *unloaded = SGTweakLibraries(YES);
+            if (!unloaded.count) return;
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            for (NSString *path in unloaded) [names addObject:path.lastPathComponent];
+            SGLog(@"tweaks: not loaded: %@", [names componentsJoinedByString:@", "]);
+            UIAlertController *offer = [UIAlertController alertControllerWithTitle:@"Not everything loaded"
+                message:[NSString stringWithFormat:@"%@ did not load: it is not signed for LiveContainer yet. Sign it now and open Spotify again?",
+                         [names componentsJoinedByString:@", "]]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [offer addAction:[UIAlertAction actionWithTitle:@"Sign and restart" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                SGSignTweaksAndRestart(unloaded);
+            }]];
+            [offer addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:nil]];
+            [SGTopController() presentViewController:offer animated:YES completion:nil];
+        });
+    });
+}

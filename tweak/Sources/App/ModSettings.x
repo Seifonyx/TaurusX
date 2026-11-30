@@ -888,4 +888,5 @@ static void updatePlanBadge(UIView *root) {
     SGRequireClasses(@[@"_TtC21Settings_PlatformImpl26SettingsListViewController", @"_TtC23SideDrawer_ListPageImpl18ListViewController"]);
     SGRegisterPages();
     SGCheckSigningOnce();
+    SGOfferTweakRepairOnce();
 }
