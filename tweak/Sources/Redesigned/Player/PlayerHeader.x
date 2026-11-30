@@ -188,27 +188,70 @@ static CGSize shownTextSize(UILabel *label) {
     return CGSizeMake(ceil(size.width), ceil(size.height));
 }
 
+static BOOL cuts(UIView *view) {
+    return view.clipsToBounds || view.layer.masksToBounds || view.layer.mask != nil;
+}
+
+// The pill's parent: the label's superview, unless that or a view above it (up to the header's own view) clips
+// or masks its content to a box the pill does not fit in. The name sits in such a box, sized to the words, so a
+// pill put beside the label there was cut off flat at one end and looked shifted off the name (0.60.6.16).
+// `pillInWindow` is where the pill belongs; `below` is the view the pill goes under, the one holding the label.
+static UIView *pillParent(UILabel *label, UIView *host, CGRect pillInWindow, UIView **below) {
+    UIView *parent = label.superview, *under = label;
+    for (UIView *view = label.superview; view && view != host; view = view.superview) {
+        if (!view.superview) break;
+        CGRect inView = [view convertRect:pillInWindow fromView:nil];
+        if (cuts(view) && !CGRectContainsRect(CGRectInset(view.bounds, -0.5, -0.5), inView)) {
+            parent = view.superview;
+            under = view;
+        }
+    }
+    *below = under;
+    return parent;
+}
+
+static UIView *headerHostOf(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        UIResponder *next = v.nextResponder;
+        if ([next isKindOfClass:UIViewController.class] && ((UIViewController *)next).viewIfLoaded == v
+            && [NSStringFromClass(next.class) hasSuffix:@"HeaderElementsUnit"]) return v;
+    }
+    return nil;
+}
+
 static void fitPill(UILabel *label, UIView *box) {
-    UIView *parent = label.superview;
-    if (!parent || box.superview != parent) return;
+    UIView *window = label.window;
+    if (!label.superview || !window) return;
     // The words' box as they stand on screen: Spotify scales the label up (a transform, which its bounds and font
     // do not show), so measured in the label's own terms the pill came out smaller than the name.
     CGSize text = shownTextSize(label);
     CGRect inLabel = CGRectMake(CGRectGetMidX(label.bounds) - text.width / 2, CGRectGetMidY(label.bounds) - text.height / 2,
                                 text.width, text.height);
-    CGRect shown = [label convertRect:inLabel toView:parent];
+    CGRect shown = [label convertRect:inLabel toView:nil];
     // Capped by the screen, not the label's superview: that is a narrow box (about 60 pt) the name spills out of,
     // and capped by it the pill stayed smaller than any name longer than a word.
-    CGFloat screen = label.window ? label.window.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+    CGFloat screen = window.bounds.size.width;
     CGFloat width = MIN(ceil(shown.size.width) + 2 * kPillPadX, MAX(screen - 120, 0));
     CGFloat height = MAX(kPillMinHeight, ceil(shown.size.height) + 14);
-    if (!CGSizeEqualToSize(box.bounds.size, CGSizeMake(width, height))) box.bounds = CGRectMake(0, 0, width, height);
     // Centred where the name is: in the middle of the screen, between the close and ⋯ buttons. The label's own box
     // sits left of that (measured on device: 19 pt), so centred on it the pill sat off to the left.
-    UIView *window = label.window;
-    CGFloat midX = window ? [parent convertPoint:CGPointMake(CGRectGetMidX(window.bounds), 0) fromView:window].x : CGRectGetMidX(shown);
-    box.center = CGPointMake(midX, CGRectGetMidY(shown));
-    SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
+    CGRect pill = CGRectMake(CGRectGetMidX(window.bounds) - width / 2, CGRectGetMidY(shown) - height / 2, width, height);
+
+    UIView *below = nil;
+    UIView *parent = pillParent(label, headerHostOf(label), pill, &below);
+    if (!parent) return;
+    if (box.superview != parent || [parent.subviews indexOfObject:box] > [parent.subviews indexOfObject:below]) {
+        [parent insertSubview:box belowSubview:below];
+    }
+    // Set outside any animation Spotify has open: the glass sliding or growing from the last name's place drew a
+    // capsule out of step with its own frame for the length of the move.
+    [UIView performWithoutAnimation:^{
+        CGRect frame = [parent convertRect:pill fromView:nil];
+        CGSize size = CGSizeMake(round(frame.size.width), round(frame.size.height));
+        if (!CGSizeEqualToSize(box.bounds.size, size)) box.bounds = CGRectMake(0, 0, size.width, size.height);
+        box.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+        SGRGlassCapsuleInside(box, &kPillKey, box.bounds.size, NO);
+    }];
 }
 
 static NSUInteger sg_pillTries;   // looks again for a name not there yet, reset once one is
@@ -238,10 +281,6 @@ static void pillBehindContext(UIViewController *unit) {
         box.accessibilityElementsHidden = YES;
         objc_setAssociatedObject(label, &kPillViewKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIView *parent = label.superview;
-    if (box.superview != parent) [parent insertSubview:box belowSubview:label];
-    else if ([parent.subviews indexOfObject:box] > [parent.subviews indexOfObject:label]) [parent insertSubview:box belowSubview:label];
-
     fitPill(label, box);
     // Shown with the label, here only: a new name is set while Spotify has the label faded out, and taking its
     // alpha then left the pill invisible.
@@ -279,6 +318,19 @@ static void pillBehindContext(UIViewController *unit) {
 }
 
 - (void)setTransform:(CGAffineTransform)transform {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+
+// Resized or moved for a new name with no layout of the header after it: the pill follows the label's own box.
+- (void)setBounds:(CGRect)bounds {
+    %orig;
+    UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
+    if (box) fitPill(self, box);
+}
+
+- (void)setCenter:(CGPoint)center {
     %orig;
     UIView *box = objc_getAssociatedObject(self, &kPillViewKey);
     if (box) fitPill(self, box);

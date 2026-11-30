@@ -17,7 +17,27 @@ jobs:
   # Every change is tested before it is built, and nothing is released unless this passes: the redesign's own code
   # run in the harnesses (harness/test.sh) on an iOS 26 simulator, each checking itself and logging PASS or FAIL.
   # The screenshots of each run are kept for a week (artifact "harness-results").
+  #
+  # A commit that already passed in an earlier run (the usual release: the test/<name> branch's last commit,
+  # fast-forwarded onto taurus-060) is not tested twice; any other commit is.
+  tested:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      already: ${{ steps.look.outputs.already }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=50"                 --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .name == \"$GITHUB_WORKFLOW\")] | length")
+          echo "already=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "earlier passing runs of $GITHUB_SHA: ${n:-0}"
+
   test:
+    needs: tested
+    if: needs.tested.outputs.already != 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -44,7 +64,8 @@ jobs:
           retention-days: 7
 
   build:
-    needs: test
+    needs: [tested, test]
+    if: always() && needs.tested.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5

@@ -59,16 +59,38 @@ Rules:
 - Look at Spotify's views through recorded trees (`make session` records clean ones into
   `trees/clean/`) before hooking anything. Prove every class and selector against the tree or the binary.
 - Device log: `make log` (`[spotifyglass]` lines).
-- Releases: Release Please (`.github/workflows/release.yml`). Commit as `feat:` / `fix:` (they bump
-  `version.txt` and fill `CHANGELOG.md`; `chore:`, `refactor:` and `docs:` stay out). Merging its
-  release PR tags `vX.Y.Z` and attaches the `.deb`. When a task explicitly requests a version, update
-  `version.txt` and `.release-please-manifest.json` together.
+- Releases (TaurusX, branch `taurus-060`): a push to `taurus-060` with a new `version.txt` runs
+  `.github/workflows/build-tweak.yml`, which publishes release `v<version>` with the dylibs, and the
+  app's update row finds and installs it. Commit it as `release: <version>, <what changed>`.
 - Known traps: anything pushed onto Spotify's nav stack must conform to `SPTPageController`
   (`Settings/SGPage.m`). Setting `hidden` on views inside Spotify's `OverflowStackView` or its Encore
   stacks crashes, so use alpha. A `CADisplayLink` capped at 60 Hz drags the player's 120 Hz
   transitions down with it. Glass takes the appearance it inherits, and outside Spotify's navigation
   stacks (the tab bar, the now playing bar, the player) that is the system's: set every pane of the
   mod's to `overrideUserInterfaceStyle = UIUserInterfaceStyleDark`, or it goes light in light mode.
+
+## Every change: test, pass, release
+
+Nothing reaches the app untested. For every change, feature or fix:
+
+1. **Test.** Give it a check in a harness (`harness/<screen>/`) that reproduces the problem or exercises
+   the feature and logs `-- PASS` or `-- FAIL` -- for the player header, `harness/header/main.m`; for a new screen, a new
+   harness folder named on the `harness/test.sh` line in the workflow's `test` job. Check what the user
+   sees (geometry, colour, visibility), not that code ran. Where you can, show it failing first: push
+   the check without the fix to a `test/<name>` branch (the workflow runs there and releases nothing).
+2. **Pass.** Push the fix, with `version.txt` already bumped (the fourth number, e.g. 0.60.6.16 ->
+   0.60.6.17) and the commit message the release should carry, to the `test/<name>` branch, and read the
+   run: every harness `-- PASS`, the tweak built, and the screenshots in the `harness-results` artifact
+   looked at. Fix and repeat until it does; do not release on a red `test` job.
+3. **Release.** Fast-forward `taurus-060` to that exact passing commit and push
+   (`git push origin <sha>:taurus-060`). The workflow sees the commit already passed, skips the tests,
+   builds, and publishes `v<version>`; confirm the release exists with its four dylibs
+   (`gh release view v<version>`). The app updates itself from it. Anything else pushed to `taurus-060`
+   is tested again before it is built.
+
+The `build` job waits on `test`, so a failing harness blocks the release. A harness is only a model of
+Spotify's views: when a device report disagrees with a passing test, change the mock to match the
+device first, see the test fail, then fix.
 
 ## Ending a task
 
