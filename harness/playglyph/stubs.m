@@ -1,5 +1,5 @@
 // What Redesigned/Player/PlayerControls.x calls outside itself: the player's state (HarnessPaused, told to the
-// observer the file registers), the Kit's finding and suppressing, and a glyph view that only remembers its symbol.
+// observer the file registers) and the Kit's finding and suppressing. The glyph view is the Kit's own (SGRGlyph.m).
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -54,14 +54,8 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     return found;
 }
 
-@implementation SGRGlyphView {
-    NSString *_symbol;
+BOOL SGRReduceMotion(void) { return NO; }
+void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(BOOL finished)) {
+    if (animations) animations();
+    if (completion) completion(YES);
 }
-- (instancetype)initWithSymbol:(NSString *)symbol pointSize:(CGFloat)size weight:(UIImageSymbolWeight)weight {
-    if (!(self = [super initWithFrame:CGRectMake(0, 0, size, size)])) return nil;
-    _symbol = [symbol copy];
-    return self;
-}
-- (NSString *)symbol { return _symbol; }
-- (void)setSymbol:(NSString *)symbol animated:(BOOL)animated { _symbol = [symbol copy]; }
-@end

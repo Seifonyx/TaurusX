@@ -80,11 +80,18 @@ static HarnessUnit *makeUnit(UIViewController *root, CGFloat y, BOOL hidden) {
     return made;
 }
 
+// What the glyph draws, read off its picture rather than the name it was given: on iOS 27 the two parted (the name said
+// pause, the picture stayed play), and the button looked frozen.
 static NSString *symbolOn(UIView *play) {
     for (UIView *button in play.subviews) {
         if (![button isKindOfClass:UIButton.class]) continue;
-        for (UIView *sub in button.subviews)
-            if ([sub respondsToSelector:@selector(symbol)] && ![sub isMemberOfClass:UIImageView.class]) return [(id)sub symbol];
+        for (UIView *sub in button.subviews) {
+            if (![sub respondsToSelector:@selector(symbol)] || [sub isMemberOfClass:UIImageView.class]) continue;
+            NSString *drawn = ((UIImageView *)sub).image.description;
+            for (NSString *name in @[@"pause.fill", @"play.fill"])
+                if ([drawn containsString:[NSString stringWithFormat:@"system: %@)", name]]) return name;
+            return [NSString stringWithFormat:@"unknown picture (named %@)", [(id)sub symbol]];
+        }
     }
     return @"none";
 }

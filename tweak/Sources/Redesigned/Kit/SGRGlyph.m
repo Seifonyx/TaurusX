@@ -30,12 +30,12 @@ static const CGFloat kMinTouch = 44, kPressAlpha = 0.5, kPressScale = 0.9, kDisa
     if (!symbol || [symbol isEqualToString:_symbol]) return;
     _symbol = [symbol copy];
     UIImage *image = [UIImage systemImageNamed:symbol];
-    if (@available(iOS 17.0, *)) {
-        if (animated && image && self.window && !SGRReduceMotion()) {
-            // Twice UIKit's pace: a control's glyph answers a tap, and the default replace lingers.
-            [self setSymbolImage:image withContentTransition:[NSSymbolReplaceContentTransition transition] options:[NSSymbolEffectOptions optionsWithSpeed:2]];
-            return;
-        }
+    // The picture is set itself, and only cross-faded: -setSymbolImage:withContentTransition: left the old picture in
+    // place on iOS 27 (the player's play glyph said pause and still drew play, so the button looked frozen).
+    if (animated && image && self.window && !SGRReduceMotion()) {
+        [UIView transitionWithView:self duration:0.15 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                        animations:^{ self.image = image; } completion:nil];
+        return;
     }
     self.image = image;
 }
