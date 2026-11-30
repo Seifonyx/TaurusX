@@ -12,7 +12,7 @@
 # Exits non-zero if the build or any check failed. The harnesses to run are named here.
 set -u
 TESTS=${1:-yes}
-CHECKS="header drawer relaunch lockstar localmatch coverplaceholder menutidy libraryhide playglyph lcprompt"
+CHECKS="header drawer relaunch lockstar localmatch coverplaceholder menutidy libraryhide playglyph lcprompt dumprequest"
 # Timed against a clock, so run once the build is done: lockdrift's player clock ran 3.3 s behind beside the build.
 TIMED="lockdrift perfbase perf"
 HERE=$(cd "$(dirname "$0")" && pwd)

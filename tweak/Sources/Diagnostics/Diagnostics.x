@@ -28,8 +28,16 @@ static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out) {
         [line appendFormat:@" \"%@\" %.0fpt %@", label.text, label.font.pointSize, hexColor(label.textColor.CGColor)];
     }
     if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image) {
-        CGSize size = ((UIImageView *)view).image.size;
-        [line appendFormat:@" img=%.0fx%.0f", size.width, size.height];
+        UIImage *image = ((UIImageView *)view).image;
+        [line appendFormat:@" img=%.0fx%.0f", image.size.width, image.size.height];
+        // The symbol it draws, by name: what a glyph shows, not what it was told (the play glyph named pause, drew play).
+        NSString *said = image.description;
+        NSRange symbol = [said rangeOfString:@"symbol(system: "];
+        if (symbol.location != NSNotFound) {
+            NSUInteger from = NSMaxRange(symbol);
+            NSRange end = [said rangeOfString:@")" options:0 range:NSMakeRange(from, said.length - from)];
+            if (end.location != NSNotFound) [line appendFormat:@" symbol=%@", [said substringWithRange:NSMakeRange(from, end.location - from)]];
+        }
     }
     [out appendString:line];
     [out appendString:@"\n"];
