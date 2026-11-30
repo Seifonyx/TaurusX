@@ -66,11 +66,13 @@
         // Reloaded with the row moved, so a reused cell that held it now holds another row and the reverse.
         self->_rows = @[@"Add account", @"Your plan", @"Seif", @"What's new", @"Listening stats", @"Recents", @"Settings and privacy"];
         [self->_list reloadData];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self check:@"2 reloaded, row moved"];
-        NSLog(@"[harness] drawer checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures),
-              (unsigned long)self->_checks, self->_failures ? @"FAIL" : @"PASS");
+        // Counted from the reload, not from launch: on a busy CI machine both waits ran out together and the second
+        // check read the list before the reload had laid it out (0 rows shown).
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self check:@"2 reloaded, row moved"];
+            NSLog(@"[harness] drawer checks: %lu of %lu right -- %@", (unsigned long)(self->_checks - self->_failures),
+                  (unsigned long)self->_checks, self->_failures ? @"FAIL" : @"PASS");
+        });
     });
     return YES;
 }
@@ -84,6 +86,7 @@
 }
 
 - (void)check:(NSString *)step {
+    [_list layoutIfNeeded];
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     NSArray<DrawerRow *> *cells = [_list.visibleCells sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
         return a.frame.origin.y < b.frame.origin.y ? NSOrderedAscending : NSOrderedDescending;
