@@ -257,22 +257,38 @@ static void drawPlainBlock(CGContextRef context, NSString *text, CGFloat fontSiz
     CFRelease(font);
 }
 
+// The words look's own measures, taken from a screen recording of the lock screen on an iPhone (iOS 26): the 3:4 clip
+// is shown at the screen's full width, not cut at the sides, its middle at about 0.4 of the screen's height; the clock
+// ends at 0.14 and the player's controls start at 0.63. At kColumn and kFont the words came out about 16 pt in the
+// middle half of the screen. Now the line is set like Apple Music's lyrics: large and bold, across most of the width,
+// left-aligned, with the lines beside it smaller and dimmed.
+const CGFloat SGLyricsKaraokeColumn = 0.86;
+const CGFloat SGLyricsKaraokeFont = 0.082;
+static const CGFloat kKaraokeTallest = 0.6;
+static const CGFloat kKaraokeSmallest = 0.62;
+
 static KaraokePlan makeKaraokePlan(NSString *previous, NSString *line, NSString *next, CGSize size) {
     KaraokePlan plan = {0};
     plan.size = size;
-    CGFloat width = round(size.width * kColumn);
+    CGFloat width = round(size.width * SGLyricsKaraokeColumn);
     CGFloat x = round((size.width - width) / 2);
-    CGFloat baseFont = size.width * kFont;
+    CGFloat baseFont = size.width * SGLyricsKaraokeFont;
     CGFloat prevH = 0, lineH = 0, nextH = 0, gap = 0, totalH = 0;
-    for (CGFloat scale = 1.0; scale >= kSmallest - 0.01; scale -= 0.08) {
+    for (CGFloat scale = 1.0; scale >= kKaraokeSmallest - 0.01; scale -= 0.06) {
         plan.activeFontSize = baseFont * scale;
-        plan.neighbourFontSize = plan.activeFontSize * 0.86;
-        gap = round(plan.activeFontSize * 0.52);
+        plan.neighbourFontSize = plan.activeFontSize * 0.78;
+        gap = round(plan.activeFontSize * 0.5);
         prevH = suggestTextHeight(previous, plan.neighbourFontSize, width);
         lineH = suggestTextHeight(line, plan.activeFontSize, width);
         nextH = suggestTextHeight(next, plan.neighbourFontSize, width);
         totalH = (prevH > 0 ? prevH + gap : 0) + lineH + (nextH > 0 ? (lineH > 0 || prevH > 0 ? gap : 0) + nextH : 0);
-        if (totalH <= size.height * kTallest) break;
+        if (totalH <= size.height * kKaraokeTallest) break;
+    }
+    // Still too tall at the smallest size: the line already sung goes first, so the one being sung keeps its size.
+    if (totalH > size.height * kKaraokeTallest && prevH > 0) {
+        totalH -= prevH + gap;
+        prevH = 0;
+        previous = nil;
     }
     CGFloat centreY = size.height * (1 - kCentreY);
     CGFloat topY = round(centreY + totalH / 2);
@@ -1444,24 +1460,26 @@ BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds) {
 //  - the line waits at a third of white; each word fills from the left with a soft edge, at its own syllable timing;
 //  - a word rises a touch as it is sung and stays up, so the sung part of the line sits a hair above the rest;
 //  - a held note (a word sung for most of a second or more) swells slightly and glows while it is held, then settles;
-//  - the blurred cover behind drifts and breathes slowly, its phase taken from the song's clock so one line's clip
-//    carries on where the last one's stopped.
+//  - the blurred cover behind holds still, so only the line's own band changes from frame to frame and only that band
+//    is drawn again; a frame that shows nothing new (between words, after the line) is not drawn or stored at all.
 // Drawn kSweepFPS times a second while the line is sung, and on until a held note has settled; each drawing is
 // stored as a JPEG frame (SGLyricsClipWriteStill stores its one the same way), the last held to the clip's end. The
 // line is laid out once into three images (dim, lit, glow); each frame places every word's slice of them, moved and
 // scaled as that word is. Only the words look (SGLyricsClipWords) sweeps; NO for the others and for a line with
 // nothing to sweep, which take a still instead.
-static const double kSweepFPS = 15;
+// 30 a second, as smooth as the lock screen plays it; only frames that differ from the last are drawn and stored.
+static const double kSweepFPS = 30, kSweepSlowestFPS = 12;
+// The share of the line's sung length a clip may take to write before its frames are spaced out.
+static const double kSweepBudget = 0.45;
 static const CGFloat kSweepQuality = 0.92;   // text edges smear below this
 static const CGFloat kSweepDim = 0.34;       // the line not yet sung
 static const CGFloat kSweepFeather = 0.55;   // the fill's soft edge, as a share of the font size
-static const int kSweepSteps = 12;           // the soft edge, drawn in this many steps
 static const CGFloat kSweepLift = 0.07;      // how far a sung word rises, as a share of the font size
 static const CGFloat kSweepGlow = 0.09;      // the lit words' faint glow, as a share of the font size
 static const double kHeldNote = 0.9;         // seconds: a word held this long glows and swells
 static const double kHeldSettle = 0.6;       // seconds a held note takes to settle after it ends
 static const CGFloat kHeldGlow = 0.55, kHeldGlowBlur = 0.32, kHeldSwell = 0.05;
-static const CGFloat kDrift = 0.022, kBreathe = 0.035;   // the backdrop's wander and swell, as shares of the width
+static const CGFloat kBreathe = 0.035;   // how much larger than the screen the still cover is drawn, as a share
 
 static NSData *jpegOf(CGImageRef image, CGFloat quality) {
     NSMutableData *jpeg = [NSMutableData data];
@@ -1596,8 +1614,32 @@ static int byLocation(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+// A grey ramp, white to black left to right, for the fill's soft edge as one masked draw.
+static CGImageRef newRampMask(void) CF_RETURNS_RETAINED {
+    enum { kRamp = 64 };
+    CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(NULL, kRamp, 1, 8, kRamp, grey, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(grey);
+    if (!context) return NULL;
+    uint8_t *ramp = CGBitmapContextGetData(context);
+    for (int i = 0; i < kRamp; i++) ramp[i] = (uint8_t)lround(255 * smooth(1 - (i + 0.5) / kRamp));
+    CGImageRef mask = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    return mask;
+}
+
+// What one frame shows, coarsely: where each piece's fill has reached (in pixels), how far it has risen and how much
+// its held note glows. Two frames with the same print look the same, so the second is not drawn or stored.
+static uint64_t printStep(uint64_t print, int64_t value) {
+    return (print ^ (uint64_t)value) * 1099511628211ULL;
+}
+
+SGLyricsClipSweepStats SGLyricsClipLastSweep;
+
 BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
                             SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec) {
+    CFAbsoluteTime began = CFAbsoluteTimeGetCurrent();
+    SGLyricsClipLastSweep = (SGLyricsClipSweepStats){0};
     if (!file || composition != SGLyricsClipWords || !spec.line.length) return NO;
     BOOL sweepEnabled = style == SGLyricsClipAnimated || spec.elapsedInLine > 0.001 || spec.wordCount > 0;
     if (!sweepEnabled) return NO;
@@ -1631,6 +1673,7 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
     CTFrameRef dimLayout = sweepFrame(spec.line, fontSize, kSweepDim, plan.lineBox);
     CGImageRef dimImage = newSweepLayer(dimLayout, size, 0, kShadowAlpha * 0.8, fontSize * kShadowBlur, NO);
     CGImageRef litImage = newSweepLayer(layout, size, 1, 0.4, fontSize * kSweepGlow, NO);
+    CGImageRef ramp = newRampMask();
 
     // The rows, each a band across the box from its line's top to its bottom, reaching halfway to the rows beside
     // it and no further (or the row being sung lit the tops of the next row's letters); the outer edges get room for
@@ -1656,6 +1699,10 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         bands[i] = CGRectMake(0, MIN(below, bottom), size.width, MAX(above, top) - MIN(below, bottom));
     }
     free(tight);
+    // Everything a frame can change: the rows, and room around them for the rise, the swell and the halos.
+    CGRect changing = CGRectNull;
+    for (CFIndex i = 0; i < rowCount; i++) changing = CGRectUnion(changing, bands[i]);
+    changing = CGRectIntegral(CGRectIntersection(CGRectInset(changing, 0, -fontSize * 1.4), bounds));
 
     // The pieces: each word takes the characters from its own start (the line's, for the first) to the next word's.
     SweepPiece *pieces = calloc(MAX(wordCount * MAX(rowCount, 1), 1), sizeof(SweepPiece));
@@ -1702,17 +1749,32 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         lastEnd = MAX(lastEnd, words[i].end);
         if (words[i].end - words[i].start >= kHeldNote) anyHeld = YES;
     }
-    // On while the line is sung and a held note settles; the backdrop's drift is slow enough to stop with them.
+    // On while the line is sung and a held note settles; after that the last drawing holds.
     double sweep = MIN(MAX(lastEnd + (anyHeld ? kHeldSettle : 0.15) - start, 0.0) + 1.0 / kSweepFPS, clipDur);
-    int32_t frames = MAX(1, (int32_t)ceil(sweep * kSweepFPS));
 
+    // What does not move is drawn once: the cover, still (it used to drift, which changed every pixel of every frame
+    // and so had every frame drawn and stored whole), and the lines beside this one.
     CGContextRef paint = newContext(size, NULL, 0);
+    CGImageRef still = NULL;
+    if (paint) {
+        CGContextSetRGBFillColor(paint, 0.11, 0.11, 0.12, 1);
+        CGContextFillRect(paint, bounds);
+        if (backdrop) {
+            CGFloat grow = 1 + kBreathe * 0.75;
+            CGSize drawn = CGSizeMake(size.width * grow, size.height * grow);
+            CGContextDrawImage(paint, CGRectMake((size.width - drawn.width) / 2, (size.height - drawn.height) / 2,
+                                                 drawn.width, drawn.height), backdrop);
+        }
+        if (plan.neighboursImage) CGContextDrawImage(paint, bounds, plan.neighboursImage);
+        still = CGBitmapContextCreateImage(paint);
+    }
+
     NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
     [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
     CMVideoFormatDescriptionRef format = NULL;
     AVAssetWriterInput *input = nil;
-    BOOL ok = writer && paint && dimImage && litImage && layout && dimLayout
+    BOOL ok = writer && paint && still && dimImage && litImage && layout && dimLayout && ramp
         && CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) == noErr;
     if (ok) {
         input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:nil sourceFormatHint:format];
@@ -1723,27 +1785,44 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         if (ok) [writer startSessionAtSourceTime:kCMTimeZero];
     }
     const int32_t timescale = 600;
-    int32_t step = (int32_t)lround(timescale / kSweepFPS);
+    int32_t end = (int32_t)lround(clipDur * timescale);
     CGFloat feather = fontSize * kSweepFeather;
     if (paint) CGContextSetInterpolationQuality(paint, kCGInterpolationMedium);
-    for (int32_t i = 0; i < frames && ok; i++) {
+    // Frames go at kSweepFPS while the phone keeps up: a line must be written well before it is sung, so past a budget
+    // of half the line's own length the frames are spaced out as far as kSweepSlowestFPS.
+    double budget = MAX(sweep, 0.5) * kSweepBudget;
+    NSData *held = nil;          // the last drawing, stored once the next one differs from it
+    int32_t heldAt = 0;
+    uint64_t lastPrint = 0;
+    int32_t when = 0;
+    NSUInteger drawnFrames = 0, keptFrames = 0;
+    while (ok && when < end && (double)when / timescale < sweep) {
         @autoreleasepool {
-            double t = start + (double)i / kSweepFPS;
-            double clock = spec.songTime + (double)i / kSweepFPS;
-
-            // The backdrop, wandering and breathing on the song's clock.
-            CGContextSetRGBFillColor(paint, 0.11, 0.11, 0.12, 1);
-            CGContextFillRect(paint, bounds);
-            if (backdrop) {
-                CGFloat grow = 1 + kBreathe * (CGFloat)(0.75 + 0.25 * sin(clock * 2 * M_PI / 19.0));
-                CGFloat dx = size.width * kDrift * (CGFloat)sin(clock * 2 * M_PI / 23.0);
-                CGFloat dy = size.width * kDrift * 0.8 * (CGFloat)cos(clock * 2 * M_PI / 29.0);
-                CGSize drawn = CGSizeMake(size.width * grow, size.height * grow);
-                CGContextDrawImage(paint, CGRectMake((size.width - drawn.width) / 2 + dx, (size.height - drawn.height) / 2 + dy,
-                                                     drawn.width, drawn.height), backdrop);
+            double t = start + (double)when / timescale;
+            uint64_t print = 1469598103934665603ULL;
+            for (NSUInteger k = 0; k < pieceCount; k++) {
+                SweepPiece p = pieces[k];
+                double duration = MAX(p.end - p.start, 0.06);
+                double u = (t - p.start) / duration;
+                double reach = u <= 0 ? (double)p.from : u >= 1 ? (double)p.to : (double)p.wordFrom + (double)(p.wordTo - p.wordFrom) * u;
+                reach = MIN(MAX(reach, (double)p.from), (double)p.to);
+                double lift = smooth((t - p.start) / MIN(MAX(duration, 0.25), 0.8));
+                double glow = duration >= kHeldNote && t > p.start
+                    ? (t <= p.end ? smooth(u * 1.4) : MAX(0.0, 1.0 - smooth((t - p.end) / kHeldSettle))) : 0;
+                print = printStep(print, lround(xAt(p, reach)));
+                print = printStep(print, lround(lift * fontSize * kSweepLift * 4));
+                print = printStep(print, lround(glow * 100));
             }
-            if (plan.neighboursImage) CGContextDrawImage(paint, bounds, plan.neighboursImage);
+            if (drawnFrames && print == lastPrint) {
+                when += (int32_t)lround(timescale / kSweepFPS);
+                continue;
+            }
+            lastPrint = print;
 
+            // Only the rows' band is drawn again: the still under it, then every piece of the line over that.
+            CGContextSaveGState(paint);
+            CGContextClipToRect(paint, changing);
+            CGContextDrawImage(paint, bounds, still);
             for (NSUInteger k = 0; k < pieceCount; k++) {
                 SweepPiece p = pieces[k];
                 double duration = MAX(p.end - p.start, 0.06);
@@ -1755,11 +1834,11 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                     : (double)p.wordFrom + (double)(p.wordTo - p.wordFrom) * u;
                 reach = MIN(MAX(reach, (double)p.from), (double)p.to);
                 CGFloat lift = fontSize * kSweepLift * (CGFloat)smooth((t - p.start) / MIN(MAX(duration, 0.25), 0.8));
-                double held = 0;
+                double glow = 0;
                 if (duration >= kHeldNote && t > p.start) {
-                    held = t <= p.end ? smooth(u * 1.4) : MAX(0.0, 1.0 - smooth((t - p.end) / kHeldSettle));
+                    glow = t <= p.end ? smooth(u * 1.4) : MAX(0.0, 1.0 - smooth((t - p.end) / kHeldSettle));
                 }
-                CGFloat swell = 1 + kHeldSwell * (CGFloat)held;
+                CGFloat swell = 1 + kHeldSwell * (CGFloat)glow;
 
                 CGContextSaveGState(paint);
                 CGContextTranslateCTM(paint, 0, lift);
@@ -1770,10 +1849,10 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                     CGContextScaleCTM(paint, swell, swell);
                     CGContextTranslateCTM(paint, -cx, -cy);
                 }
-                if (held > 0.01 && p.halo >= 0) {
+                if (glow > 0.01 && p.halo >= 0) {
                     // The held note's own halo, under its letters: only light, so it needs no clip.
                     CGContextSaveGState(paint);
-                    CGContextSetAlpha(paint, kHeldGlow * (CGFloat)held);
+                    CGContextSetAlpha(paint, kHeldGlow * (CGFloat)glow);
                     CGContextDrawImage(paint, haloPlaces[p.halo], halos[p.halo]);
                     CGContextRestoreGState(paint);
                 }
@@ -1792,35 +1871,47 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
                         CGContextDrawImage(paint, bounds, litImage);
                         CGContextRestoreGState(paint);
                     }
-                    // The soft edge: thin strips, each fainter than the last.
-                    CGFloat strip = feather / kSweepSteps;
-                    for (int s = 0; s < kSweepSteps; s++) {
-                        CGFloat x = solid + strip * s;
-                        if (x + strip <= minX) continue;
-                        if (x >= maxX) break;
-                        CGFloat alpha = 1 - ((CGFloat)s + 0.5) / kSweepSteps;
+                    // The soft edge: one draw through a ramp, light fading out over `feather`.
+                    if (solid + feather > minX && solid < maxX) {
                         CGContextSaveGState(paint);
-                        CGContextClipToRect(paint, CGRectMake(MAX(x, minX), p.slice.origin.y, MIN(x + strip, maxX) - MAX(x, minX), p.slice.size.height));
-                        CGContextSetAlpha(paint, (CGFloat)smooth(alpha));
+                        CGContextClipToMask(paint, CGRectMake(solid, p.slice.origin.y, feather, p.slice.size.height), ramp);
                         CGContextDrawImage(paint, bounds, litImage);
                         CGContextRestoreGState(paint);
                     }
                 }
                 CGContextRestoreGState(paint);
             }
+            CGContextRestoreGState(paint);
 
             CGImageRef drawn = CGBitmapContextCreateImage(paint);
             NSData *jpeg = drawn ? jpegOf(drawn, kSweepQuality) : nil;
             CGImageRelease(drawn);
-            // The last drawing holds to the end of the clip.
-            int32_t when = i * step;
-            int32_t lasts = i + 1 < frames ? step : MAX(step, (int32_t)lround(clipDur * timescale) - when);
-            ok = jpeg && appendJPEG(writer, input, format, jpeg, CMTimeMake(when, timescale), CMTimeMake(lasts, timescale));
+            drawnFrames++;
+            ok = jpeg != nil;
+            if (ok && held) {
+                ok = appendJPEG(writer, input, format, held, CMTimeMake(heldAt, timescale), CMTimeMake(when - heldAt, timescale));
+                keptFrames++;
+            }
+            held = jpeg;
+            heldAt = when;
+            // The next frame: 1/kSweepFPS on, or further while drawing runs over the budget.
+            double spent = CFAbsoluteTimeGetCurrent() - began;
+            double done = MAX((double)when / timescale, 1.0 / kSweepFPS) / sweep;
+            double pace = done > 0 ? spent / done / budget : 1;
+            double gap = MIN(MAX(pace, 1.0) / kSweepFPS, 1.0 / kSweepSlowestFPS);
+            when += MAX((int32_t)lround(gap * timescale), (int32_t)lround(timescale / kSweepFPS));
         }
     }
+    // The last drawing holds to the end of the clip.
+    if (ok && held) {
+        ok = appendJPEG(writer, input, format, held, CMTimeMake(heldAt, timescale), CMTimeMake(MAX(end - heldAt, 1), timescale));
+        keptFrames++;
+    }
     if (paint) CGContextRelease(paint);
+    CGImageRelease(still);
     CGImageRelease(dimImage);
     CGImageRelease(litImage);
+    CGImageRelease(ramp);
     for (int h = 0; h < haloCount; h++) CGImageRelease(halos[h]);
     free(pieces);
     free(origins);
@@ -1834,8 +1925,13 @@ BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyr
         return NO;
     }
     [input markAsFinished];
-    [writer endSessionAtSourceTime:CMTimeMake(MAX((int32_t)lround(clipDur * timescale), frames * step), timescale)];
+    [writer endSessionAtSourceTime:CMTimeMake(MAX(end, heldAt + 1), timescale)];
     if (!finishWithin(writer)) return NO;
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-    return [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
+    BOOL moved = [NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil];
+    SGLyricsClipLastSweep = (SGLyricsClipSweepStats){
+        .seconds = CFAbsoluteTimeGetCurrent() - began, .drawn = drawnFrames, .stored = keptFrames, .fontSize = fontSize,
+        .column = plan.lineBox.size.width / size.width,
+    };
+    return moved;
 }

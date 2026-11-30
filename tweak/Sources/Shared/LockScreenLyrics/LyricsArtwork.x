@@ -18,6 +18,18 @@ static const NSTimeInterval kTick = 0.25;
 // only the next one shows, dimmed (as the artist row does in LockScreenLyrics.x).
 static const NSInteger kBreakMs = 4000;
 static const double kShortest = 2, kLongest = 8;
+// A line is handed over this long before it is sung, so the lock screen has its clip playing as the line starts: it
+// takes a moment to ask for the clip and start it. Measured from each offer to the lock screen's ask for its video
+// (sg_leadMs), starting from this guess.
+static const NSInteger kLeadMs = 350, kLeadLeastMs = 150, kLeadMostMs = 1200;
+// A line whose clip is not ready until this far into it is not shown from its start, which would run behind the song
+// for the rest of the line: a clip is drawn that starts where the song will be once it is written.
+static const NSInteger kJoinLateMs = 300;
+static NSInteger sg_leadMs = kLeadMs;
+static double sg_writeSeconds = 1.0;   // how long a clip takes to write, on average; sg_queue writes it
+static NSString *sg_joinTrack;
+static NSInteger sg_joinIndex = NSNotFound, sg_joinAt;
+static BOOL sg_leadMeasured;
 
 @interface SGLockLine : NSObject
 @property (nonatomic, copy) NSString *previous, *line, *next;
@@ -206,6 +218,14 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
               still ? (encoder ? @" without the encoder, which failed" : @" without the encoder, in the background") : @"",
               (CFAbsoluteTimeGetCurrent() - start) * 1000);
     if (!ok) return nil;
+    sg_writeSeconds = sg_writeSeconds * 0.6 + (CFAbsoluteTimeGetCurrent() - start) * 0.4;
+    if (still && SGLyricsClipLastSweep.drawn) {
+        static NSUInteger toldSweep;
+        if (toldSweep++ < 8)
+            SGLog(@"lock lyrics: %@ swept in %.2f s, %lu frames drawn, %lu stored, font %.0f px", artworkID,
+                  SGLyricsClipLastSweep.seconds, (unsigned long)SGLyricsClipLastSweep.drawn,
+                  (unsigned long)SGLyricsClipLastSweep.stored, SGLyricsClipLastSweep.fontSize);
+    }
     [sg_clips setObject:file forKey:artworkID];
     return file;
 }
@@ -256,6 +276,16 @@ static BOOL lockScreenMissedOffer(CFAbsoluteTime now) {
 
 static void requestedAsset(BOOL video) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (video && !sg_leadMeasured && sg_offeredAt > 0 && now - sg_offeredAt < 3) {
+            // The ask, and about a tenth of a second more for the lock screen to open the file and show its first frame.
+            sg_leadMeasured = YES;
+            NSInteger sample = (NSInteger)((now - sg_offeredAt) * 1000) + 120;
+            sg_leadMs = MIN(MAX((sg_leadMs * 7 + sample * 3) / 10, kLeadLeastMs), kLeadMostMs);
+            static NSUInteger told;
+            if (told++ < 5) SGLog(@"lock lyrics: asked %.0f ms after the offer, lines now handed over %ld ms ahead",
+                                  (now - sg_offeredAt) * 1000, (long)sg_leadMs);
+        }
         sg_heardAt = CFAbsoluteTimeGetCurrent();
         sg_reoffers = 0;
         if (video) sg_askedAt = CFAbsoluteTimeGetCurrent();
@@ -498,6 +528,20 @@ static SGLockLine *lineAt(NSArray<SGKaraokeLine *> *lines, NSInteger index, BOOL
     return shown;
 }
 
+// The timer ticks every kTick; a line change due before the next tick gets a tick of its own at its moment, so a line
+// is not handed over up to a quarter of a second late.
+static void wakeAt(NSInteger inMs) {
+    static CFAbsoluteTime pending;
+    if (inMs <= 0 || inMs > kTick * 1000 + 20) return;
+    CFAbsoluteTime at = CFAbsoluteTimeGetCurrent() + inMs / 1000.0;
+    if (pending > CFAbsoluteTimeGetCurrent() && fabs(pending - at) < 0.02) return;
+    pending = at;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)inMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (pending == at) pending = 0;
+        tick();
+    });
+}
+
 static void tick(void) {
     if (@available(iOS 26.0, *)) {
         SPTPlayerState *state = SGPlayerState();
@@ -549,7 +593,9 @@ static void tick(void) {
         }
         NSInteger position = SGKaraokePositionMs();
         if (position < 0) return;
+        // Where the song will be when an artwork offered now starts playing on the lock screen.
         position -= SGKaraokeDelayMs();
+        if (!state.isPaused) position += sg_leadMs;
         NSInteger index = SGKaraokeLeadLine(lines, position);
         BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > kBreakMs;
         BOOL resting = index < 0 || (position > SGKaraokeSungEnd(lines[index]) + kBreakMs && nextFarOff);
@@ -569,6 +615,8 @@ static void tick(void) {
         double elapsedInLine = (!resting && index >= 0) ? MAX(0.0, (double)(position - lines[index].start) / 1000.0) : 0.0;
         NSString *artworkID = nil;
         SGLockLine *currentLine = nil;
+        NSInteger joinAt = NSIntegerMin;   // a joined clip's song time, before which it is not offered
+        BOOL keepShown = NO;               // this line's joined clip is up: it stays until the next line
         if (state.isPaused) {
             NSInteger pauseBucket = (NSInteger)llround(elapsedInLine * 10.0);
             sg_resumeTrack = trackID;
@@ -592,6 +640,30 @@ static void tick(void) {
             sg_resumeBucket = 0;
             artworkID = [NSString stringWithFormat:@"%@-%ld%@-%@", trackID, (long)index, resting ? @"r" : @"", look];
             currentLine = lineAt(lines, index, resting, motion, sg_cover, style, composition);
+            NSInteger late = resting || index < 0 ? 0 : position - lines[index].start;
+            BOOL joining = [sg_joinTrack isEqualToString:trackID] && sg_joinIndex == index;
+            BOOL ready = [sg_previews objectForKey:artworkID] && [sg_clips objectForKey:artworkID];
+            BOOL shownThisLine = [sg_shownID hasPrefix:[NSString stringWithFormat:@"%@-%ld-", trackID, (long)index]];
+            keepShown = shownThisLine && [sg_shownID containsString:@"-j"];
+            if (!resting && index >= 0 && !shownThisLine && (joining || (!ready && late > kJoinLateMs))) {
+                // Joined mid-line: drawn from where the song will be once the clip is written, offered when it gets there.
+                if (!joining || sg_joinAt < late) {
+                    sg_joinTrack = trackID;
+                    sg_joinIndex = index;
+                    sg_joinAt = (late + (NSInteger)(sg_writeSeconds * 1250) + 200 + 99) / 100 * 100;
+                    SGLog(@"lock lyrics: %@ line %ld joined %ld ms in, %ld ms late", trackID, (long)index, (long)sg_joinAt,
+                          (long)late);
+                }
+                double into = sg_joinAt / 1000.0;
+                if (into < currentLine.seconds - 0.5) {
+                    artworkID = [NSString stringWithFormat:@"%@-%ld-j%ld-%@", trackID, (long)index, (long)(sg_joinAt / 100), look];
+                    currentLine.elapsedInLine = into;
+                    currentLine.from = MAX(0.0, lines[index].start / 1000.0 + into);
+                    currentLine.seconds = MAX(kShortest, currentLine.seconds - into);
+                    currentLine.scrollIn = NO;
+                    joinAt = lines[index].start + sg_joinAt;
+                }
+            }
         }
 
         // Refresh preparation after the first system request too, even if the lyric hasn't changed.
@@ -606,10 +678,10 @@ static void tick(void) {
         }
         @synchronized (sg_lock) {
             NSMutableSet *wanted = [NSMutableSet setWithArray:aheadLines.allKeys];
-            [wanted addObject:artworkID];
+            [wanted addObject:keepShown ? sg_shownID : artworkID];
             sg_wanted = wanted;
         }
-        drawAhead(artworkID, currentLine, YES);
+        if (!keepShown) drawAhead(artworkID, currentLine, YES);
         for (NSString *ahead in aheadLines) drawAhead(ahead, aheadLines[ahead], NO);
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         if (lockScreenMissedOffer(now)) {
@@ -618,7 +690,11 @@ static void tick(void) {
             sg_reoffers++;
             clear();
         }
+        wakeAt(index + 1 < (NSInteger)lines.count ? lines[index + 1].start - position : NSIntegerMax);
+        if (joinAt != NSIntegerMin) wakeAt(joinAt - position);
+        if (keepShown) return;
         if ([artworkID isEqualToString:sg_shownID]) return;
+        if (joinAt != NSIntegerMin && position < joinAt) return;
         // Wait until both the preview image and video clip are ready in cache before notifying SpringBoard,
         // so the lock screen switches clips synchronously in 0 ms without flashing the plain album cover.
         if (![sg_previews objectForKey:artworkID] || ![sg_clips objectForKey:artworkID]) return;
@@ -631,6 +707,7 @@ static void tick(void) {
             SGLog(@"lock lyrics: lines over moving artwork %@", motion.lastPathComponent);
         setShown(artworkID);
         sg_offeredAt = now;
+        sg_leadMeasured = NO;
         SGLockMotionShowPlain(NO);
         SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork:
                                                artworkFor(artworkID, currentLine)},

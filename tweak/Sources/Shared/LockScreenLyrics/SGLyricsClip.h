@@ -88,3 +88,14 @@ BOOL SGLyricsClipWriteStill(NSURL *file, CGImageRef frame, double seconds);
 // QuickTime movie, so a .mov name): the background's moving clip. NO for the other looks or nothing to sweep.
 BOOL SGLyricsClipWriteSweep(NSURL *file, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style,
                             SGLyricsClipComposition composition, SGLyricsClipKaraokeSpec spec);
+
+// The words look's layout, as shares of the clip's width: the column the line is set in and its full font size.
+extern const CGFloat SGLyricsKaraokeColumn, SGLyricsKaraokeFont;
+// How the last SGLyricsClipWriteSweep went, for the log and the harness: seconds it took, frames drawn and stored,
+// the line's font size in pixels and its column as a share of the width.
+typedef struct {
+    double seconds;
+    NSUInteger drawn, stored;
+    CGFloat fontSize, column;
+} SGLyricsClipSweepStats;
+extern SGLyricsClipSweepStats SGLyricsClipLastSweep;
