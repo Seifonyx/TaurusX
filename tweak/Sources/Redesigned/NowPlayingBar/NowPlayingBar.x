@@ -250,29 +250,26 @@ static void restyleCardContent(UIView *card) {
             } else if (artistText.length && labels.count > 1) labels[1].text = artistText;
         }
     }
-    if (customCover) {
-        SGForEachView(card, ^(UIView *v) {
-            if ([v isKindOfClass:UIImageView.class]) {
-                UIImageView *image = (UIImageView *)v;
-                if (CGRectGetWidth(image.bounds) >= 36 && CGRectGetWidth(image.bounds) <= 500) {
-                    image.image = customCover;
-                    image.contentMode = UIViewContentModeScaleAspectFill;
-                    image.clipsToBounds = YES;
-                    SGShowMarkedCover(image, image.superview.superview);
-                    // Over the artwork's own picture view only: put over every rounded square of the card, it covered
-                    // the Connect and play buttons as well, and play no longer showed whether it played.
-                    SGOverlayCover(image, customCover);
-                }
-            }
-        });
-    } else {
-        // A song with no cover of the mod's: the last one's comes off, and Spotify's own shows.
-        SGUnshowMarkedCovers(card);
+    // On the artwork's own picture only (never the play button's or the progress bar's); a song with no cover of the
+    // mod's has the last one's taken off wherever it was put, and Spotify's own shows.
+    NSUInteger removed = 0;
+    NSUInteger shown = SGShowCoverInBar(card, customCover, &removed);
+    NSString *trackURI = SGURIString(track.URI) ?: @"";
+    static NSString *sg_loggedCoverTrack;
+    static NSUInteger sg_loggedShown;
+    if (![trackURI isEqualToString:sg_loggedCoverTrack ?: @""] || shown != sg_loggedShown || removed) {
+        sg_loggedCoverTrack = [trackURI copy];
+        sg_loggedShown = shown;
+        SGLog(@"now playing bar: \"%@\" %@, on %lu picture(s), taken off %lu", track.trackTitle ?: @"",
+              customCover ? @"has a cover of the mod's" : @"has none of the mod's", (unsigned long)shown, (unsigned long)removed);
     }
     SGForEachView(card, ^(UIView *v) {
         CGSize size = v.bounds.size;
         BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
         if (!square || v.layer.cornerRadius <= 0) return;
+        // The play button is a round square of that size too: taken for the artwork, the pill read its picture.
+        for (UIView *u = v; u && u != card; u = u.superview)
+            if ([u.accessibilityIdentifier containsString:@"PlayButton"]) return;
         CGFloat radius = SGFlag(SGRKeyNowPlayingRoundedArtwork, NO) ? MIN(9, size.width * 0.22) : size.width / 2;
         UIView *outer = v;
         for (UIView *u = v; u && u != card && CGSizeEqualToSize(u.bounds.size, size); u = u.superview) {
@@ -481,7 +478,9 @@ static UIImage *currentCover(void) {
     NSString *artworkTrack = nil;
     UIImage *artwork = SGRNowPlayingArtwork(&artworkTrack, NULL);
     if (artwork && [artworkTrack isEqualToString:SGURIString(state.track.URI)]) return artwork;
-    return cardCover();
+    // A cover of the mod's still on the card belongs to the last song (this one has none): not shown in the pill.
+    UIImage *onCard = cardCover();
+    return SGIsMarkedCover(onCard) ? nil : onCard;
 }
 
 static BOOL hasTrack(void) {

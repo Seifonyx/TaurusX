@@ -13,7 +13,9 @@
 //     again after Spotify adds a view, not put in itself, and gone when there is no cover
 //   7 the next song has no cover of the mod's: its overlay goes, the marked cover leaves its image view, the
 //     placeholder it hid shows again, and a picture of Spotify's beside it is left as it was
-// The log ends with "coverplaceholder checks: n of 7 right -- PASS".
+//   8 the now playing bar as the phone had it: the cover on the artwork only, never the play button's pictures or the
+//     progress bar's; one an older build left on the play button taken off; gone for the next song without one
+// The log ends with "coverplaceholder checks: n of 8 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -191,6 +193,71 @@ static UIImage *picture(UIColor *color) {
     if (!overlayGone || !cleared) failures++;
     NSLog(@"[harness] check 7 the next song without a cover: overlay gone %d, cover out %d, placeholder back %.0f, Spotify's picture kept %d -- %@",
           overlayGone, artImage.image == nil, artPlaceholder.alpha, button.image == spotify, overlayGone && cleared ? @"ok" : @"WRONG");
+
+    // 8 The now playing bar as the phone's screen dump had it (30 November, 21:54): the artwork in Encore's image view
+    // inside the ImageDataElementInput element, the play button (SPTNowPlayingPlayButton) with its 73 pt glow ring
+    // picture and its 44 pt button picture, and the progress bar's 356x7 tracks.
+    Class dataElement = objc_allocateClassPair(UIView.class,
+        "_TtGC13Element_UIKit11ElementViewV22NowPlaying_ElementsAPI21ImageDataElementInputP_P__", 0);
+    objc_registerClassPair(dataElement);
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(8, 700, 374, 64)];
+    bar.accessibilityIdentifier = @"now-playing-bar-content";
+    UIView *barArtBox = [[UIView alloc] initWithFrame:CGRectMake(8, 8, 48, 48)];
+    barArtBox.layer.cornerRadius = 24;
+    UIView *barElement = [[dataElement alloc] initWithFrame:barArtBox.bounds];
+    UIView *barEncore = [[sg_encore alloc] initWithFrame:barArtBox.bounds];
+    barEncore.accessibilityIdentifier = @"Encore.ImageView";
+    UIImageView *barArt = [[UIImageView alloc] initWithFrame:barEncore.bounds];
+    UIView *barPlaceholder = [[sg_placeholder alloc] initWithFrame:barEncore.bounds];
+    [barEncore addSubview:barArt];
+    [barEncore addSubview:barPlaceholder];
+    [barElement addSubview:barEncore];
+    [barArtBox addSubview:barElement];
+    [bar addSubview:barArtBox];
+    UIView *play = [[UIView alloc] initWithFrame:CGRectMake(266, 10, 44, 44)];
+    play.accessibilityIdentifier = @"SPTNowPlayingPlayButton";
+    play.layer.cornerRadius = 22;
+    UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(-14.67, -14.67, 73.33, 73.33)];
+    UIImageView *ringImage = [[UIImageView alloc] initWithFrame:ring.bounds];
+    UIImage *ringPicture = picture(UIColor.blueColor), *buttonPicture = picture(UIColor.whiteColor);
+    ringImage.image = ringPicture;
+    [ring addSubview:ringImage];
+    UIImageView *buttonImage = [[UIImageView alloc] initWithFrame:play.bounds];
+    buttonImage.layer.cornerRadius = 22;
+    buttonImage.image = buttonPicture;
+    [play addSubview:ring];
+    [play addSubview:buttonImage];
+    [bar addSubview:play];
+    UIView *slider = [[UIView alloc] initWithFrame:CGRectMake(8, 57, 358, 7)];
+    slider.accessibilityIdentifier = @"SPTNowPlayingSliderV2";
+    UIImageView *track = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 356, 7)];
+    [slider addSubview:track];
+    [bar addSubview:slider];
+    [root addSubview:bar];
+
+    // a Death Metal: the cover on the artwork, nowhere else
+    NSUInteger removedA = 0;
+    NSUInteger shownA = SGShowCoverInBar(bar, cover, &removedA);
+    BOOL artShows = SGIsMarkedCover(barArt.image) && barArt.subviews.count == 1 && barPlaceholder.alpha == 0;
+    BOOL buttonsKept = ringImage.image == ringPicture && buttonImage.image == buttonPicture && ringImage.subviews.count == 0
+        && buttonImage.subviews.count == 0 && track.subviews.count == 0 && track.image == nil;
+    // b what an older build left: the cover on the play button's pictures; the next restyle takes it off them
+    ringImage.image = SGMarkedCover(cover);
+    SGOverlayCover(buttonImage, cover);
+    NSUInteger removedB = 0;
+    SGShowCoverInBar(bar, cover, &removedB);
+    BOOL staleOff = removedB == 2 && buttonImage.subviews.count == 0 && !SGIsMarkedCover(ringImage.image) && SGIsMarkedCover(barArt.image);
+    // c the next song has none, and the bar is restyled from another view than before: it comes off all the same
+    NSUInteger removedC = 0;
+    SGShowCoverInBar(play, nil, &removedC);
+    BOOL nextClear = barArt.subviews.count == 0 && barArt.image == nil && barPlaceholder.alpha == 1 && buttonImage.image == buttonPicture
+        && removedC >= 1;
+    checks++;
+    BOOL barRight = shownA == 1 && artShows && buttonsKept && staleOff && nextClear;
+    if (!barRight) failures++;
+    NSLog(@"[harness] check 8 the bar: cover on %lu picture(s) (1), artwork shows it %d, play button and progress bar kept %d, "
+          @"left-over cover off the play button %d (%lu taken off), next song without one clear %d -- %@",
+          (unsigned long)shownA, artShows, buttonsKept, staleOff, (unsigned long)removedB, nextClear, barRight ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

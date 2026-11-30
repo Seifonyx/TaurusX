@@ -77,6 +77,10 @@ UIImage *SGLocalFileCoverForRowTitle(NSString *title);
 // up to `root`, and the views named as placeholders under `root` hidden. For covers in views other than Encore's
 // (the player's ElementView of ImageDataElementInput since 9.1.9x), whose placeholder is not known by class.
 void SGShowMarkedCover(UIImageView *image, UIView *root);
+// The now playing bar's cover: put on the artwork's own picture in `root` only (never the play button's or the progress
+// bar's); with no cover, taken off every picture it was put on. Returns how many pictures show it; `removed` is set to
+// how many it came off. Main thread.
+NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed);
 NSString *SGLocalFileCoverInURL(NSString *url);
 // Posted on the main thread after an edit is stored or forgotten, object the URI.
 extern NSNotificationName const SGLocalFileEditsDidChangeNotification;

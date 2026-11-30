@@ -134,6 +134,86 @@ void SGShowMarkedCover(UIImageView *image, UIView *root) {
     }
 }
 
+// The artwork's own picture in the now playing bar: a square UIImageView in Encore's image view (the bar's
+// ImageDataElementInput element), never one of the play button's or the progress bar's. Taking every picture 36-500
+// wide, the cover went on the play button's ring and image and the progress bar's two tracks, and stayed on the play
+// button after the song changed to one without a cover (the screen dump of 30 November, 21:54).
+static BOOL isBarArtwork(UIImageView *image, UIView *root) {
+    CGSize size = image.bounds.size;
+    if (size.width < 36 || size.width > 500 || fabs(size.width - size.height) >= 1) return NO;
+    BOOL inArtwork = NO;
+    for (UIView *view = image.superview; view && view != root.superview; view = view.superview) {
+        NSString *identifier = view.accessibilityIdentifier;
+        if ([identifier containsString:@"PlayButton"] || [identifier containsString:@"Slider"] || [identifier containsString:@"duration"]) return NO;
+        NSString *name = NSStringFromClass(view.class);
+        if ([identifier isEqualToString:@"Encore.ImageView"] || [name containsString:@"Encore9ImageView"]
+            || [name containsString:@"ImageDataElementInput"]) inArtwork = YES;
+        if (view == root) break;
+    }
+    return inArtwork;
+}
+
+// Every picture the bar's cover was put on, so that it all comes off whatever view the bar is restyled from next.
+static NSHashTable<UIImageView *> *barCovered(void) {
+    static NSHashTable *covered;
+    if (!covered) covered = [NSHashTable weakObjectsHashTable];
+    return covered;
+}
+
+static void uncover(UIImageView *image, BOOL placeholderBack) {
+    SGOverlayCover(image, nil);
+    if (SGIsMarkedCover(image.image)) image.image = nil;
+    // The artwork's: the placeholder the cover hid beside it shows again. (Not for a play button's picture, whose
+    // surroundings hold the artwork as well.)
+    if (placeholderBack) SGUnshowMarkedCovers(image.superview.superview ?: image);
+}
+
+NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed) {
+    NSUInteger shown = 0, gone = 0;
+    if (!root) return 0;
+    if (!cover) {
+        for (UIImageView *image in barCovered().allObjects) {
+            uncover(image, YES);
+            gone++;
+        }
+        [barCovered() removeAllObjects];
+        SGUnshowMarkedCovers(root);
+        if (removed) *removed = gone;
+        return 0;
+    }
+    UIImage *marked = SGIsMarkedCover(cover) ? cover : SGMarkedCover(cover);
+    NSMutableArray<UIImageView *> *images = [NSMutableArray array];
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+    while (queue.count) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if ([view isKindOfClass:SGCoverOverlay.class]) continue;
+        if ([view isKindOfClass:UIImageView.class]) [images addObject:(UIImageView *)view];
+        [queue addObjectsFromArray:view.subviews];
+    }
+    for (UIImageView *image in images) {
+        if (!isBarArtwork(image, root)) {
+            // One the cover was put on before (by an older build, or before the bar was laid out again): Spotify's own
+            // picture shows there again.
+            if (objc_getAssociatedObject(image, &kOverlayKey) || SGIsMarkedCover(image.image)) {
+                uncover(image, NO);
+                [barCovered() removeObject:image];
+                gone++;
+            }
+            continue;
+        }
+        if (image.image != marked) image.image = marked;
+        image.contentMode = UIViewContentModeScaleAspectFill;
+        image.clipsToBounds = YES;
+        SGShowMarkedCover(image, image.superview.superview);
+        SGOverlayCover(image, marked);
+        [barCovered() addObject:image];
+        shown++;
+    }
+    if (removed) *removed = gone;
+    return shown;
+}
+
 %hook _TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView
 - (void)layoutSubviews {
     %orig;
