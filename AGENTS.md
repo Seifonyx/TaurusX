@@ -88,6 +88,16 @@ Nothing reaches the app untested. For every change, feature or fix:
    (`gh release view v<version>`). The app updates itself from it. Anything else pushed to `taurus-060`
    is tested again before it is built.
 
+### Small changes: release, then test
+
+The owner asked (2026-11-30) that small fixes and updates that are not significant or risky be released
+first and tested after. For those: commit with `version.txt` bumped and `[quick]` in the message, push it to
+`taurus-060` (the `test` job skips itself there, so it builds and publishes at once) and to a `test/<name>`
+branch at the same time, where the harnesses run as usual. Read that run; if a harness fails, fix it and
+release the fix the same way. The harness for the change is still written. Not for anything that can stop
+Spotify loading or lose data: the updater, signing, the relaunch, hooks on UIKit base classes, deleting or
+moving files -- those go test, pass, release.
+
 The `build` job waits on `test`, so a failing harness blocks the release. A harness is only a model of
 Spotify's views: when a device report disagrees with a passing test, change the mock to match the
 device first, see the test fail, then fix.

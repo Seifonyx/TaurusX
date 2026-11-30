@@ -20,6 +20,10 @@ jobs:
   #
   # A commit that already passed in an earlier run (the usual release: the test/<name> branch's last commit,
   # fast-forwarded onto taurus-060) is not tested twice; any other commit is.
+  #
+  # A small, low-risk change can be released first: "[quick]" in its message on taurus-060 skips the tests here, so
+  # it builds and publishes at once, and the same commit pushed to a test/<name> branch is tested there meanwhile
+  # (AGENTS.md, "Small changes: release, then test").
   tested:
     runs-on: ubuntu-latest
     permissions:
@@ -37,7 +41,9 @@ jobs:
 
   test:
     needs: tested
-    if: needs.tested.outputs.already != 'true'
+    if: >-
+      needs.tested.outputs.already != 'true'
+      && !(github.ref == 'refs/heads/taurus-060' && contains(github.event.head_commit.message, '[quick]'))
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
