@@ -13,6 +13,13 @@ env:
 permissions:
   contents: write
 
+# GitHub gives this repository one Mac at a time, so a run on a test branch that a newer commit has replaced is cancelled
+# rather than left holding the Mac. Never on taurus-060 or main: every run there has a group of its own, so a push never
+# cancels a run that is publishing.
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/heads/test/') && format('test-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/test/') }}
+
 jobs:
   # One job on one Mac: the tests and the build together (harness/ci.sh). Waiting for a Mac runner was most of a run's
   # time, and two jobs waited twice. The build runs in the background while the harnesses do; nothing is released
@@ -153,7 +160,7 @@ jobs:
           v=$(tr -d '\r\n ' < version.txt)
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
           cp tweak/.theos/obj/spotifyglass.dylib taurus-fixes/.theos/obj/TaurusFixes.dylib .
-          # No concurrency group on this workflow, on purpose: a push never cancels a run that is publishing (a queued
+          # No shared concurrency group on taurus-060, on purpose: a push never cancels a run that is publishing (a queued
           # group would drop a waiting run for a newer one). Two runs of one version can then publish at once; the one
           # that finds the release made by the other in the meantime is done, not failed.
           if ! gh release create "v$v" spotifyglass.dylib TaurusX.dylib spotifyglass-placeholder.dylib TaurusFixes.dylib --target "$GITHUB_SHA" \
