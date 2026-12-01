@@ -290,6 +290,43 @@ static void restyleCardContent(UIView *card) {
 }
 
 
+#pragma mark - the title's one-frame jump
+
+// The bar's title is a cell of a sideways list (NowPlaying_BarImpl.InformationCollectionView, a cell per song). At a
+// change of song Spotify fills a cell and lets it be drawn once before laying it out: its title block, an
+// ElementView 166x20 in a 174x44 view, was drawn at -83,-10 (centred on the cell's corner), two or three times after
+// every change (the phone's frame log, 1 December). After the list and its cells lay out, the cells are laid out at
+// once, and a block still centred on its superview's corner is put in the middle of it, where its layout puts it.
+static void settleTitleCell(UIView *cell) {
+    [cell layoutIfNeeded];
+    SGForEachView(cell, ^(UIView *view) {
+        UIView *holder = view.superview;
+        CGRect frame = view.frame;
+        if (!holder || view == cell || frame.size.width < 40 || holder.bounds.size.width <= frame.size.width) return;
+        if (fabs(frame.origin.x + frame.size.width / 2) > 0.5 || fabs(frame.origin.y + frame.size.height / 2) > 0.5) return;
+        view.center = CGPointMake(CGRectGetMidX(holder.bounds), CGRectGetMidY(holder.bounds));
+        static NSUInteger logged;
+        if (logged++ < 6) SGLog(@"now playing bar: the title block %@ %.0fx%.0f was centred on its holder's corner; put in its middle",
+                                NSStringFromClass(view.class).length > 40 ? [NSStringFromClass(view.class) substringToIndex:40] : NSStringFromClass(view.class),
+                                frame.size.width, frame.size.height);
+    });
+}
+
+%group SGRBarTitleList
+%hook SGRBarTitleListClass
+- (void)layoutSubviews {
+    %orig;
+    for (UICollectionViewCell *cell in ((UICollectionView *)self).visibleCells) settleTitleCell(cell);
+}
+%end
+%hook SGRBarTitleCellClass
+- (void)layoutSubviews {
+    %orig;
+    settleTitleCell((UIView *)self);
+}
+%end
+%end
+
 #pragma mark - docked beside the tab bar's buttons
 
 // Minimized, the card does not shrink into the row: scaled to fit it, its text and cover came out too small to read
@@ -682,6 +719,10 @@ static void styleNowPlayingBar(UIViewController *container) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    Class titleList = NSClassFromString(@"NowPlaying_BarImpl.InformationCollectionView");
+    Class titleCell = NSClassFromString(@"NowPlaying_BarImpl.InformationCellV2");
+    if (titleList && titleCell) %init(SGRBarTitleList, SGRBarTitleListClass = titleList, SGRBarTitleCellClass = titleCell);
+    else SGLog(@"now playing bar: the title list's classes are missing (%d, %d)", titleList != nil, titleCell != nil);
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification
                                                        object:nil
                                                        queue:NSOperationQueue.mainQueue

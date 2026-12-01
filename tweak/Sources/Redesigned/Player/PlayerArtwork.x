@@ -603,6 +603,19 @@ static SPTPlayerTrack *songOfTilt(UIView *tilt) {
         NSInteger index = item - kFirstCell;
         return index >= 0 && index < (NSInteger)sg_listQueue.count ? sg_listQueue[index] : nil;
     }
+    if (!sg_anchorURI) {
+        // No anchor yet (the player just opened, the map forgotten): the cell nearest the middle of the screen is taken
+        // for the playing song until the list comes to rest, the others for none.
+        UIView *nearest = nil;
+        CGFloat best = CGFLOAT_MAX;
+        for (UIView *other in sg_tilts.allObjects) {
+            if (!other.window) continue;
+            CGRect f = [other convertRect:other.bounds toView:nil];
+            CGFloat distance = fabs(CGRectGetMidX(f) - CGRectGetMidX(other.window.bounds));
+            if (distance < best) { best = distance; nearest = other; }
+        }
+        return nearest == tilt && best < tilt.bounds.size.width / 2 ? SGPlayerState().track : nil;
+    }
     return sg_cellSongs[@(item)];
 }
 
@@ -800,6 +813,17 @@ static void enforceEveryTilt(void) {
         }
         _trackURI = [uri copy];
         sg_songChangedAt = CACurrentMediaTime();
+        // The player closed: its list is loaded again for the new song before it opens, so the cells' songs from before
+        // are forgotten. Kept, the cell in the middle was taken for the last song for most of a second after opening (the
+        // phone's frame log, 1 December: 'U could tëll' on Myself's cell for 600 ms).
+        BOOL playerShown = NO;
+        for (UIView *tilt in sg_tilts.allObjects) playerShown = playerShown || tilt.window != nil;
+        if (!playerShown) {
+            sg_cellSongs = nil;
+            sg_anchorItem = NSNotFound;
+            sg_anchorURI = nil;
+            sg_candidateURI = nil;
+        }
         NSUInteger generation = ++_trackGeneration;
         enforceEveryTilt();
         // The list settles on the new song's cell a moment after the state says it plays.
