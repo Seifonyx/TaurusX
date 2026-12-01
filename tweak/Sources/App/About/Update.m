@@ -12,6 +12,7 @@ static NSString *const kGitHubURL = @"https://api.github.com/repos/Seifonyx/Taur
 NSString *const SGUpdateCheckedNotification = @"spotifyglass.update.checked.notification";
 
 static NSString *const kLatestRelease = @"spotifyglass.update.taurus.latest";
+NSString *const SGKeyUpdateTestBuilds = @"spotifyglass.update.testBuilds";
 
 static BOOL sg_running;
 
@@ -57,15 +58,18 @@ NSString *SGUpdateVersion(void) {
 
 #pragma mark - the check
 
-// Ignore drafts and pre-releases; compare stable tags rather than trusting API ordering.
+// Ignore drafts and pre-releases (every build is published as a pre-release, a test build, until it is confirmed on a
+// device and made a release; with Test builds on, those are found too); compare stable tags rather than trusting API
+// ordering.
 static NSDictionary *latestReleaseFrom(NSData *data) {
+    BOOL testBuilds = [NSUserDefaults.standardUserDefaults boolForKey:SGKeyUpdateTestBuilds];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
     if (![json isKindOfClass:NSArray.class]) return nil;
     NSDictionary *latest = nil;
     for (id item in (NSArray *)json) {
         if (![item isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *release = item;
-        if ([release[@"draft"] boolValue] || [release[@"prerelease"] boolValue]) continue;
+        if ([release[@"draft"] boolValue] || ([release[@"prerelease"] boolValue] && !testBuilds)) continue;
         NSString *tag = stringOr(release[@"tag_name"], nil);
         if (!tag.length) continue;
         NSString *version = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;

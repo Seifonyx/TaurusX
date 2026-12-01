@@ -108,6 +108,10 @@ UIViewController *SGAboutPage(void) {
             withSymbol(SGActionRow(@"Welcome tour", nil, ^{ SGShowOnboarding(); }), @"map"),
         ]),
         SGSection(nil, @[
+            withSymbol(SGHideRow(@"Test builds", @"Also install builds still being tested, before they are released to everyone",
+                                 SGKeyUpdateTestBuilds), @"testtube.2"),
+        ]),
+        SGSection(nil, @[
             withSymbol(SGActionRow(@"Export settings", nil, ^{ SGExportSettings(); }), @"square.and.arrow.up"),
             withSymbol(SGActionRow(@"Import settings", nil, ^{ SGImportSettings(); }), @"square.and.arrow.down"),
         ]),

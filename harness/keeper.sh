@@ -138,7 +138,12 @@ process() { # sha branch
         perl -MPOSIX -pe '$| = 1; print strftime("%H:%M:%S ", gmtime)' > "$log"
     st=$(cat "$RUNNER_TEMP/keeper-status" 2>/dev/null || echo 1)
     if [ $st -eq 0 ] && [ $kind = release ]; then
-        { sh "$TOOLS/package.sh" && sh "$TOOLS/publish.sh" "$sha"; } >> "$log" 2>&1 || st=1
+        # The commit's own scripts where it has them (how it is published is the commit's: from 0.60.6.38 a pre-release),
+        # the keeper's copies otherwise.
+        pack="$TOOLS/package.sh"; pub="$TOOLS/publish.sh"
+        [ -f harness/package.sh ] && pack=harness/package.sh
+        [ -f harness/publish.sh ] && pub=harness/publish.sh
+        { sh "$pack" && sh "$pub" "$sha"; } >> "$log" 2>&1 || st=1
     fi
     cat "$log"
     echo "::endgroup::"

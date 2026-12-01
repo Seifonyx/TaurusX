@@ -2,6 +2,9 @@
 #import <UIKit/UIKit.h>
 #import "Settings/SGModPage.h"
 
+// On: the update check also finds pre-releases, the test builds every push publishes before a build is confirmed
+// on a device and released to everyone. Off by default; for the developer's own phone.
+extern NSString *const SGKeyUpdateTestBuilds;
 extern NSString *const SGUpdateCheckedNotification;   // on the main thread, after a check ends either way
 
 // The latest stable GitHub release.
