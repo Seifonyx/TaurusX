@@ -307,8 +307,24 @@ static BOOL cornerCentre(UIView *view, CGPoint centre) {
     return holder && size.width >= 40 && holder.bounds.size.width > size.width && fabs(centre.x) < 1 && fabs(centre.y) < 1;
 }
 
+// Where Spotify's own layout puts the block in a holder of a size, learnt from the centres it sets that are not on the
+// corner: the middle was 4 points left of it (0.60.6.48's frame log: the title at 60,11 for a frame, then 64,12).
+static NSMutableDictionary<NSString *, NSValue *> *sg_titleBlockPlaces;
+
+static NSString *placeKey(UIView *view, CGSize holder) {
+    return [NSString stringWithFormat:@"%.0fx%.0f in %.0fx%.0f", view.bounds.size.width, view.bounds.size.height, holder.width, holder.height];
+}
+
+static void learnTitleBlockPlace(UIView *view, CGPoint centre) {
+    UIView *holder = view.superview;
+    if (!holder || view.bounds.size.width < 40) return;
+    if (!sg_titleBlockPlaces) sg_titleBlockPlaces = [NSMutableDictionary dictionary];
+    sg_titleBlockPlaces[placeKey(view, holder.bounds.size)] = [NSValue valueWithCGPoint:centre];
+}
+
 static CGPoint holderMiddle(UIView *view) {
-    return CGPointMake(CGRectGetMidX(view.superview.bounds), CGRectGetMidY(view.superview.bounds));
+    NSValue *learnt = sg_titleBlockPlaces[placeKey(view, view.superview.bounds.size)];
+    return learnt ? learnt.CGPointValue : CGPointMake(CGRectGetMidX(view.superview.bounds), CGRectGetMidY(view.superview.bounds));
 }
 
 static void noteTitleBlockMoved(UIView *view) {
@@ -324,6 +340,8 @@ static void noteTitleBlockMoved(UIView *view) {
     if (cornerCentre(view, centre)) {
         noteTitleBlockMoved(view);
         centre = holderMiddle(view);
+    } else {
+        learnTitleBlockPlace(view, centre);
     }
     %orig(centre);
 }
@@ -332,10 +350,13 @@ static void noteTitleBlockMoved(UIView *view) {
     CGPoint centre = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
     if (view.superview && frame.size.width >= 40 && view.superview.bounds.size.width > frame.size.width && fabs(centre.x) < 1 && fabs(centre.y) < 1) {
         noteTitleBlockMoved(view);
-        CGPoint middle = CGPointMake(CGRectGetMidX(view.superview.bounds), CGRectGetMidY(view.superview.bounds));
+        CGPoint middle = holderMiddle(view);
         frame.origin = CGPointMake(middle.x - frame.size.width / 2, middle.y - frame.size.height / 2);
+        %orig(frame);
+        return;
     }
     %orig(frame);
+    learnTitleBlockPlace(view, view.center);
 }
 - (void)didMoveToSuperview {
     %orig;
