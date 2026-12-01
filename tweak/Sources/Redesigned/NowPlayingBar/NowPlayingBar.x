@@ -744,6 +744,20 @@ NSString *SGRNowPlayingBarNow(void) {
         NSString *text = label.text.length > 28 ? [label.text substringToIndex:28] : label.text;
         CGRect f = [label convertRect:label.bounds toView:card];
         [texts addObject:[NSString stringWithFormat:@"\"%@\"@%.0f,%.0f", text, f.origin.x, f.origin.y]];
+        // Off its place (the one-frame flicker, 1 December: the title at -27,0 for a frame after each change of song):
+        // the views above it to the card, each with its frame in its own superview, to tell which one moved.
+        if (f.origin.x < 0 || f.origin.y < 2) {
+            NSMutableArray<NSString *> *chain = [NSMutableArray array];
+            for (UIView *v = label; v && v != card && chain.count < 8; v = v.superview) {
+                NSString *name = NSStringFromClass(v.class);
+                if (name.length > 28) name = [name substringFromIndex:name.length - 28];
+                [chain addObject:[NSString stringWithFormat:@"%@(%.0f,%.0f %.0fx%.0f%@)", name, v.frame.origin.x, v.frame.origin.y,
+                                  v.frame.size.width, v.frame.size.height,
+                                  CGAffineTransformIsIdentity(v.transform) ? @"" : [NSString stringWithFormat:@" t%.2f,%.2f,%.0f,%.0f", v.transform.a,
+                                                                                     v.transform.d, v.transform.tx, v.transform.ty]]];
+            }
+            [texts addObject:[@"[chain " stringByAppendingString:[[chain componentsJoinedByString:@" < "] stringByAppendingString:@"]"]]];
+        }
     }
     NSString *art = modCover ? @"mod cover"
         : (picture.image && frameShown(picture) ? (SGIsMarkedCover(picture.image) ? @"mod picture" : @"spotify picture") : @"placeholder");
