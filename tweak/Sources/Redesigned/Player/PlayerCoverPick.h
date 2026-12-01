@@ -22,6 +22,7 @@ NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anc
 // cells `before` knew are kept, unless `before` disagrees with the queue about a cell (another queue): the player's queue
 // lists no songs before this one, so a swipe back needs the songs the cells had at earlier rests, and those rests can
 // be several cells away (a quick swipe on through songs rests on each for less than the half second that counts).
-// `keyOf` names a song (the same song comes as different objects). Only cells within `kept` of `item`.
+// `keyOf` names a song (the same song comes as different objects). Only cells within `kept` of `item`
+// (NSIntegerMax for all).
 NSDictionary<NSNumber *, id> *SGRCoverCellSongs(NSDictionary<NSNumber *, id> *before, NSInteger item, NSArray *queue,
                                                 NSInteger current, NSInteger kept, NSString *(^keyOf)(id song));

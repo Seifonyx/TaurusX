@@ -392,7 +392,9 @@ static NSMutableDictionary<NSNumber *, SPTPlayerTrack *> *sg_cellSongs;
 static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
 static NSString *sg_anchorURI, *sg_candidateURI;
 static CFTimeInterval sg_candidateSince;
-static const NSInteger kCellsKept = 8;
+// No limit: a cell and a song each, cheap to keep; another queue clears them (SGRCoverCellSongs). Kept to 8 cells, a
+// swipe back after skipping 9 or more songs on found no song for the cells coming in.
+static const NSInteger kCellsKept = NSIntegerMax;
 
 static void mapCells(NSInteger item, NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
     sg_cellSongs = [SGRCoverCellSongs(sg_cellSongs, item, queue, current, kCellsKept, ^NSString *(id song) {

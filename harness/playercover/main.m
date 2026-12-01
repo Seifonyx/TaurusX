@@ -14,7 +14,8 @@
 //   8 the songs of the cells as the phone has them (numbered from 5000, no songs before the playing one in the queue):
 //     after a quick swipe three cells on, the cells before keep their songs, so a swipe back shows their covers on the
 //     way; another queue (cell 5000 another song) forgets the old
-// The log ends with "playercover checks: n of 8 right -- PASS".
+//   9 12 songs skipped on and back: Death Metal's cell is still known (every cell kept; the old limit of 8 lost it)
+// The log ends with "playercover checks: n of 9 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Redesigned/Player/PlayerCoverPick.h"
@@ -192,6 +193,17 @@ static Class sg_cellClass;
     if (!right) failures++;
     NSLog(@"[harness] check 8 the cells' songs: at rest on Death Metal %d, three cells on the cells before still known %d, "
           @"another queue forgets the old %d -- %@", first, back, dropped, right ? @"ok" : @"WRONG");
+
+    // 9 Death Metal, then 12 songs skipped on and at rest there, then back: Death Metal's cell is still known, as the
+    // player keeps every cell (NSIntegerMax); kept to 8 it was not.
+    NSDictionary *start = SGRCoverCellSongs(nil, 5000, @[@"Death Metal", @"Deep End", @"Eldia's Saviour"], 0, NSIntegerMax, name);
+    NSDictionary *far = SGRCoverCellSongs(start, 5012, @[@"Song 13", @"Song 14"], 0, NSIntegerMax, name);
+    NSDictionary *farOld = SGRCoverCellSongs(start, 5012, @[@"Song 13", @"Song 14"], 0, 8, name);
+    right = [far[@5000] isEqual:@"Death Metal"] && [far[@5012] isEqual:@"Song 13"] && !farOld[@5000];
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check 9 12 songs on and back: Death Metal's cell known %d (with the old limit of 8: %d) -- %@",
+          [far[@5000] isEqual:@"Death Metal"], farOld[@5000] != nil, right ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] playercover checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
