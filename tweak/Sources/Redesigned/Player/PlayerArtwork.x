@@ -599,10 +599,9 @@ static void listLoaded(NSString *how) {
 static SPTPlayerTrack *songOfTilt(UIView *tilt) {
     NSInteger item = SGRCoverTiltItem(tilt, coverCellClass());
     if (item == NSNotFound) return nil;
-    if (sg_listQueue && !sg_listNumberingWrong) {
-        NSInteger index = item - kFirstCell;
-        return index >= 0 && index < (NSInteger)sg_listQueue.count ? sg_listQueue[index] : nil;
-    }
+    // Not the queue the list was loaded with (0.60.6.36): Spotify loads it that way only at first, so that queue stayed
+    // the one from launch and went before the map (the phone's frame log, 1 December 19:51: the middle cell taken for
+    // the song two before for 0.85 s after opening the player). The map, checked against each rest, is used alone.
     if (!sg_anchorURI) {
         // No anchor yet (the player just opened, the map forgotten): the cell nearest the middle of the screen is taken
         // for the playing song until the list comes to rest, the others for none.

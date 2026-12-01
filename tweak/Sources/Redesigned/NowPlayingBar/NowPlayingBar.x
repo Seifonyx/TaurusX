@@ -345,6 +345,16 @@ static void noteTitleBlockMoved(UIView *view) {
         view.center = holderMiddle(view);
     }
 }
+// A new block is made at 0,0 and given its size after: centred on the corner without a centre being set (0.60.6.47
+// still let one frame a change of song through).
+- (void)setBounds:(CGRect)bounds {
+    %orig;
+    UIView *view = (UIView *)self;
+    if (cornerCentre(view, view.center)) {
+        noteTitleBlockMoved(view);
+        view.center = holderMiddle(view);
+    }
+}
 %end
 %end
 
