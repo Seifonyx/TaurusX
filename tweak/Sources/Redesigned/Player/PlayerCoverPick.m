@@ -57,3 +57,17 @@ NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anc
     NSInteger index = anchorIndex + (item - anchorItem);
     return index >= 0 && index < count ? index : NSNotFound;
 }
+
+NSDictionary<NSNumber *, id> *SGRCoverCellSongs(NSDictionary<NSNumber *, id> *before, NSInteger item, NSArray *queue,
+                                                NSInteger current, BOOL keepBefore, NSInteger kept) {
+    NSMutableDictionary<NSNumber *, id> *map = [NSMutableDictionary dictionary];
+    if (keepBefore) {
+        for (NSNumber *cell in before)
+            if (cell.integerValue < item && item - cell.integerValue <= kept) map[cell] = before[cell];
+    }
+    for (NSInteger i = 0; i < (NSInteger)queue.count; i++) {
+        NSInteger cell = item + (i - current);
+        if (labs(cell - item) <= kept) map[@(cell)] = queue[i];
+    }
+    return map;
+}

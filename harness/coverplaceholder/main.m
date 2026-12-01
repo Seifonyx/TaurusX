@@ -15,7 +15,9 @@
 //     placeholder it hid shows again, and a picture of Spotify's beside it is left as it was
 //   8 the now playing bar as the phone had it: the cover on the artwork only, never the play button's pictures or the
 //     progress bar's; one an older build left on the play button taken off; gone for the next song without one
-// The log ends with "coverplaceholder checks: n of 8 right -- PASS".
+//   9 Spotify hides the bar's picture (alpha 0) and adds its placeholder after the cover went on: the cover is over
+//     Encore's image view, not inside the hidden picture, and stays on top
+// The log ends with "coverplaceholder checks: n of 9 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -28,6 +30,13 @@ __attribute__((constructor(101))) static void makeStandIns(void) {
     objc_registerClassPair(sg_encore);
     sg_placeholder = objc_allocateClassPair(UIView.class, "_TtC10EncoreKit15PlaceholderView", 0);
     objc_registerClassPair(sg_placeholder);
+}
+
+// The mod's cover overlay (SGCoverOverlay) directly in `view`, if any.
+static UIView *overlayOn(UIView *view) {
+    for (UIView *sub in view.subviews)
+        if ([NSStringFromClass(sub.class) isEqualToString:@"SGCoverOverlay"]) return sub;
+    return nil;
 }
 
 static UIImage *picture(UIColor *color) {
@@ -238,7 +247,8 @@ static UIImage *picture(UIColor *color) {
     // a Death Metal: the cover on the artwork, nowhere else
     NSUInteger removedA = 0;
     NSUInteger shownA = SGShowCoverInBar(bar, cover, &removedA);
-    BOOL artShows = SGIsMarkedCover(barArt.image) && barArt.subviews.count == 1 && barPlaceholder.alpha == 0;
+    BOOL artShows = SGIsMarkedCover(barArt.image) && overlayOn(barEncore) == barEncore.subviews.lastObject && overlayOn(barEncore)
+        && !overlayOn(barArt) && barPlaceholder.alpha == 0;
     BOOL buttonsKept = ringImage.image == ringPicture && buttonImage.image == buttonPicture && ringImage.subviews.count == 0
         && buttonImage.subviews.count == 0 && track.subviews.count == 0 && track.image == nil;
     // b what an older build left: the cover on the play button's pictures; the next restyle takes it off them
@@ -250,7 +260,7 @@ static UIImage *picture(UIColor *color) {
     // c the next song has none, and the bar is restyled from another view than before: it comes off all the same
     NSUInteger removedC = 0;
     SGShowCoverInBar(play, nil, &removedC);
-    BOOL nextClear = barArt.subviews.count == 0 && barArt.image == nil && barPlaceholder.alpha == 1 && buttonImage.image == buttonPicture
+    BOOL nextClear = !overlayOn(barArt) && !overlayOn(barEncore) && barArt.image == nil && barPlaceholder.alpha == 1 && buttonImage.image == buttonPicture
         && removedC >= 1;
     checks++;
     BOOL barRight = shownA == 1 && artShows && buttonsKept && staleOff && nextClear;
@@ -258,6 +268,18 @@ static UIImage *picture(UIColor *color) {
     NSLog(@"[harness] check 8 the bar: cover on %lu picture(s) (1), artwork shows it %d, play button and progress bar kept %d, "
           @"left-over cover off the play button %d (%lu taken off), next song without one clear %d -- %@",
           (unsigned long)shownA, artShows, buttonsKept, staleOff, (unsigned long)removedB, nextClear, barRight ? @"ok" : @"WRONG");
+
+    // 9 Death Metal again; then Spotify, its own loading empty, hides the picture and adds its placeholder after.
+    SGShowCoverInBar(bar, cover, NULL);
+    barArt.alpha = 0;
+    UIView *latePlaceholder = [[sg_placeholder alloc] initWithFrame:barEncore.bounds];
+    [barEncore addSubview:latePlaceholder];
+    UIView *barOverlay = overlayOn(barEncore);
+    BOOL stillShown = barOverlay && barEncore.subviews.lastObject == barOverlay && barOverlay.alpha == 1 && !barOverlay.hidden;
+    checks++;
+    if (!stillShown) failures++;
+    NSLog(@"[harness] check 9 Spotify hides the picture and adds its placeholder: cover over Encore's image view %d, on top %d -- %@",
+          barOverlay != nil, barEncore.subviews.lastObject == barOverlay, stillShown ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] coverplaceholder checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

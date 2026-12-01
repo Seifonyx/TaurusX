@@ -16,3 +16,11 @@ NSInteger SGRCoverTiltItem(UIView *tilt, Class cellClass);
 // the queue's songs in order, so another cell is as far along the queue as it is from the anchor's. NSNotFound when that
 // is off either end of the queue (`count` songs), or there is no anchor.
 NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anchorIndex, NSInteger count);
+
+// Which song each cell shows, by item, made when the list comes to rest on `item` with the song at `current` of `queue`
+// playing: that cell is the playing song, the cells after and before it the queue's songs after and before it, and,
+// with `keepBefore` (the list moved one cell or none since `before` was made), the cells before it keep what `before`
+// had for them (the player's queue lists no songs before this one, so a swipe back needs it). Only cells within `kept`
+// of `item`.
+NSDictionary<NSNumber *, id> *SGRCoverCellSongs(NSDictionary<NSNumber *, id> *before, NSInteger item, NSArray *queue,
+                                                NSInteger current, BOOL keepBefore, NSInteger kept);

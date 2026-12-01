@@ -11,7 +11,10 @@
 //   6 stopped part way between two cells without a finger (Spotify's own scroll for the skip button): not at rest
 //   7 each cell's song counted from the one at rest: mid-swipe the cell sliding in is the next song of the queue, the
 //     one before is the song before, and a cell past the queue's end is none
-// The log ends with "playercover checks: n of 7 right -- PASS".
+//   8 the songs of the cells as the phone has them (numbered from 5000, no songs before the playing one in the queue):
+//     after a swipe on, the cell before keeps its song, so a swipe back shows its cover on the way; another queue
+//     forgets the old
+// The log ends with "playercover checks: n of 8 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Redesigned/Player/PlayerCoverPick.h"
@@ -172,6 +175,21 @@ static Class sg_cellClass;
     if (!right) failures++;
     NSLog(@"[harness] check 7 songs of the cells mid-swipe: %@; cell 0 is song %ld, cell 4 is %@ -- %@",
           [seen componentsJoinedByString:@", "], (long)before, pastEnd == NSNotFound ? @"none" : @"a song", right ? @"ok" : @"WRONG");
+
+    // 8 As on the phone (1 December): cells numbered from 5000, a queue with no songs before the playing one.
+    NSDictionary *map = SGRCoverCellSongs(nil, 5000, @[@"Death Metal", @"Deep End", @"Eldia's Saviour"], 0, NO, 4);
+    BOOL first = [map[@5000] isEqual:@"Death Metal"] && [map[@5001] isEqual:@"Deep End"] && !map[@4999];
+    // swiped on to Deep End: the cell before keeps Death Metal, so a swipe back shows its cover on the way
+    map = SGRCoverCellSongs(map, 5001, @[@"Deep End", @"Eldia's Saviour", @"I Know"], 0, YES, 4);
+    BOOL back = [map[@5000] isEqual:@"Death Metal"] && [map[@5001] isEqual:@"Deep End"] && [map[@5003] isEqual:@"I Know"];
+    // another queue, started again far off: nothing kept from the old one
+    NSDictionary *fresh = SGRCoverCellSongs(map, 4990, @[@"Breathe", @"Sorry Bout That"], 0, NO, 4);
+    BOOL dropped = !fresh[@5000] && [fresh[@4990] isEqual:@"Breathe"];
+    right = first && back && dropped;
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check 8 the cells' songs: at rest on Death Metal %d, after a swipe on the cell before is still Death Metal %d, "
+          @"another queue forgets the old %d -- %@", first, back, dropped, right ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] playercover checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

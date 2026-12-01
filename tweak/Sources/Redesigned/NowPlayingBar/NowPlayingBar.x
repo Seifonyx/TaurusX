@@ -231,23 +231,55 @@ static void restyleCardContent(UIView *card) {
         UILabel *artist = (UILabel *)SGRFindByIdentifier(card, @"now-playing-subtitle-label", &kNowPlayingBarArtistKey);
         if ([title isKindOfClass:UILabel.class] && titleText.length && ![title.text isEqualToString:titleText]) title.text = titleText;
         if ([artist isKindOfClass:UILabel.class] && artistText.length && ![artist.text isEqualToString:artistText]) artist.text = artistText;
-        // Some full cards have no identifiers. They still need the title line, never an artist as the title.
-        if (!title || !artist) {
+        // Some full cards have no identifiers. They still need the title line, never an artist as the title. Only a card
+        // with neither: Spotify's title and artist are views (Encore's MarqueeLabel) with labels inside, and taken by
+        // height whenever one of them was not found for a moment, the artist went into a label of the title's (a
+        // marquee keeps a second copy of its text on the same line), and the bar read "Death / Death" (1 December).
+        if ((title == nil) != (artist == nil)) {
+            static NSString *sg_loggedHalfTrack;
+            NSString *uri = SGURIString(track.URI) ?: @"";
+            if (![uri isEqualToString:sg_loggedHalfTrack ?: @""]) {
+                sg_loggedHalfTrack = [uri copy];
+                SGLog(@"now playing bar: \"%@\": Spotify's %@ view not found, the labels left as they are", titleText ?: @"",
+                      title ? @"artist" : @"title");
+            }
+        }
+        if (!title && !artist) {
             NSMutableArray<UILabel *> *labels = [NSMutableArray array];
             SGForEachView(card, ^(UIView *v) {
-                if ([v isKindOfClass:UILabel.class] && v.window && ((UILabel *)v).text.length) [labels addObject:(UILabel *)v];
+                if (![v isKindOfClass:UILabel.class] || !v.window || !((UILabel *)v).text.length) return;
+                for (UIView *u = v; u && u != card; u = u.superview)
+                    if (u.hidden || u.alpha < 0.01) return;
+                [labels addObject:(UILabel *)v];
             });
             [labels sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
                 CGRect af = [a convertRect:a.bounds toView:card];
                 CGRect bf = [b convertRect:b.bounds toView:card];
                 return af.origin.y < bf.origin.y ? NSOrderedAscending : (af.origin.y > bf.origin.y ? NSOrderedDescending : NSOrderedSame);
             }];
-            if ([title isKindOfClass:UILabel.class]) {
-                // Identified title handled above.
-            } else if (titleText.length && labels.count > 0) labels.firstObject.text = titleText;
-            if ([artist isKindOfClass:UILabel.class]) {
-                // Identified artist handled above.
-            } else if (artistText.length && labels.count > 1) labels[1].text = artistText;
+            // The lines, not the labels: every label on the first line is the title's, the next line down the artist's.
+            CGFloat firstY = labels.count ? [labels[0] convertRect:labels[0].bounds toView:card].origin.y : 0;
+            CGFloat secondY = CGFLOAT_MAX;
+            for (UILabel *label in labels) {
+                CGFloat y = [label convertRect:label.bounds toView:card].origin.y;
+                if (y > firstY + 8) { secondY = y; break; }
+            }
+            NSUInteger written = 0;
+            for (UILabel *label in labels) {
+                CGFloat y = [label convertRect:label.bounds toView:card].origin.y;
+                NSString *want = fabs(y - firstY) <= 8 ? titleText : (fabs(y - secondY) <= 8 ? artistText : nil);
+                if (want.length && ![label.text isEqualToString:want]) {
+                    label.text = want;
+                    written++;
+                }
+            }
+            static NSString *sg_loggedLabelsTrack;
+            NSString *uri = SGURIString(track.URI) ?: @"";
+            if (written && ![uri isEqualToString:sg_loggedLabelsTrack ?: @""]) {
+                sg_loggedLabelsTrack = [uri copy];
+                SGLog(@"now playing bar: no title or artist view of Spotify's; wrote %lu of %lu label(s) by line for \"%@\"",
+                      (unsigned long)written, (unsigned long)labels.count, titleText ?: @"");
+            }
         }
     }
     // On the artwork's own picture only (never the play button's or the progress bar's); a song with no cover of the

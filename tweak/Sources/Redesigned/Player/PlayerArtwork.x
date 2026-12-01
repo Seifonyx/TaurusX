@@ -381,27 +381,32 @@ static NSArray<SPTPlayerTrack *> *queueOf(SPTPlayerState *state, NSInteger *curr
     return queue;
 }
 
-// Where in the queue a song is, the nearest to `near` if it is there more than once.
-static NSInteger indexOfSong(NSArray<SPTPlayerTrack *> *queue, NSString *uri, NSInteger near) {
-    if (!uri.length) return NSNotFound;
-    NSInteger best = NSNotFound;
-    for (NSInteger i = 0; i < (NSInteger)queue.count; i++) {
-        if (![SGURIString(queue[i].URI) isEqualToString:uri]) continue;
-        if (best == NSNotFound || labs(i - near) < labs(best - near)) best = i;
-    }
-    return best;
-}
-
-// The anchor (PlayerCoverPick.h): the cell the list was seen at rest on, and the song playing then. Every other cell's
-// song is counted along the queue from it, so a cover of the mod's is on its own song's cell before a swipe brings it
-// in. The playing song and the cell at rest disagree for a moment at each change (the list comes to rest on the next
-// cell before the song changes after a swipe, and the song changes before the list moves for the skip button), so a new
-// pair counts only once it has held for half a second; the anchor before stays right meanwhile, its song still in the
-// queue. With no anchor, or one whose song left the queue, a pair counts at once.
+// Which song each cover cell shows, by the cell's item (Spotify numbers them from 5000 up and down). Made when the list
+// comes to rest (the anchor, PlayerCoverPick.h): the cell at rest is the playing song, the cells after it the queue's
+// next songs, and the cells before it keep the songs they had when the list last rested on them. The player's state
+// lists no songs before this one ("song 1 of 3 in the queue"), so without that a swipe back found no song for the
+// cell coming in, and its cover came only once the swipe ended (1 December). Between rests the map is left as it is:
+// it is right through a swipe and through Spotify's own scroll for the skip button, while the playing song and the
+// cell at rest disagree for a moment.
+static NSMutableDictionary<NSNumber *, SPTPlayerTrack *> *sg_cellSongs;
 static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
 static NSString *sg_anchorURI, *sg_candidateURI;
 static CFTimeInterval sg_candidateSince;
+static const NSInteger kCellsKept = 4;
 
+static void mapCells(NSInteger item, NSArray<SPTPlayerTrack *> *queue, NSInteger current, BOOL keepBefore) {
+    sg_cellSongs = [SGRCoverCellSongs(sg_cellSongs, item, queue, current, keepBefore, kCellsKept) mutableCopy];
+}
+
+static BOOL mapHasSong(NSString *uri) {
+    for (SPTPlayerTrack *song in sg_cellSongs.allValues)
+        if ([SGURIString(song.URI) isEqualToString:uri]) return YES;
+    return NO;
+}
+
+// The list at rest with the playing song: a new pair is taken at once when there is no map yet or its song is not in
+// the map (another queue, or the first look); a pair whose song the map has (the moment at a change when the list and
+// the song disagree) only once it has held for half a second.
 static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
     NSString *uri = current != NSNotFound ? SGURIString(queue[current].URI) : nil;
     BOOL moving = NO;
@@ -412,34 +417,38 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
         return;
     }
     if (item == sg_anchorItem && [uri isEqualToString:sg_anchorURI]) {
+        // The same rest: the songs after it again, in case the queue changed.
         sg_candidateURI = nil;
+        mapCells(item, queue, current, YES);
         return;
     }
-    BOOL usable = sg_anchorURI && indexOfSong(queue, sg_anchorURI, current) != NSNotFound;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (item != sg_candidateItem || ![uri isEqualToString:sg_candidateURI]) {
-        sg_candidateItem = item;
-        sg_candidateURI = [uri copy];
-        sg_candidateSince = now;
-        if (usable) {
+    if (sg_anchorURI && mapHasSong(uri)) {
+        CFTimeInterval now = CACurrentMediaTime();
+        if (item != sg_candidateItem || ![uri isEqualToString:sg_candidateURI]) {
+            sg_candidateItem = item;
+            sg_candidateURI = [uri copy];
+            sg_candidateSince = now;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ enforceEveryTilt(); });
             return;
         }
-    } else if (usable && now - sg_candidateSince < 0.5) {
-        return;
+        if (now - sg_candidateSince < 0.5) return;
     }
+    BOOL adjacent = sg_anchorItem != NSNotFound && labs(item - sg_anchorItem) <= 1;
     sg_anchorItem = item;
-    sg_anchorURI = sg_candidateURI;
+    sg_anchorURI = [uri copy];
     sg_candidateURI = nil;
-    SGLog(@"redesign player: covers counted from cell %ld, '%@' (song %ld of %lu in the queue)", (long)item,
-          queue[current].trackTitle ?: @"", (long)current + 1, (unsigned long)queue.count);
+    mapCells(item, queue, current, adjacent);
+    NSMutableArray<NSString *> *cells = [NSMutableArray array];
+    for (NSNumber *cell in [sg_cellSongs.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        [cells addObject:[NSString stringWithFormat:@"%@ '%@'", cell, sg_cellSongs[cell].trackTitle ?: @""]];
+    SGLog(@"redesign player: at rest on cell %ld, '%@'; cells %@", (long)item, queue[current].trackTitle ?: @"",
+          [cells componentsJoinedByString:@", "]);
 }
 
 // The song a cover cell shows; nil when it cannot be told.
-static SPTPlayerTrack *songOfTilt(UIView *tilt, NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
-    NSInteger anchor = indexOfSong(queue, sg_anchorURI, current);
-    NSInteger index = SGRCoverQueueIndex(SGRCoverTiltItem(tilt, coverCellClass()), sg_anchorItem, anchor, (NSInteger)queue.count);
-    return index == NSNotFound ? nil : queue[index];
+static SPTPlayerTrack *songOfTilt(UIView *tilt) {
+    NSInteger item = SGRCoverTiltItem(tilt, coverCellClass());
+    return item == NSNotFound ? nil : sg_cellSongs[@(item)];
 }
 
 // The player cover view a picture is in, nil for any other picture.
@@ -482,7 +491,7 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
     NSInteger current = NSNotFound;
     NSArray<SPTPlayerTrack *> *queue = queueOf(SGPlayerState(), &current);
     updateAnchor(queue, current);
-    SPTPlayerTrack *song = songOfTilt(tilt, queue, current);
+    SPTPlayerTrack *song = songOfTilt(tilt);
     UIImage *custom = song ? customCoverOf(song) : nil;
     if (!custom) {
         uncoverTilt(tilt);
@@ -491,7 +500,7 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
     if (objc_getAssociatedObject(tilt, &kShownCoverKey) != custom) {
         objc_setAssociatedObject(tilt, &kShownCoverKey, custom, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGLog(@"redesign player: '%@' has a cover of the mod's, on cover cell %ld%@", song.trackTitle ?: @"",
-              (long)SGRCoverTiltItem(tilt, coverCellClass()), song == queue[current] ? @" (playing)" : @"");
+              (long)SGRCoverTiltItem(tilt, coverCellClass()), current != NSNotFound && [SGURIString(song.URI) isEqualToString:SGURIString(queue[current].URI)] ? @" (playing)" : @"");
     }
     // Over the cover box at once: Spotify's own picture view there comes only once its loading returns.
     SGOverlayCover(coverIn(tilt), custom);

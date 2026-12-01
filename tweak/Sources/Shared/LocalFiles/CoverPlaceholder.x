@@ -160,8 +160,20 @@ static NSHashTable<UIImageView *> *barCovered(void) {
     return covered;
 }
 
+// What the bar's cover goes over: Encore's image view that holds the artwork's picture, not the picture itself. Spotify
+// sets the picture's alpha to 0 when its own loading has nothing (a local file without a cover of its own) and shows its
+// placeholder beside it; the cover inside the picture went with it, and the bar showed the grey placeholder until the
+// next restyle (1 December: "on 1 picture(s)" in the log, no cover on the screen).
+static UIView *overlayBoxOf(UIImageView *image) {
+    UIView *holder = image.superview;
+    if ([holder.accessibilityIdentifier isEqualToString:@"Encore.ImageView"] || [NSStringFromClass(holder.class) containsString:@"Encore9ImageView"])
+        return holder;
+    return image;
+}
+
 static void uncover(UIImageView *image, BOOL placeholderBack) {
     SGOverlayCover(image, nil);
+    if (image.superview) SGOverlayCover(image.superview, nil);
     if (SGIsMarkedCover(image.image)) image.image = nil;
     // The artwork's: the placeholder the cover hid beside it shows again. (Not for a play button's picture, whose
     // surroundings hold the artwork as well.)
@@ -206,7 +218,9 @@ NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed) {
         image.contentMode = UIViewContentModeScaleAspectFill;
         image.clipsToBounds = YES;
         SGShowMarkedCover(image, image.superview.superview);
-        SGOverlayCover(image, marked);
+        UIView *box = overlayBoxOf(image);
+        if (box != image) SGOverlayCover(image, nil);
+        SGOverlayCover(box, marked);
         [barCovered() addObject:image];
         shown++;
     }
@@ -221,7 +235,17 @@ NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed) {
 }
 - (void)didAddSubview:(UIView *)subview {
     %orig;
-    placeholdersFor((UIView *)self);
+    UIView *holder = (UIView *)self;
+    placeholdersFor(holder);
+    // A view Spotify adds (its placeholder) goes under the cover of the mod's over this image view, not over it.
+    if (![subview isKindOfClass:SGCoverOverlay.class]) {
+        for (UIView *part in holder.subviews) {
+            if ([part isKindOfClass:SGCoverOverlay.class]) {
+                [holder bringSubviewToFront:part];
+                break;
+            }
+        }
+    }
 }
 %end
 
