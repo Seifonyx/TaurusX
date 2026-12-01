@@ -13,7 +13,8 @@
 // "== done" (or "== failed at step n: why").
 //
 // Steps: wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
-// next; previous; pause; resume; record {s [label]}; dump {label}; state.
+// next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
+// run began that hold filter, the last n.
 //
 // Touches are made as Diagnostics/Driver.m makes them (a UITouch with the IOHIDEvent UIKit's recognizers read, sent
 // through -[UIApplication sendEvent:]); that file is compiled only with SG_DRIVER, so the part needed is here.
@@ -325,6 +326,21 @@ static id<SPTPlayer> player(void) {
     return playing;
 }
 
+// How long the app's log was when the run began: the log step reads only what came after.
+static NSUInteger sg_logStart;
+
+// The log's lines since the run began that hold `filter` (all when none), the last `n`.
+static NSArray<NSString *> *logLines(NSString *filter, NSUInteger n) {
+    usleep(300000);   // the log is written on a queue of its own
+    NSString *all = SGLogContents() ?: @"";
+    NSString *since = all.length >= sg_logStart ? [all substringFromIndex:sg_logStart] : all;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in [since componentsSeparatedByString:@"\n"])
+        if (line.length && (!filter.length || [line containsString:filter])) [lines addObject:[@"  log: " stringByAppendingString:line]];
+    if (lines.count > n) [lines removeObjectsInRange:NSMakeRange(0, lines.count - n)];
+    return lines.count ? lines : @[[NSString stringWithFormat:@"  log: nothing%@", filter.length ? [@" with " stringByAppendingString:filter] : @""]];
+}
+
 // One step; its result is the lines written for it.
 static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
@@ -365,6 +381,10 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
         NSTimeInterval seconds = MIN(MAX([step[@"s"] doubleValue], 0.1), 10);
         return record(seconds);
     }
+    if ([what isEqualToString:@"log"]) {
+        NSString *filter = [step[@"filter"] isKindOfClass:NSString.class] ? step[@"filter"] : nil;
+        return logLines(filter, step[@"n"] ? [step[@"n"] unsignedIntegerValue] : 40);
+    }
     if ([what isEqualToString:@"dump"]) {
         NSString *tree = onMain(^id { return SGScreenTree(); });
         return [@[@"  --- screen ---"] arrayByAddingObjectsFromArray:[tree componentsSeparatedByString:@"\n"]];
@@ -390,6 +410,7 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     [NSFileManager.defaultManager createFileAtPath:resultPath contents:nil attributes:nil];
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
+    sg_logStart = (SGLogContents() ?: @"").length;
     CFTimeInterval started = CACurrentMediaTime();
     for (NSUInteger i = 0; i < steps.count; i++) {
         NSDictionary *step = [steps[i] isKindOfClass:NSDictionary.class] ? steps[i] : @{};

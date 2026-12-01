@@ -434,6 +434,11 @@ static NSMutableDictionary<NSNumber *, SPTPlayerTrack *> *sg_cellSongs;
 static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
 static NSString *sg_anchorURI, *sg_candidateURI;
 static CFTimeInterval sg_candidateSince;
+// When the playing song last changed. The half-second wait for a new anchor is only for the moment around a change,
+// when the list at rest and the playing song disagree; long after one (the player opened on a song that began while
+// it was closed), the list at rest is believed at once. Waited for then, the cell showed the last song's cover for a
+// third of a second (the phone's frame log, 1 December: Deep End's cell with Death Metal's cover for 342 ms).
+static CFTimeInterval sg_songChangedAt;
 // No limit: a cell and a song each, cheap to keep; another queue clears them (SGRCoverCellSongs). Kept to 8 cells, a
 // swipe back after skipping 9 or more songs on found no song for the cells coming in.
 static const NSInteger kCellsKept = NSIntegerMax;
@@ -543,7 +548,7 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
         mapCells(item, queue, current);
         return;
     }
-    if (sg_anchorURI && mapHasSong(uri)) {
+    if (sg_anchorURI && mapHasSong(uri) && CACurrentMediaTime() - sg_songChangedAt < 0.8) {
         CFTimeInterval now = CACurrentMediaTime();
         if (item != sg_candidateItem || ![uri isEqualToString:sg_candidateURI]) {
             sg_candidateItem = item;
@@ -794,6 +799,7 @@ static void enforceEveryTilt(void) {
                   titlesOf([future isKindOfClass:NSArray.class] ? future : nil, 3), (long)sg_reverseOrder);
         }
         _trackURI = [uri copy];
+        sg_songChangedAt = CACurrentMediaTime();
         NSUInteger generation = ++_trackGeneration;
         enforceEveryTilt();
         // The list settles on the new song's cell a moment after the state says it plays.
