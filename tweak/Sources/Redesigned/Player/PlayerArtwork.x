@@ -369,11 +369,35 @@ static Class coverCellClass(void) {
     return cell;
 }
 
-// The queue as the player has it: the songs before, this one, the ones after; `current` is this one's index.
+// The order of the player state's played songs (`reverse`): 1 nearest first, -1 oldest first, 0 not seen yet. Learnt
+// from a step on by one song: the song just left is first or last in it. Until then the songs before are not used (a
+// wrong order would put the wrong covers on the cells before). The mod read a `past` the state does not have, so it
+// had no songs before this one at all ("song 1 of 3 in the queue", 1 December).
+static NSInteger sg_reverseOrder;
+
+static NSArray *playedOf(SPTPlayerState *state) {
+    id played = [state respondsToSelector:@selector(reverse)] ? state.reverse : nil;
+    return [played isKindOfClass:NSArray.class] ? played : nil;
+}
+
+static NSString *titlesOf(NSArray *tracks, NSUInteger count) {
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (id track in tracks) {
+        if (titles.count >= count) break;
+        [titles addObject:[track respondsToSelector:@selector(trackTitle)] ? ([(SPTPlayerTrack *)track trackTitle] ?: @"?") : NSStringFromClass([track class])];
+    }
+    return [titles componentsJoinedByString:@", "];
+}
+
+// The queue as the player has it: the songs before (once their order is known), this one, the ones after; `current` is
+// this one's index.
 static NSArray<SPTPlayerTrack *> *queueOf(SPTPlayerState *state, NSInteger *current) {
     NSMutableArray<SPTPlayerTrack *> *queue = [NSMutableArray array];
-    id past = [state respondsToSelector:NSSelectorFromString(@"past")] ? [state valueForKey:@"past"] : nil;
-    if ([past isKindOfClass:NSArray.class]) [queue addObjectsFromArray:past];
+    NSArray *played = sg_reverseOrder ? playedOf(state) : nil;
+    Class trackClass = NSClassFromString(@"SPTPlayerTrack");
+    NSArray *before = sg_reverseOrder == 1 ? played.reverseObjectEnumerator.allObjects : played;
+    for (id track in before)
+        if (!trackClass || [track isKindOfClass:trackClass]) [queue addObject:track];
     if (current) *current = state.track ? (NSInteger)queue.count : NSNotFound;
     if (state.track) [queue addObject:state.track];
     id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
@@ -590,6 +614,7 @@ static void enforceEveryTilt(void) {
 @implementation SGRPlayerArtworkWatcher {
     NSInteger _paused;
     NSString *_trackURI;
+    NSString *_nextURI;
     NSUInteger _trackGeneration;
 }
 
@@ -602,6 +627,22 @@ static void enforceEveryTilt(void) {
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     NSString *uri = SGURIString(state.track.URI) ?: @"";
     if (![uri isEqualToString:_trackURI ?: @""]) {
+        NSArray *played = playedOf(state);
+        // Only a step on by one (the new song was the one to come next): the song just left is then the nearest played
+        // one. A song tapped further down a list makes a new queue, whose first played song can be the one left.
+        if (!sg_reverseOrder && _trackURI.length && played.count > 1 && [uri isEqualToString:_nextURI ?: @""]) {
+            if ([SGURIString([(SPTPlayerTrack *)played.firstObject URI]) isEqualToString:_trackURI]) sg_reverseOrder = 1;
+            else if ([SGURIString([(SPTPlayerTrack *)played.lastObject URI]) isEqualToString:_trackURI]) sg_reverseOrder = -1;
+            if (sg_reverseOrder) SGLog(@"redesign player: the state's played songs come %@", sg_reverseOrder == 1 ? @"nearest first" : @"oldest first");
+        }
+        static NSUInteger probes;
+        if (probes++ < 8) {
+            id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
+            SGLog(@"redesign player: queue at '%@': played %lu [%@ ... %@], to come %lu [%@], order %ld", state.track.trackTitle ?: @"",
+                  (unsigned long)played.count, titlesOf(played, 3), titlesOf(played.reverseObjectEnumerator.allObjects, 1),
+                  (unsigned long)([future isKindOfClass:NSArray.class] ? [future count] : 0),
+                  titlesOf([future isKindOfClass:NSArray.class] ? future : nil, 3), (long)sg_reverseOrder);
+        }
         _trackURI = [uri copy];
         NSUInteger generation = ++_trackGeneration;
         enforceEveryTilt();
@@ -612,6 +653,9 @@ static void enforceEveryTilt(void) {
             });
         }
     }
+    id coming = [state respondsToSelector:@selector(future)] ? state.future : nil;
+    id nextTrack = [coming isKindOfClass:NSArray.class] ? [coming firstObject] : nil;
+    _nextURI = [SGURIString([nextTrack respondsToSelector:@selector(URI)] ? [(SPTPlayerTrack *)nextTrack URI] : nil) copy];
     NSInteger paused = state.isPaused ? 1 : 0;
     if (paused == _paused) return;
     _paused = paused;
