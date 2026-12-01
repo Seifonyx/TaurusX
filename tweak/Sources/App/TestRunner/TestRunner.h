@@ -7,3 +7,10 @@ NSString *SGTestRunFolder(void);
 BOOL SGTestRunPending(void);
 // Runs `run` ({id, steps}) on the caller's thread (not main), writing its lines to `resultPath`.
 void SGTestRun(NSDictionary *run, NSString *resultPath);
+// The queue runs go on, one at a time, whichever way they came.
+dispatch_queue_t SGTestRunQueue(void);
+
+// TestChannel.m: runs from a private GitHub repository, for testing without the USB cable. The token (a fine-grained
+// one for that repository) is kept in the Keychain; nil when none is set. An empty one removes it.
+NSString *SGTestChannelToken(void);
+BOOL SGTestChannelSetToken(NSString *token);

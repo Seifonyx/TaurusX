@@ -39,7 +39,7 @@ NSString *SGTestRunFolder(void) {
     return [documents stringByAppendingPathComponent:@"spoti.pw"];
 }
 
-static dispatch_queue_t runnerQueue(void) {
+dispatch_queue_t SGTestRunQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ queue = dispatch_queue_create("spotifyglass.testrunner", DISPATCH_QUEUE_SERIAL); });
@@ -430,7 +430,7 @@ BOOL SGTestRunPending(void) {
     NSString *path = [results stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
     sg_running = YES;
     SGLog(@"test runner: %@ started", name);
-    dispatch_async(runnerQueue(), ^{
+    dispatch_async(SGTestRunQueue(), ^{
         SGTestRun(run, path);
         dispatch_async(dispatch_get_main_queue(), ^{ sg_running = NO; });
     });

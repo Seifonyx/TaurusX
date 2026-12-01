@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "About.h"
+#import "App/TestRunner/TestRunner.h"
 #import "Relaunch.h"
 #import "App/Onboarding/Onboarding.h"
 #import "Shared/AutoMix/AutoMix.h"
@@ -83,6 +84,33 @@ static void confirmClearStorage(void) {
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
 
+// The GitHub token the test runner's channel uses (App/TestRunner/TestChannel.m): pasted here, kept in the Keychain.
+static void askForTestToken(void) {
+    BOOL set = SGTestChannelToken() != nil;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test channel token"
+        message:set ? @"A token is set. Paste a new one to replace it, or remove it."
+                    : @"Paste the fine-grained GitHub token made for the TaurusX-tests repository (contents: read and write)."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"github_pat_...";
+        field.secureTextEntry = YES;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *token = weakAlert.textFields.firstObject.text;
+        if (token.length) SGTestChannelSetToken(token);
+    }]];
+    if (set) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            SGTestChannelSetToken(@"");
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [SGTopController() presentViewController:alert animated:YES completion:nil];
+}
+
 static SGModRow *withSymbol(SGModRow *row, NSString *symbol) {
     row.symbol = symbol;
     return row;
@@ -110,6 +138,9 @@ UIViewController *SGAboutPage(void) {
         SGSection(nil, @[
             withSymbol(SGHideRow(@"Test builds", @"Also install builds still being tested, before they are released to everyone",
                                  SGKeyUpdateTestBuilds), @"testtube.2"),
+            withSymbol(SGActionRow(@"Test channel token", @"For tests from the developer's computer without the USB cable", ^{
+                askForTestToken();
+            }), @"key"),
         ]),
         SGSection(nil, @[
             withSymbol(SGActionRow(@"Export settings", nil, ^{ SGExportSettings(); }), @"square.and.arrow.up"),
