@@ -145,3 +145,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray<SGModSection *> *more);
 @class SPTPlayerTrack;
 // A track's cover of the mod's (Edit info), nil for none (PlayerArtwork.x). Main thread.
 UIImage *SGRPlayerCustomCover(SPTPlayerTrack *track);
+// What the player's cover cells show this frame, for the test runner's frame log: each cell on screen, left to right,
+// with its item, its left edge, the song the mod takes it for, and what is drawn (+mod: a cover of the mod's over it,
+// +spotify: Spotify's own picture). "-" without the player.
+NSString *SGRPlayerCoversNow(void);

@@ -708,3 +708,44 @@ static void styleNowPlayingBar(UIViewController *container) {
         @"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController",
     ]);
 }
+
+#pragma mark - the frame log's view
+
+static BOOL frameShown(UIView *view) {
+    if (!view.window) return NO;
+    for (UIView *v = view; v; v = v.superview)
+        if (v.hidden || v.alpha < 0.01) return NO;
+    return YES;
+}
+
+NSString *SGRNowPlayingBarNow(void) {
+    UIView *card = sg_cardContent;
+    if (!card.window) return @"-";
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    __block BOOL modCover = NO;
+    __block UIImageView *picture = nil;
+    SGForEachView(card, ^(UIView *v) {
+        if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length && frameShown(v)) {
+            CGRect f = [v convertRect:v.bounds toView:card];
+            // Only what is inside the card: a label of a page beside it is clipped away.
+            if (CGRectIntersectsRect(f, card.bounds)) [labels addObject:(UILabel *)v];
+        }
+        if ([NSStringFromClass(v.class) isEqualToString:@"SGCoverOverlay"] && frameShown(v)) modCover = YES;
+        if (!picture && [v isKindOfClass:UIImageView.class] && [v.superview.accessibilityIdentifier isEqualToString:@"Encore.ImageView"])
+            picture = (UIImageView *)v;
+    });
+    [labels sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
+        CGRect af = [a convertRect:a.bounds toView:card], bf = [b convertRect:b.bounds toView:card];
+        if (fabs(af.origin.y - bf.origin.y) > 4) return af.origin.y < bf.origin.y ? NSOrderedAscending : NSOrderedDescending;
+        return af.origin.x < bf.origin.x ? NSOrderedAscending : (af.origin.x > bf.origin.x ? NSOrderedDescending : NSOrderedSame);
+    }];
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    for (UILabel *label in labels) {
+        NSString *text = label.text.length > 28 ? [label.text substringToIndex:28] : label.text;
+        CGRect f = [label convertRect:label.bounds toView:card];
+        [texts addObject:[NSString stringWithFormat:@"\"%@\"@%.0f,%.0f", text, f.origin.x, f.origin.y]];
+    }
+    NSString *art = modCover ? @"mod cover"
+        : (picture.image && frameShown(picture) ? (SGIsMarkedCover(picture.image) ? @"mod picture" : @"spotify picture") : @"placeholder");
+    return [NSString stringWithFormat:@"%@ | %@", [texts componentsJoinedByString:@" "], art];
+}

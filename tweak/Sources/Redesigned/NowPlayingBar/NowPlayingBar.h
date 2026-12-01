@@ -24,3 +24,7 @@ void SGRDockNowPlayingCard(BOOL docked, CGRect row, UIView *host, BOOL animated)
 // Whether a track is playing or paused on the card, so there is something for the minimized pill to show. The glass bar
 // only minimizes while there is, and is left whole otherwise.
 BOOL SGRNowPlayingAvailable(void);
+
+// What the bar shows this frame, for the test runner's frame log (Diagnostics/TestRunner.m): its shown labels by line
+// and the artwork (a cover of the mod's over it, Spotify's own picture, or none). "-" without a bar.
+NSString *SGRNowPlayingBarNow(void);

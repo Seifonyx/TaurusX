@@ -831,3 +831,43 @@ static SGRPlayerArtworkWatcher *sg_artworkWatcher;
         @"_TtC22Lyrics_NPVContainerKit19LyricsContainerView",
     ]);
 }
+
+#pragma mark - the frame log's view
+
+NSString *SGRPlayerCoversNow(void) {
+    NSMutableArray<UIView *> *tilts = [NSMutableArray array];
+    for (UIView *tilt in sg_tilts.allObjects) {
+        if (!tilt.window) continue;
+        BOOL hidden = NO;
+        for (UIView *v = tilt; v && !hidden; v = v.superview) hidden = v.hidden || v.alpha < 0.01;
+        if (hidden) continue;
+        CGRect f = [tilt convertRect:tilt.bounds toView:nil];
+        if (CGRectGetMaxX(f) <= 0 || CGRectGetMinX(f) >= tilt.window.bounds.size.width) continue;
+        [tilts addObject:tilt];
+    }
+    if (!tilts.count) return @"-";
+    [tilts sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = [a convertRect:a.bounds toView:nil].origin.x, bx = [b convertRect:b.bounds toView:nil].origin.x;
+        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+    }];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (UIView *tilt in tilts) {
+        CGRect f = [tilt convertRect:tilt.bounds toView:nil];
+        SPTPlayerTrack *song = songOfTilt(tilt);
+        UIView *box = coverIn(tilt);
+        BOOL overlay = NO, spotify = NO;
+        for (UIView *sub in box.subviews)
+            if ([NSStringFromClass(sub.class) isEqualToString:@"SGCoverOverlay"] && !sub.hidden && sub.alpha > 0.01) overlay = YES;
+        for (UIView *v in box ? @[box] : @[]) {
+            SGForEachView(v, ^(UIView *x) {
+                if ([x isKindOfClass:UIImageView.class] && ((UIImageView *)x).image && !SGIsMarkedCover(((UIImageView *)x).image)
+                    && x.alpha > 0.01 && !x.hidden && x.bounds.size.width >= kCoverMinWidth * 0.5) spotify = YES;
+            });
+        }
+        NSString *title = song.trackTitle ?: @"?";
+        if (title.length > 20) title = [title substringToIndex:20];
+        [parts addObject:[NSString stringWithFormat:@"%ld@%.0f '%@'%@%@", (long)SGRCoverTiltItem(tilt, coverCellClass()), f.origin.x,
+                          title, overlay ? @" +mod" : @"", spotify ? @" +spotify" : @""]];
+    }
+    return [parts componentsJoinedByString:@" | "];
+}

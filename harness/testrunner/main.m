@@ -1,0 +1,93 @@
+// The test runner (Diagnostics/TestRunner.m), as the developer's computer uses it: a test-run.json put in
+// Documents/spoti.pw is run, its taps made as a finger's on the app's own views, and a results file written. Checks:
+//   1 with Test builds off, a run put there is left alone
+//   2 with it on, the run is taken (the file goes) and its tap reaches the button by its title, as a finger's
+//   3 the results file has each step, the tap, a recorded frame log in which the bar's change shows, and "== done"
+//   4 a step it does not know ends the run with "== failed at step n"
+// The log ends with "testrunner checks: n of 4 right -- PASS".
+#import <UIKit/UIKit.h>
+#import "Diagnostics.h"
+
+extern NSString *const SGKeyUpdateTestBuilds;
+
+@interface HarnessDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@property (nonatomic) NSUInteger taps;
+@end
+
+static NSUInteger checks, failures;
+
+static void check(BOOL right, NSString *what) {
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check %lu %@ -- %@", (unsigned long)checks, what, right ? @"ok" : @"WRONG");
+}
+
+@implementation HarnessDelegate
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController = [UIViewController new];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:@"Death Metal" forState:UIControlStateNormal];
+    button.frame = CGRectMake(95, 300, 200, 60);
+    [button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.window.rootViewController.view addSubview:button];
+    [self.window makeKeyAndVisible];
+    [NSFileManager.defaultManager createDirectoryAtPath:SGTestRunFolder() withIntermediateDirectories:YES attributes:nil error:nil];
+    [NSUserDefaults.standardUserDefaults setBool:NO forKey:SGKeyUpdateTestBuilds];
+    [self put:@{@"id": @"tap-1", @"steps": @[@{@"do": @"tap", @"text": @"Death Metal"}, @{@"do": @"wait", @"s": @0.3},
+                                             @{@"do": @"record", @"s": @0.4, @"label": @"after the tap"}, @{@"do": @"state"}]}];
+    [self performSelector:@selector(first) withObject:nil afterDelay:2.5];
+    return YES;
+}
+
+- (void)tapped {
+    self.taps++;
+}
+
+- (NSString *)request {
+    return [SGTestRunFolder() stringByAppendingPathComponent:@"test-run.json"];
+}
+
+- (void)put:(NSDictionary *)run {
+    [[NSJSONSerialization dataWithJSONObject:run options:0 error:nil] writeToFile:self.request atomically:YES];
+}
+
+- (NSString *)results:(NSString *)name {
+    return [NSString stringWithContentsOfFile:[[SGTestRunFolder() stringByAppendingPathComponent:@"test-results"]
+                                               stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (void)first {
+    BOOL left = [NSFileManager.defaultManager fileExistsAtPath:self.request];
+    check(left && self.taps == 0, [NSString stringWithFormat:@"Test builds off: run left there %d, taps %lu", left, (unsigned long)self.taps]);
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyUpdateTestBuilds];
+    [self performSelector:@selector(second) withObject:nil afterDelay:4];
+}
+
+- (void)second {
+    BOOL taken = ![NSFileManager.defaultManager fileExistsAtPath:self.request];
+    check(taken && self.taps == 1, [NSString stringWithFormat:@"Test builds on: run taken %d, the button tapped %lu time(s) (1)", taken,
+                                    (unsigned long)self.taps]);
+    NSString *out = [self results:@"tap-1.txt"] ?: @"";
+    NSLog(@"[harness] results:\n%@", out);
+    BOOL full = [out containsString:@"step 1: tap"] && [out containsString:@"tapped 195,330"] && [out containsString:@"step 3: record (after the tap)"]
+        && [out containsString:@"\"Death Metal\"@0,0 | mod cover"] && [out containsString:@"== done"];
+    check(full, @"the results: each step, the tap, the frames with the bar's change, done");
+    [self put:@{@"id": @"bad-1", @"steps": @[@{@"do": @"wait", @"s": @0.1}, @{@"do": @"fly"}]}];
+    [self performSelector:@selector(third) withObject:nil afterDelay:3];
+}
+
+- (void)third {
+    NSString *out = [self results:@"bad-1.txt"] ?: @"";
+    check([out containsString:@"== failed at step 2: unknown step \"fly\""], @"an unknown step ends the run as failed at it");
+    NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
+          failures ? @"FAIL" : @"PASS");
+}
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(HarnessDelegate.class));
+    }
+}
