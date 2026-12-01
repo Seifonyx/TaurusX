@@ -855,7 +855,7 @@ NSString *SGRPlayerCoversNow(void) {
         CGRect f = [tilt convertRect:tilt.bounds toView:nil];
         SPTPlayerTrack *song = songOfTilt(tilt);
         UIView *box = coverIn(tilt);
-        BOOL overlay = NO, spotify = NO;
+        __block BOOL overlay = NO, spotify = NO;
         for (UIView *sub in box.subviews)
             if ([NSStringFromClass(sub.class) isEqualToString:@"SGCoverOverlay"] && !sub.hidden && sub.alpha > 0.01) overlay = YES;
         for (UIView *v in box ? @[box] : @[]) {
