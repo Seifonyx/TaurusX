@@ -24,6 +24,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
+#import "Shared/LocalFiles/LocalFiles.h"
 #import "SGRSpectrum.h"
 #import "Shaders/SGRShaders.h"
 #import <PhotosUI/PhotosUI.h>
@@ -311,9 +312,14 @@ static UIImage *settledCover(UIScrollView *list) {
 }
 
 static void publishCover(void) {
-    UIImage *cover = settledCover(sg_coverList);
-    if (!cover) return;
-    NSString *uri = SGURIString(SGPlayerState().track.URI);
+    SPTPlayerTrack *track = SGPlayerState().track;
+    // A song with a cover of the mod's has that one, whatever the list shows; another song's cover of the mod's still on
+    // screen (the list not yet loaded again after a change of song) is never published for the playing one. It was:
+    // Death Metal's cover went out as Deep End's and Dark Knight Dummo's, and their backgrounds took its red (1 December).
+    UIImage *own = SGRPlayerCustomCover(track);
+    UIImage *cover = own ?: settledCover(sg_coverList);
+    if (!cover || (!own && SGIsMarkedCover(cover))) return;
+    NSString *uri = SGURIString(track.URI);
     if (!uri || (cover == sg_lastCover && [uri isEqualToString:sg_lastCoverURI])) return;
     sg_lastCover = cover;
     sg_lastCoverURI = uri;

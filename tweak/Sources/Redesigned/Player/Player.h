@@ -141,3 +141,7 @@ void SGRPlayerMenuSetBackground(SGRPlayerBackgroundKind kind);
 void SGRPlayerVanish(UIView *view);
 
 UIViewController *SGRPlayerSettingsPage(NSArray<SGModSection *> *more);
+
+@class SPTPlayerTrack;
+// A track's cover of the mod's (Edit info), nil for none (PlayerArtwork.x). Main thread.
+UIImage *SGRPlayerCustomCover(SPTPlayerTrack *track);

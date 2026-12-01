@@ -412,6 +412,10 @@ static NSArray<SPTPlayerTrack *> *queueOf(SPTPlayerState *state, NSInteger *curr
 // cell coming in, and its cover came only once the swipe ended (1 December). Between rests the map is left as it is:
 // it is right through a swipe and through Spotify's own scroll for the skip button, while the playing song and the
 // cell at rest disagree for a moment.
+// The queue the cover list was last loaded with, and whether its numbering proved wrong (songOfTilt, below).
+static NSArray<SPTPlayerTrack *> *sg_listQueue;
+static BOOL sg_listNumberingWrong;
+static const NSInteger kFirstCell = 5000;
 static NSMutableDictionary<NSNumber *, SPTPlayerTrack *> *sg_cellSongs;
 static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
 static NSString *sg_anchorURI, *sg_candidateURI;
@@ -444,6 +448,27 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
         sg_candidateURI = nil;
         return;
     }
+    if (sg_listQueue && !sg_listNumberingWrong) {
+        NSInteger index = item - kFirstCell;
+        BOOL agrees = index >= 0 && index < (NSInteger)sg_listQueue.count && [SGURIString(sg_listQueue[index].URI) isEqualToString:uri];
+        // A rest between a change of song and the list's next load can disagree for a moment: only a pair that held
+        // half a second (as for the anchor) counts against the numbering.
+        static NSInteger wrongItem = NSNotFound;
+        static NSString *wrongURI;
+        static CFTimeInterval wrongSince;
+        if (agrees) {
+            wrongItem = NSNotFound;
+        } else if (item != wrongItem || ![uri isEqualToString:wrongURI]) {
+            wrongItem = item;
+            wrongURI = [uri copy];
+            wrongSince = CACurrentMediaTime();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ enforceEveryTilt(); });
+        } else if (CACurrentMediaTime() - wrongSince >= 0.5) {
+            sg_listNumberingWrong = YES;
+            SGLog(@"redesign player: the cover list's numbering is not the queue's (at rest on cell %ld with '%@'); the cells' songs "
+                  @"are counted from the rests instead", (long)item, queue[current].trackTitle ?: @"");
+        }
+    }
     if (item == sg_anchorItem && [uri isEqualToString:sg_anchorURI]) {
         // The same rest: the songs after it again, in case the queue changed.
         sg_candidateURI = nil;
@@ -473,9 +498,43 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
 }
 
 // The song a cover cell shows; nil when it cannot be told.
+// The list's own numbering (the phone's log, 1 December): cell 5000 is the oldest played song, so a cell's song is its
+// item less 5000 in the queue (played oldest first, this one, the ones to come) as the list was last loaded with. Spotify
+// loads it again at each change of song, and until then its cells still show the songs before the change; read from
+// the new queue at once, Dark Knight Dummo's cell showed Death Metal's cover for half a second after a swipe back, as
+// the map counted from the last rest did. The queue is taken when Spotify loads the list (the hooks below), and is
+// trusted while each rest agrees with it (the cell at rest is the playing song's place); the map is used otherwise.
+
+static void listLoaded(NSString *how) {
+    SPTPlayerState *state = SGPlayerState();
+    NSArray *played = playedOf(state);
+    NSInteger current = NSNotFound;
+    // The played songs' order must be known to count them, unless there is at most one.
+    if (played.count > 1 && !sg_reverseOrder) {
+        sg_listQueue = nil;
+    } else {
+        if (played.count == 1 && !sg_reverseOrder) sg_reverseOrder = -1;
+        sg_listQueue = queueOf(state, &current);
+    }
+    static NSUInteger logged;
+    if (logged++ < 8) SGLog(@"redesign player: cover list %@ at '%@' (%lu songs, the playing one at cell %ld)", how,
+                            state.track.trackTitle ?: @"", (unsigned long)sg_listQueue.count,
+                            current == NSNotFound ? -1L : (long)(kFirstCell + current));
+    dispatch_async(dispatch_get_main_queue(), ^{ enforceEveryTilt(); });
+}
+
 static SPTPlayerTrack *songOfTilt(UIView *tilt) {
     NSInteger item = SGRCoverTiltItem(tilt, coverCellClass());
-    return item == NSNotFound ? nil : sg_cellSongs[@(item)];
+    if (item == NSNotFound) return nil;
+    if (sg_listQueue && !sg_listNumberingWrong) {
+        NSInteger index = item - kFirstCell;
+        return index >= 0 && index < (NSInteger)sg_listQueue.count ? sg_listQueue[index] : nil;
+    }
+    return sg_cellSongs[@(item)];
+}
+
+UIImage *SGRPlayerCustomCover(SPTPlayerTrack *track) {
+    return track ? customCoverOf(track) : nil;
 }
 
 // The player cover view a picture is in, nil for any other picture.
@@ -545,6 +604,25 @@ static void enforceCustomCoverInTilt(UIView *tilt) {
 static void enforceEveryTilt(void) {
     for (UIView *tilt in sg_tilts.allObjects) enforceCustomCoverInTilt(tilt);
 }
+
+%hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
+- (void)reloadData {
+    listLoaded(@"reloaded");
+    %orig;
+}
+- (void)performBatchUpdates:(void (^)(void))updates completion:(void (^)(BOOL finished))completion {
+    listLoaded(@"updated");
+    %orig;
+}
+- (void)reloadItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths {
+    listLoaded(@"items reloaded");
+    %orig;
+}
+- (void)reconfigureItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths {
+    listLoaded(@"items reconfigured");
+    %orig;
+}
+%end
 
 %hook UIImageView
 - (void)setImage:(UIImage *)image {

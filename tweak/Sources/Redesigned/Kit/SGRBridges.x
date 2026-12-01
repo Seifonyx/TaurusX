@@ -236,7 +236,9 @@ static void publishBarArtwork(NSString *expectedURI) {
         if ([sub isKindOfClass:UIImageView.class]) cover = (UIImageView *)sub;
     }
     UIImage *image = cover.image;
-    if (!image) return;
+    // A cover of the mod's on the bar is published by the player as the playing song's own; read off the bar it can be
+    // the last song's, until the bar is restyled for the new one.
+    if (!image || SGIsMarkedCover(image)) return;
     SGRSetNowPlayingArtwork(image, uri, SGRArtworkQualityLow);
 }
 
