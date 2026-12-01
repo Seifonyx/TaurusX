@@ -405,15 +405,102 @@ static void writeLines(NSString *path, NSArray<NSString *> *lines) {
     [file closeFile];
 }
 
+#pragma mark - the banner
+
+// A small banner at the top of the screen while a run goes, so the phone's owner knows a test is driving the app and
+// when it ends (asked for on 1 December): "Test running · step 3 of 12 · 5 s left", then "Test finished" or where it
+// stopped, for two seconds. Its window takes no touches, and the frame log does not look at it.
+static UIWindow *sg_bannerWindow;
+static UILabel *sg_bannerLabel;
+static NSTimer *sg_bannerTimer;
+static CFTimeInterval sg_runStarted, sg_runEstimate;
+static NSUInteger sg_runStep, sg_runSteps;
+
+// How long a step should take, for the countdown.
+static NSTimeInterval estimateOf(NSDictionary *step) {
+    NSString *what = step[@"do"];
+    if ([what isEqualToString:@"wait"] || [what isEqualToString:@"record"]) return [step[@"s"] doubleValue];
+    if ([what isEqualToString:@"swipe"]) return (step[@"duration"] ? [step[@"duration"] doubleValue] : 0.25) + 0.05;
+    if ([what isEqualToString:@"log"]) return 0.35;
+    return 0.1;
+}
+
+static void showBanner(NSString *text, UIColor *color) {
+    if (!sg_bannerWindow) {
+        UIWindowScene *scene = nil;
+        for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
+            if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive)
+                scene = (UIWindowScene *)candidate;
+        if (!scene) return;
+        sg_bannerWindow = [[UIWindow alloc] initWithWindowScene:scene];
+        sg_bannerWindow.windowLevel = UIWindowLevelAlert + 1;
+        sg_bannerWindow.userInteractionEnabled = NO;
+        sg_bannerWindow.backgroundColor = UIColor.clearColor;
+        sg_bannerLabel = [UILabel new];
+        sg_bannerLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+        sg_bannerLabel.textColor = UIColor.whiteColor;
+        sg_bannerLabel.textAlignment = NSTextAlignmentCenter;
+        sg_bannerLabel.layer.cornerRadius = 14;
+        sg_bannerLabel.layer.masksToBounds = YES;
+        [sg_bannerWindow addSubview:sg_bannerLabel];
+    }
+    sg_bannerLabel.text = text;
+    sg_bannerLabel.backgroundColor = [color colorWithAlphaComponent:0.9];
+    CGSize size = [sg_bannerLabel sizeThatFits:CGSizeMake(360, 28)];
+    CGFloat width = MIN(size.width + 28, 360), top = sg_bannerWindow.windowScene.statusBarManager.statusBarFrame.size.height + 4;
+    CGRect screen = sg_bannerWindow.windowScene.coordinateSpace.bounds;
+    sg_bannerWindow.frame = CGRectMake((screen.size.width - width) / 2, top, width, 28);
+    sg_bannerLabel.frame = sg_bannerWindow.bounds;
+    sg_bannerWindow.hidden = NO;
+}
+
+static void updateBanner(void) {
+    NSTimeInterval left = MAX(0, sg_runEstimate - (CACurrentMediaTime() - sg_runStarted));
+    showBanner([NSString stringWithFormat:@"Test running · step %lu of %lu · %.0f s left", (unsigned long)sg_runStep,
+                (unsigned long)sg_runSteps, ceil(left)], UIColor.systemIndigoColor);
+}
+
+static void startBanner(NSArray *steps) {
+    NSTimeInterval estimate = 0;
+    for (id step in steps)
+        if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sg_runStarted = CACurrentMediaTime();
+        sg_runEstimate = estimate;
+        sg_runSteps = steps.count;
+        sg_runStep = 1;
+        [sg_bannerTimer invalidate];
+        sg_bannerTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) { updateBanner(); }];
+        updateBanner();
+    });
+}
+
+static void stepBanner(NSUInteger step) {
+    dispatch_async(dispatch_get_main_queue(), ^{ sg_runStep = step; });
+}
+
+static void endBanner(NSString *text, BOOL ok) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [sg_bannerTimer invalidate];
+        sg_bannerTimer = nil;
+        showBanner(text, ok ? UIColor.systemGreenColor : UIColor.systemRedColor);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!sg_bannerTimer) sg_bannerWindow.hidden = YES;
+        });
+    });
+}
+
 void SGTestRun(NSDictionary *run, NSString *resultPath) {
     NSArray *steps = [run[@"steps"] isKindOfClass:NSArray.class] ? run[@"steps"] : @[];
     [NSFileManager.defaultManager createFileAtPath:resultPath contents:nil attributes:nil];
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
+    startBanner(steps);
     CFTimeInterval started = CACurrentMediaTime();
     for (NSUInteger i = 0; i < steps.count; i++) {
         NSDictionary *step = [steps[i] isKindOfClass:NSDictionary.class] ? steps[i] : @{};
+        stepBanner(i + 1);
         NSString *label = step[@"label"] ? [NSString stringWithFormat:@" (%@)", step[@"label"]] : @"";
         writeLines(resultPath, @[[NSString stringWithFormat:@"%7.0f ms step %lu: %@%@", (CACurrentMediaTime() - started) * 1000,
                                   (unsigned long)i + 1, step[@"do"] ?: @"?", label]]);
@@ -423,11 +510,13 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
         } @catch (NSException *exception) {
             writeLines(resultPath, @[[NSString stringWithFormat:@"== failed at step %lu: %@", (unsigned long)i + 1, exception.reason ?: exception.name]]);
             SGLog(@"test runner: %@ failed at step %lu: %@", run[@"id"] ?: @"?", (unsigned long)i + 1, exception.reason);
+            endBanner([NSString stringWithFormat:@"Test stopped at step %lu of %lu", (unsigned long)i + 1, (unsigned long)steps.count], NO);
             return;
         }
     }
     writeLines(resultPath, @[[NSString stringWithFormat:@"== done in %.1f s", CACurrentMediaTime() - started]]);
     SGLog(@"test runner: %@ done, %lu step(s)", run[@"id"] ?: @"?", (unsigned long)steps.count);
+    endBanner([NSString stringWithFormat:@"Test finished in %.0f s", CACurrentMediaTime() - started], YES);
 }
 
 static BOOL sg_running;
