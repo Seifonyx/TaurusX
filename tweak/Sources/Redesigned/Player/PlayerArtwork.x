@@ -35,10 +35,9 @@ static NSHashTable<UIView *> *sg_tilts;
 static NSMapTable<UIView *, UIView *> *sg_covers;
 
 static void enforceCustomCoverInTilt(UIView *tilt);
-// The one cover cell that has the playing song's cover of the mod's, and the song it was put there for
-// (PlayerCoverPick.h): the other cells are other songs of the queue.
-static __weak UIView *sg_coveredTilt;
-static NSString *sg_coveredURI;
+static void enforceEveryTilt(void);
+// The cover of the mod's each cover cell shows (on its tilt view), for the picture hooks below.
+static char kShownCoverKey;
 
 static CGFloat currentScale(void) {
     SPTPlayerState *state = SGPlayerState();
@@ -337,33 +336,110 @@ static UIView *coverOfImage(UIView *image) {
     return box && coverIn(box.superview) == box ? box : nil;
 }
 
-static UIImage *currentCustomCover(void) {
-    SPTPlayerTrack *track = SGPlayerState().track;
+// A track's cover of the mod's (Edit info), read from disk once per cover file and kept: asked on every layout of every
+// cover cell. An edit keeps its file name for a new cover, so the edits' notification forgets them.
+static UIImage *customCoverOf(SPTPlayerTrack *track) {
     NSString *uri = SGURIString(track.URI);
     if (!uri.length) return nil;
-    NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
+    NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] && [track.metadata isKindOfClass:NSDictionary.class] ? track.metadata : nil;
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
-    NSDictionary *edit = SGTrackEditFor(uri, albumURI);
-    NSString *path = SGTrackArtworkCoverPath(edit);
+    NSString *path = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
     if (!path.length) return nil;
-    // Read from disk once per cover, not on every layout of the image view (each one a file read and a decode on
-    // the main thread, mid-animation). An edit keeps its file name for a new cover, so the edits' notification
-    // clears what is kept.
-    static NSString *keptPath;
-    static UIImage *kept;
+    static NSCache<NSString *, UIImage *> *kept;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        kept = [NSCache new];
+        kept.countLimit = 16;
         [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil
                                                          queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            keptPath = nil;
-            kept = nil;
+            [kept removeAllObjects];
         }];
     });
-    if (![keptPath isEqualToString:path]) {
-        keptPath = path;
-        kept = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
+    UIImage *image = [kept objectForKey:path];
+    if (!image) {
+        image = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
+        if (image) [kept setObject:image forKey:path];
     }
-    return kept;
+    return image;
+}
+
+static Class coverCellClass(void) {
+    static Class cell;
+    if (!cell) cell = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
+    return cell;
+}
+
+// The queue as the player has it: the songs before, this one, the ones after; `current` is this one's index.
+static NSArray<SPTPlayerTrack *> *queueOf(SPTPlayerState *state, NSInteger *current) {
+    NSMutableArray<SPTPlayerTrack *> *queue = [NSMutableArray array];
+    id past = [state respondsToSelector:NSSelectorFromString(@"past")] ? [state valueForKey:@"past"] : nil;
+    if ([past isKindOfClass:NSArray.class]) [queue addObjectsFromArray:past];
+    if (current) *current = state.track ? (NSInteger)queue.count : NSNotFound;
+    if (state.track) [queue addObject:state.track];
+    id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
+    if ([future isKindOfClass:NSArray.class]) [queue addObjectsFromArray:future];
+    return queue;
+}
+
+// Where in the queue a song is, the nearest to `near` if it is there more than once.
+static NSInteger indexOfSong(NSArray<SPTPlayerTrack *> *queue, NSString *uri, NSInteger near) {
+    if (!uri.length) return NSNotFound;
+    NSInteger best = NSNotFound;
+    for (NSInteger i = 0; i < (NSInteger)queue.count; i++) {
+        if (![SGURIString(queue[i].URI) isEqualToString:uri]) continue;
+        if (best == NSNotFound || labs(i - near) < labs(best - near)) best = i;
+    }
+    return best;
+}
+
+// The anchor (PlayerCoverPick.h): the cell the list was seen at rest on, and the song playing then. Every other cell's
+// song is counted along the queue from it, so a cover of the mod's is on its own song's cell before a swipe brings it
+// in. The playing song and the cell at rest disagree for a moment at each change (the list comes to rest on the next
+// cell before the song changes after a swipe, and the song changes before the list moves for the skip button), so a new
+// pair counts only once it has held for half a second; the anchor before stays right meanwhile, its song still in the
+// queue. With no anchor, or one whose song left the queue, a pair counts at once.
+static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
+static NSString *sg_anchorURI, *sg_candidateURI;
+static CFTimeInterval sg_candidateSince;
+
+static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
+    NSString *uri = current != NSNotFound ? SGURIString(queue[current].URI) : nil;
+    BOOL moving = NO;
+    UIView *picked = SGRPickCoverTilt(sg_tilts.allObjects, coverCellClass(), &moving);
+    NSInteger item = picked && !moving ? SGRCoverTiltItem(picked, coverCellClass()) : NSNotFound;
+    if (item == NSNotFound || !uri.length) {
+        sg_candidateURI = nil;
+        return;
+    }
+    if (item == sg_anchorItem && [uri isEqualToString:sg_anchorURI]) {
+        sg_candidateURI = nil;
+        return;
+    }
+    BOOL usable = sg_anchorURI && indexOfSong(queue, sg_anchorURI, current) != NSNotFound;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (item != sg_candidateItem || ![uri isEqualToString:sg_candidateURI]) {
+        sg_candidateItem = item;
+        sg_candidateURI = [uri copy];
+        sg_candidateSince = now;
+        if (usable) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ enforceEveryTilt(); });
+            return;
+        }
+    } else if (usable && now - sg_candidateSince < 0.5) {
+        return;
+    }
+    sg_anchorItem = item;
+    sg_anchorURI = sg_candidateURI;
+    sg_candidateURI = nil;
+    SGLog(@"redesign player: covers counted from cell %ld, '%@' (song %ld of %lu in the queue)", (long)item,
+          queue[current].trackTitle ?: @"", (long)current + 1, (unsigned long)queue.count);
+}
+
+// The song a cover cell shows; nil when it cannot be told.
+static SPTPlayerTrack *songOfTilt(UIView *tilt, NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
+    NSInteger anchor = indexOfSong(queue, sg_anchorURI, current);
+    NSInteger index = SGRCoverQueueIndex(SGRCoverTiltItem(tilt, coverCellClass()), sg_anchorItem, anchor, (NSInteger)queue.count);
+    return index == NSNotFound ? nil : queue[index];
 }
 
 // The player cover view a picture is in, nil for any other picture.
@@ -380,19 +456,17 @@ static UIView *playerTiltOf(UIView *view) {
     return nil;
 }
 
-// The cover of the mod's for a picture in the player: only in the cell that has it, and only while the song it was
-// put there for plays.
+// The cover of the mod's for a picture in the player: the one its cell's song has (enforceCustomCoverInTilt).
 static UIImage *customCoverForPicture(UIView *view) {
-    UIView *tilt = sg_coveredTilt;
-    if (!tilt || playerTiltOf(view) != tilt) return nil;
-    if (![SGURIString(SGPlayerState().track.URI) isEqualToString:sg_coveredURI]) return nil;
-    return currentCustomCover();
+    UIView *tilt = playerTiltOf(view);
+    return tilt ? objc_getAssociatedObject(tilt, &kShownCoverKey) : nil;
 }
 
 // A cell that should not have the cover: the overlay comes off, the marked pictures leave, the placeholder shows
 // again, and Spotify's own picture for its song goes back in.
 static void uncoverTilt(UIView *tilt) {
     if (!tilt) return;
+    objc_setAssociatedObject(tilt, &kShownCoverKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGOverlayCover(coverIn(tilt), nil);
     SGUnshowMarkedCovers(tilt);
     SGForEachView(tilt, ^(UIView *view) {
@@ -402,39 +476,22 @@ static void uncoverTilt(UIView *tilt) {
     });
 }
 
+// Each cover cell shows its own song's cover of the mod's, if it has one, and Spotify's own picture if not.
 static void enforceCustomCoverInTilt(UIView *tilt) {
     if (!inCoverCell(tilt)) return;
-    UIImage *custom = currentCustomCover();
-    NSString *uri = SGURIString(SGPlayerState().track.URI) ?: @"";
+    NSInteger current = NSNotFound;
+    NSArray<SPTPlayerTrack *> *queue = queueOf(SGPlayerState(), &current);
+    updateAnchor(queue, current);
+    SPTPlayerTrack *song = songOfTilt(tilt, queue, current);
+    UIImage *custom = song ? customCoverOf(song) : nil;
     if (!custom) {
-        // The last song's cover comes off: the next one, with none of the mod's, kept it.
-        if (sg_coveredTilt) uncoverTilt(sg_coveredTilt);
-        sg_coveredTilt = nil;
-        sg_coveredURI = nil;
         uncoverTilt(tilt);
         return;
     }
-    if (![uri isEqualToString:sg_coveredURI ?: @""]) {
-        // Another song: its cell is found again (the one that had the cover is now the last song's).
-        if (sg_coveredTilt) uncoverTilt(sg_coveredTilt);
-        sg_coveredTilt = nil;
-        sg_coveredURI = [uri copy];
-    }
-    BOOL moving = NO;
-    static Class cellClass;
-    if (!cellClass) cellClass = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
-    UIView *picked = SGRPickCoverTilt(sg_tilts.allObjects, cellClass, &moving);
-    if (picked && picked != sg_coveredTilt) {
-        UIView *before = sg_coveredTilt;
-        if (before) uncoverTilt(before);
-        sg_coveredTilt = picked;
-        SGLog(@"redesign player: '%@' has a cover of the mod's, on the middle cover cell of %lu%@",
-              SGPlayerState().track.trackTitle ?: @"", (unsigned long)sg_tilts.count, before ? @", taken off the one before" : @"");
-    }
-    if (tilt != sg_coveredTilt) {
-        // Another song's cell (the one before or after), or none picked yet while the list moves.
-        uncoverTilt(tilt);
-        return;
+    if (objc_getAssociatedObject(tilt, &kShownCoverKey) != custom) {
+        objc_setAssociatedObject(tilt, &kShownCoverKey, custom, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGLog(@"redesign player: '%@' has a cover of the mod's, on cover cell %ld%@", song.trackTitle ?: @"",
+              (long)SGRCoverTiltItem(tilt, coverCellClass()), song == queue[current] ? @" (playing)" : @"");
     }
     // Over the cover box at once: Spotify's own picture view there comes only once its loading returns.
     SGOverlayCover(coverIn(tilt), custom);

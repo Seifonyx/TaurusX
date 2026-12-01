@@ -8,7 +8,10 @@
 //   3 while the list is being swiped: nothing picked, and moving said
 //   4 the middle cell hidden (Spotify hides the cells out of view): nothing picked, not a neighbour
 //   5 a cover view outside the list (the bar's) is never picked
-// The log ends with "playercover checks: n of 5 right -- PASS".
+//   6 stopped part way between two cells without a finger (Spotify's own scroll for the skip button): not at rest
+//   7 each cell's song counted from the one at rest: mid-swipe the cell sliding in is the next song of the queue, the
+//     one before is the song before, and a cell past the queue's end is none
+// The log ends with "playercover checks: n of 7 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Redesigned/Player/PlayerCoverPick.h"
@@ -133,6 +136,42 @@ static Class sg_cellClass;
     if (!right) failures++;
     NSLog(@"[harness] check 5 a cover view outside the list: picked %@ -- %@", picked.accessibilityIdentifier ?: @"none",
           right ? @"ok" : @"WRONG");
+
+    [bar removeFromSuperview];
+
+    // 6
+    self.list.contentOffset = CGPointMake(1.5 * self.list.bounds.size.width, 0);
+    [self.list layoutIfNeeded];
+    picked = SGRPickCoverTilt(self.tilts, sg_cellClass, &moving);
+    right = !picked && moving;
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check 6 stopped part way, no finger: picked %@, moving %d -- %@", picked.accessibilityIdentifier ?: @"none",
+          moving, right ? @"ok" : @"WRONG");
+
+    // 7 The queue: Csm, Dark Knight Dummo, Deep End (playing), Death Metal, Eldia's Saviour; at rest on the cell of item 1.
+    NSArray *queue = @[@"Csm", @"Dark Knight Dummo", @"Deep End", @"Death Metal", @"Eldia's Saviour"];
+    [self pageTo:1];
+    UIView *rest = SGRPickCoverTilt(self.tilts, sg_cellClass, &moving);
+    NSInteger anchorItem = SGRCoverTiltItem(rest, sg_cellClass), anchorIndex = 2;
+    self.list.contentOffset = CGPointMake(1.4 * self.list.bounds.size.width, 0);
+    [self.list layoutIfNeeded];
+    NSMutableArray *seen = [NSMutableArray array];
+    BOOL sliding = NO;
+    for (UIView *tilt in self.tilts) {
+        NSInteger item = SGRCoverTiltItem(tilt, sg_cellClass);
+        NSInteger index = SGRCoverQueueIndex(item, anchorItem, anchorIndex, (NSInteger)queue.count);
+        NSString *song = index == NSNotFound ? @"none" : queue[index];
+        [seen addObject:[NSString stringWithFormat:@"cell %ld %@", (long)item, song]];
+        if (item == 2 && [song isEqualToString:@"Death Metal"]) sliding = YES;
+    }
+    NSInteger before = SGRCoverQueueIndex(0, anchorItem, anchorIndex, (NSInteger)queue.count);
+    NSInteger pastEnd = SGRCoverQueueIndex(4, anchorItem, anchorIndex, (NSInteger)queue.count);
+    right = anchorItem == 1 && sliding && before == 1 && pastEnd == NSNotFound;
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check 7 songs of the cells mid-swipe: %@; cell 0 is song %ld, cell 4 is %@ -- %@",
+          [seen componentsJoinedByString:@", "], (long)before, pastEnd == NSNotFound ? @"none" : @"a song", right ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] playercover checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");

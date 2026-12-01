@@ -1,9 +1,18 @@
-// Which of the player's cover cells a cover of the mod's (Edit info) belongs on (PlayerCoverPick.m).
+// Which of the player's cover cells shows which song, for covers of the mod's (Edit info) (PlayerCoverPick.m).
 #import <UIKit/UIKit.h>
 
-// The player's covers are a list with a cell per song of the queue (the last one, this one, the next one), side by
-// side for swiping. A cover of the mod's is the playing song's, so it goes on one cell only: the one in the middle of
-// its list once the list is still. Of `tilts` (the cover views, each in a cell of class `cellClass` in a
-// UICollectionView), that one's; nil when none is in the middle. `moving` is set when a list is being swiped or is
-// still gliding: then nothing is picked, and the cell that has the cover keeps it.
+// The player's covers are a list with a cell per song of the queue (the ones before, this one, the ones after), side by
+// side for swiping. Of `tilts` (the cover views, each in a cell of class `cellClass` in a UICollectionView), the one
+// whose cell the list is at rest on: in the middle and lined up with the list's edge. nil when none is. `moving` is set
+// when a list is being swiped, is still gliding, or is part way between two cells (a scroll of Spotify's own, as the
+// skip button makes, is neither dragging nor decelerating).
 UIView *SGRPickCoverTilt(NSArray<UIView *> *tilts, Class cellClass, BOOL *moving);
+
+// The item of a cover view's cell in its list; NSNotFound if it is in none.
+NSInteger SGRCoverTiltItem(UIView *tilt, Class cellClass);
+
+// The queue index of the song the cell at `item` shows, from an anchor: the cell at `anchorItem` was seen at rest
+// showing the song at `anchorIndex` of the queue (the songs before, this one, the ones after, in order). The cells are
+// the queue's songs in order, so another cell is as far along the queue as it is from the anchor's. NSNotFound when that
+// is off either end of the queue (`count` songs), or there is no anchor.
+NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anchorIndex, NSInteger count);
