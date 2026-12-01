@@ -1,4 +1,4 @@
-// The test runner (Diagnostics/TestRunner.m), as the developer's computer uses it: a test-run.json put in
+// The test runner (App/TestRunner/TestRunner.m), as the developer's computer uses it: a test-run.json put in
 // Documents/spoti.pw is run, its taps made as a finger's on the app's own views, and a results file written. Checks:
 //   1 with Test builds off, a run put there is left alone
 //   2 with it on, the run is taken (the file goes) and its tap reaches the button by its title, as a finger's
@@ -6,7 +6,7 @@
 //   4 a step it does not know ends the run with "== failed at step n"
 // The log ends with "testrunner checks: n of 4 right -- PASS".
 #import <UIKit/UIKit.h>
-#import "Diagnostics.h"
+#import "TestRunner.h"
 
 extern NSString *const SGKeyUpdateTestBuilds;
 

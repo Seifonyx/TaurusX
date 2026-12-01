@@ -22,7 +22,8 @@
 #import <mach/mach_time.h>
 #import <objc/message.h>
 #import "Core/SGCore.h"
-#import "Diagnostics.h"
+#import "Diagnostics/Diagnostics.h"
+#import "TestRunner.h"
 #import "App/About/About.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"

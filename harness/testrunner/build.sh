@@ -1,4 +1,4 @@
 #!/bin/sh
-# Diagnostics/TestRunner.m in an app of its own (see main.m).
+# App/TestRunner/TestRunner.m in an app of its own (see main.m).
 . "$(dirname "$0")/../common.sh"
-build_app TestRunnerHarness pw.taurus.testrunnerharness "" "Diagnostics/TestRunner.m"
+HARNESS_CFLAGS="-I$SRC/App/TestRunner" build_app TestRunnerHarness pw.taurus.testrunnerharness "" "App/TestRunner/TestRunner.m"
