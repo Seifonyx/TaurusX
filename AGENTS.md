@@ -89,6 +89,17 @@ Nothing reaches the app untested. For every change, feature or fix:
    (`gh release view v<version>`). The app updates itself from it. Anything else pushed to `taurus-060`
    is tested again before it is built.
 
+### Test builds and releases
+
+The owner asked (2026-12-01) that only versions whose fixes are confirmed on the phone go to everyone. Every
+build of `taurus-060` is published as a GitHub **pre-release**, a test build (`harness/publish.sh`): the in-app
+update skips pre-releases unless Settings > About > Test builds is on, which only the owner's phone has. When
+the owner confirms a build on the device, make that same build the release for everyone:
+
+    gh release edit v<version> -R Seifonyx/TaurusX --prerelease=false --latest
+
+Never promote a build that is not confirmed. "Released" below means published as a test build.
+
 ### Small changes: release, then test
 
 The owner asked (2026-11-30) that small fixes and updates that are not significant or risky be released
