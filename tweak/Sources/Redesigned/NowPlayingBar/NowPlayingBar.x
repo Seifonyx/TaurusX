@@ -297,9 +297,69 @@ static void restyleCardContent(UIView *card) {
 // ElementView 166x20 in a 174x44 view, was drawn at -83,-10 (centred on the cell's corner), two or three times after
 // every change (the phone's frame log, 1 December). After the list and its cells lay out, the cells are laid out at
 // once, and a block still centred on its superview's corner is put in the middle of it, where its layout puts it.
+// The title block's own class (an ElementView of BarTrackInfoElementProps) is hooked once the bar first holds one: a
+// centre Spotify sets on the holder's corner is put in the holder's middle as it is set, before any frame is drawn.
+// Fixed only after the list's and cells' layout (0.60.6.45), it was still drawn there for a frame once or twice a change
+// of song: Spotify sets it outside those passes (the phone's frame log, 1 December, 19:15).
+static BOOL cornerCentre(UIView *view, CGPoint centre) {
+    UIView *holder = view.superview;
+    CGSize size = view.bounds.size;
+    return holder && size.width >= 40 && holder.bounds.size.width > size.width && fabs(centre.x) < 1 && fabs(centre.y) < 1;
+}
+
+static CGPoint holderMiddle(UIView *view) {
+    return CGPointMake(CGRectGetMidX(view.superview.bounds), CGRectGetMidY(view.superview.bounds));
+}
+
+static void noteTitleBlockMoved(UIView *view) {
+    static NSUInteger logged;
+    if (logged++ < 6) SGLog(@"now playing bar: the title block's centre set on its holder's corner; put in its middle (%.0fx%.0f)",
+                            view.bounds.size.width, view.bounds.size.height);
+}
+
+%group SGRBarTitleBlock
+%hook SGRBarTitleBlockClass
+- (void)setCenter:(CGPoint)centre {
+    UIView *view = (UIView *)self;
+    if (cornerCentre(view, centre)) {
+        noteTitleBlockMoved(view);
+        centre = holderMiddle(view);
+    }
+    %orig(centre);
+}
+- (void)setFrame:(CGRect)frame {
+    UIView *view = (UIView *)self;
+    CGPoint centre = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    if (view.superview && frame.size.width >= 40 && view.superview.bounds.size.width > frame.size.width && fabs(centre.x) < 1 && fabs(centre.y) < 1) {
+        noteTitleBlockMoved(view);
+        CGPoint middle = CGPointMake(CGRectGetMidX(view.superview.bounds), CGRectGetMidY(view.superview.bounds));
+        frame.origin = CGPointMake(middle.x - frame.size.width / 2, middle.y - frame.size.height / 2);
+    }
+    %orig(frame);
+}
+- (void)didMoveToSuperview {
+    %orig;
+    UIView *view = (UIView *)self;
+    if (cornerCentre(view, view.center)) {
+        noteTitleBlockMoved(view);
+        view.center = holderMiddle(view);
+    }
+}
+%end
+%end
+
+static void hookTitleBlock(UIView *view) {
+    static BOOL hooked;
+    if (hooked || ![NSStringFromClass(view.class) containsString:@"TrackInfoElementProps"]) return;
+    hooked = YES;
+    %init(SGRBarTitleBlock, SGRBarTitleBlockClass = view.class);
+    SGLog(@"now playing bar: the title block's class hooked (%@)", NSStringFromClass(view.class));
+}
+
 static void settleTitleCell(UIView *cell) {
     [cell layoutIfNeeded];
     SGForEachView(cell, ^(UIView *view) {
+        hookTitleBlock(view);
         UIView *holder = view.superview;
         CGRect frame = view.frame;
         if (!holder || view == cell || frame.size.width < 40 || holder.bounds.size.width <= frame.size.width) return;

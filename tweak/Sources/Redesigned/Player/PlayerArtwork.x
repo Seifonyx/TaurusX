@@ -816,8 +816,16 @@ static void enforceEveryTilt(void) {
         // The player closed: its list is loaded again for the new song before it opens, so the cells' songs from before
         // are forgotten. Kept, the cell in the middle was taken for the last song for most of a second after opening (the
         // phone's frame log, 1 December: 'U could tëll' on Myself's cell for 600 ms).
+        // On the screen, not only in a window: the closed player keeps its views in one (the phone's frame log, 1 December
+        // 19:16: the map kept, Breathe's cell taken for U could tëll's for 0.8 s after opening).
         BOOL playerShown = NO;
-        for (UIView *tilt in sg_tilts.allObjects) playerShown = playerShown || tilt.window != nil;
+        for (UIView *tilt in sg_tilts.allObjects) {
+            if (!tilt.window) continue;
+            BOOL hidden = NO;
+            for (UIView *v = tilt; v && !hidden; v = v.superview) hidden = v.hidden || v.alpha < 0.01;
+            CGRect f = [tilt convertRect:tilt.bounds toView:nil];
+            if (!hidden && CGRectIntersectsRect(f, tilt.window.bounds)) playerShown = YES;
+        }
         if (!playerShown) {
             sg_cellSongs = nil;
             sg_anchorItem = NSNotFound;
