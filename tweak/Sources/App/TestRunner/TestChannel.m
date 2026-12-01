@@ -103,6 +103,8 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
     });
 }
 
+static void take(NSString *token, NSString *sha, NSDictionary *run);
+
 static void look(void) {
     if (sg_busy || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     if (![NSUserDefaults.standardUserDefaults boolForKey:SGKeyUpdateTestBuilds]) return;
@@ -122,22 +124,37 @@ static void look(void) {
         NSData *data = [[NSData alloc] initWithBase64EncodedString:content options:NSDataBase64DecodingIgnoreUnknownCharacters];
         id run = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         BOOL seen = [sha isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:kLastRunKey]];
-        [NSUserDefaults.standardUserDefaults setObject:sha forKey:kLastRunKey];
-        // Taken: deleted there, so the computer knows, and a run is never run twice.
-        send(requestFor(@"run.json", @"DELETE", token), @{@"message": @"taken by the phone", @"sha": sha}, ^(NSInteger deleted, NSDictionary *unused) {
-            if (seen || ![run isKindOfClass:NSDictionary.class]) {
-                dispatch_async(dispatch_get_main_queue(), ^{ sg_busy = NO; });
-                return;
-            }
-            NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
-            NSString *folder = [SGTestRunFolder() stringByAppendingPathComponent:@"test-results"];
-            [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
-            NSString *path = [folder stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
-            SGLog(@"test channel: run %@ taken from GitHub", name);
-            dispatch_async(SGTestRunQueue(), ^{
-                SGTestRun(run, path);
-                uploadResults(token, name, path);
+        if (!seen && [run isKindOfClass:NSDictionary.class]) {
+            // Asked first: Start takes it; Not now leaves it there for the next time the app comes to the front.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGTestRunAsk(run, [@"github:" stringByAppendingString:sha], ^{
+                    take(token, sha, run);
+                }, ^{
+                    sg_busy = NO;
+                });
             });
+            return;
+        }
+        // Run already, or unreadable: deleted there so the computer knows.
+        send(requestFor(@"run.json", @"DELETE", token), @{@"message": @"taken by the phone", @"sha": sha}, ^(NSInteger deleted, NSDictionary *unused) {
+            dispatch_async(dispatch_get_main_queue(), ^{ sg_busy = NO; });
+        });
+    });
+}
+
+// Started: taken from GitHub (deleted there, so the computer knows, and a run is never run twice), run, its results
+// uploaded.
+static void take(NSString *token, NSString *sha, NSDictionary *run) {
+    [NSUserDefaults.standardUserDefaults setObject:sha forKey:kLastRunKey];
+    send(requestFor(@"run.json", @"DELETE", token), @{@"message": @"taken by the phone", @"sha": sha}, ^(NSInteger deleted, NSDictionary *unused) {
+        NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
+        NSString *folder = [SGTestRunFolder() stringByAppendingPathComponent:@"test-results"];
+        [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *path = [folder stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
+        SGLog(@"test channel: run %@ taken from GitHub", name);
+        dispatch_async(SGTestRunQueue(), ^{
+            SGTestRun(run, path);
+            uploadResults(token, name, path);
         });
     });
 }

@@ -23,6 +23,7 @@
 #import <mach/mach_time.h>
 #import <objc/message.h>
 #import "Core/SGCore.h"
+#import "Settings/SGPageStyle.h"
 #import "Diagnostics/Diagnostics.h"
 #import "TestRunner.h"
 #import "App/About/About.h"
@@ -523,6 +524,56 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     endBanner([NSString stringWithFormat:@"Test finished in %.0f s", CACurrentMediaTime() - started], YES);
 }
 
+#pragma mark - asking first
+
+// A run waits for the phone's owner to start it (asked for on 1 December: the phone may be in their hand doing other
+// things): "Test ready" with what it is and how long, Start or Not now. Not now leaves it waiting and asks again when
+// the app next comes to the front.
+static BOOL sg_asking;
+static NSMutableSet<NSString *> *sg_putOff;
+
+BOOL SGTestRunPutOff(NSString *key) {
+    return key && [sg_putOff containsObject:key];
+}
+
+void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void)) {
+    if (sg_asking || SGTestRunPutOff(key)) {
+        if (later) later();
+        return;
+    }
+    UIViewController *top = SGTopController();
+    if (!top || top.presentedViewController.isBeingPresented) {
+        if (later) later();
+        return;
+    }
+    NSArray *steps = [run[@"steps"] isKindOfClass:NSArray.class] ? run[@"steps"] : @[];
+    NSTimeInterval estimate = 0;
+    for (id step in steps)
+        if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
+    sg_asking = YES;
+    NSString *message = [NSString stringWithFormat:@"%@ · %lu step%@ · about %.0f s.\nSpotify will play, skip and open the player by itself; "
+                                                   @"a banner at the top counts down.", run[@"id"] ?: @"a test", (unsigned long)steps.count,
+                                                   steps.count == 1 ? @"" : @"s", MAX(1, ceil(estimate))];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test ready" message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *go = [UIAlertAction actionWithTitle:@"Start" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        sg_asking = NO;
+        start();
+    }];
+    [alert addAction:go];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        sg_asking = NO;
+        if (key) {
+            if (!sg_putOff) sg_putOff = [NSMutableSet set];
+            [sg_putOff addObject:key];
+        }
+        SGLog(@"test runner: %@ put off", run[@"id"] ?: @"?");
+        if (later) later();
+    }]];
+    alert.preferredAction = go;
+    [top presentViewController:alert animated:YES completion:nil];
+}
+
 static BOOL sg_running;
 
 BOOL SGTestRunPending(void) {
@@ -530,8 +581,9 @@ BOOL SGTestRunPending(void) {
     NSString *folder = SGTestRunFolder();
     NSString *request = [folder stringByAppendingPathComponent:@"test-run.json"];
     NSData *data = [NSData dataWithContentsOfFile:request];
-    if (!data) return NO;
-    [NSFileManager.defaultManager removeItemAtPath:request error:nil];
+    if (!data || sg_asking) return NO;
+    NSString *key = [NSString stringWithFormat:@"usb:%lu:%lu", (unsigned long)data.length, (unsigned long)data.hash];
+    if (SGTestRunPutOff(key)) return NO;
     id run = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     NSString *results = [folder stringByAppendingPathComponent:@"test-results"];
     [NSFileManager.defaultManager createDirectoryAtPath:results withIntermediateDirectories:YES attributes:nil error:nil];
@@ -542,12 +594,15 @@ BOOL SGTestRunPending(void) {
     }
     NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
     NSString *path = [results stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
-    sg_running = YES;
-    SGLog(@"test runner: %@ started", name);
-    dispatch_async(SGTestRunQueue(), ^{
-        SGTestRun(run, path);
-        dispatch_async(dispatch_get_main_queue(), ^{ sg_running = NO; });
-    });
+    SGTestRunAsk(run, key, ^{
+        [NSFileManager.defaultManager removeItemAtPath:request error:nil];
+        sg_running = YES;
+        SGLog(@"test runner: %@ started", name);
+        dispatch_async(SGTestRunQueue(), ^{
+            SGTestRun(run, path);
+            dispatch_async(dispatch_get_main_queue(), ^{ sg_running = NO; });
+        });
+    }, nil);
     return YES;
 }
 
@@ -555,5 +610,10 @@ __attribute__((constructor)) static void watchForTestRuns(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         // A run-loop timer on main: nothing while the app is in the background, when there is no screen to test.
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { SGTestRunPending(); }];
+        // A run put off is asked about again the next time the app comes to the front.
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [sg_putOff removeAllObjects];
+        }];
     });
 }

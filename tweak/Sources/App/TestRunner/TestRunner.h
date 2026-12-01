@@ -14,3 +14,7 @@ dispatch_queue_t SGTestRunQueue(void);
 // one for that repository) is kept in the Keychain; nil when none is set. An empty one removes it.
 NSString *SGTestChannelToken(void);
 BOOL SGTestChannelSetToken(NSString *token);
+// Asks the phone's owner before a run (Start / Not now); `start` on Start. A run put off under `key` is not asked about
+// again until the app next comes to the front; then `later` is called at once. Main thread.
+void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void));
+BOOL SGTestRunPutOff(NSString *key);
