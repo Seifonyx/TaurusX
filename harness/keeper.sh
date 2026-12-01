@@ -200,9 +200,13 @@ while :; do
         last_scan=$e
         work=$(scan "$last_heads")
         if [ -n "$work" ]; then
-            printf '%s\n' "$work" > "$RUNNER_TEMP/keeper-work"
+            # A release before any tests, and one push at a time with a fresh look after each: a [quick] release waited
+            # 12 minutes behind a test run taken first (1 December).
+            { printf '%s\n' "$work" | awk '$2 == "taurus-060"'; printf '%s\n' "$work" | awk '$2 != "taurus-060"'; } > "$RUNNER_TEMP/keeper-work"
             did=no
-            while read -r w_sha w_branch; do process "$w_sha" "$w_branch" < /dev/null && did=yes; done < "$RUNNER_TEMP/keeper-work"
+            while read -r w_sha w_branch; do
+                if process "$w_sha" "$w_branch" < /dev/null; then did=yes; break; fi
+            done < "$RUNNER_TEMP/keeper-work"
             # After work, straight to the next look; with every push taken already, the usual wait.
             [ $did = yes ] && continue
         fi
