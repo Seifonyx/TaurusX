@@ -257,7 +257,11 @@ static CGPoint pointFor(NSDictionary *step, NSString *atKey) {
         NSMutableArray<UIView *> *shown = [NSMutableArray array];
         for (UIWindow *window in windows()) {
             SGForEachView(window, ^(UIView *view) {
-                if (matches(view, step) && isShown(view)) [shown addObject:view];
+                if (!matches(view, step) || !isShown(view)) return;
+                // Its middle on the screen, where the finger goes: a copy of the bar parked mostly off it is shown
+                // but cannot be tapped (1 December: a tap sent to 546,669 on a 390-wide screen).
+                CGRect frame = [view.window convertRect:[view convertRect:view.bounds toView:nil] toWindow:nil];
+                if (CGRectContainsPoint(view.window.screen.bounds, CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)))) [shown addObject:view];
             });
         }
         NSUInteger index = [step[@"index"] unsignedIntegerValue];
