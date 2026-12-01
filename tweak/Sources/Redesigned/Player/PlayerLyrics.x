@@ -831,6 +831,18 @@ static void refreshPlayerInfoLabels(void) {
 
 %hook UILabel
 - (void)setText:(NSString *)text {
+    // Probe (1 December): the bar showed the song before's name for one frame after each change of song. Each change of
+    // a label's text inside the bar is logged with its time, the first 80, to tell whose it is.
+    {
+        UIView *bar = sgr_nowPlayingRoot;
+        static NSUInteger barTexts;
+        if (bar && barTexts < 80 && ![self.text isEqualToString:text ?: @""] && [(UIView *)self isDescendantOfView:bar]) {
+            barTexts++;
+            CGRect frame = [(UIView *)self convertRect:((UIView *)self).bounds toView:bar];
+            SGLog(@"redesign bar probe: label %p at %.0f,%.0f %.0fx%.0f%@: \"%@\" -> \"%@\"", self, frame.origin.x, frame.origin.y,
+                  frame.size.width, frame.size.height, ((UIView *)self).window ? @"" : @" (no window)", self.text ?: @"", text ?: @"");
+        }
+    }
     NSString *identifier = self.accessibilityIdentifier;
     if ([identifier isEqualToString:@"now-playing-title-label"] || [identifier isEqualToString:@"now-playing-subtitle-label"] ) {
         SPTPlayerTrack *track = SGPlayerState().track;

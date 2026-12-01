@@ -22,6 +22,7 @@
 #import "Player.h"
 #import "PlayerCoverPick.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static const CGFloat kPausedScale = 0.84;
 // The bar's 40pt cover lives in a tilt view of its own; the player's is 354. The preview's room under
@@ -374,6 +375,17 @@ static Class coverCellClass(void) {
 // wrong order would put the wrong covers on the cells before). The mod read a `past` the state does not have, so it
 // had no songs before this one at all ("song 1 of 3 in the queue", 1 December).
 static NSInteger sg_reverseOrder;
+// Kept once learnt: it is Spotify's, not the queue's (learnt on the phone, 1 December: oldest first). Unkept, every
+// launch went without the songs before until the first step on.
+static NSString *const kPlayedOrderKey = @"spotifyglass.redesign.player.playedOrder";
+
+static void loadPlayedOrder(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSInteger kept = [NSUserDefaults.standardUserDefaults integerForKey:kPlayedOrderKey];
+        if (kept == 1 || kept == -1) sg_reverseOrder = kept;
+    });
+}
 
 static NSArray *playedOf(SPTPlayerState *state) {
     id played = [state respondsToSelector:@selector(reverse)] ? state.reverse : nil;
@@ -393,7 +405,9 @@ static NSString *titlesOf(NSArray *tracks, NSUInteger count) {
 // this one's index.
 static NSArray<SPTPlayerTrack *> *queueOf(SPTPlayerState *state, NSInteger *current) {
     NSMutableArray<SPTPlayerTrack *> *queue = [NSMutableArray array];
-    NSArray *played = sg_reverseOrder ? playedOf(state) : nil;
+    loadPlayedOrder();
+    NSArray *played = playedOf(state);
+    if (!sg_reverseOrder && played.count > 1) played = nil;
     Class trackClass = NSClassFromString(@"SPTPlayerTrack");
     NSArray *before = sg_reverseOrder == 1 ? played.reverseObjectEnumerator.allObjects : played;
     for (id track in before)
@@ -439,11 +453,65 @@ static BOOL mapHasSong(NSString *uri) {
 // The list at rest with the playing song: a new pair is taken at once when there is no map yet or its song is not in
 // the map (another queue, or the first look); a pair whose song the map has (the moment at a change when the list and
 // the song disagree) only once it has held for half a second.
+// What the cover list's data source and cells hold, to tell each cell's song from Spotify itself rather than by counting
+// (1 December: the counting put a cover on the wrong cell for a moment at each change of song). Logged at the first
+// rests only: the data source's class, whether it answers itemIdentifierForIndexPath:, each visible cell's item and its
+// description, and the cell's and the data source's instance variables.
+static NSString *ivarsOf(id object, NSUInteger max) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (Class c = object_getClass(object); c && c != NSObject.class && c != UIView.class && c != UIResponder.class
+         && names.count < max; c = class_getSuperclass(c)) {
+        unsigned int count = 0;
+        Ivar *ivars = class_copyIvarList(c, &count);
+        for (unsigned int i = 0; i < count && names.count < max; i++) {
+            const char *name = ivar_getName(ivars[i]), *type = ivar_getTypeEncoding(ivars[i]);
+            [names addObject:[NSString stringWithFormat:@"%s:%s", name ?: "?", type ?: "?"]];
+        }
+        free(ivars);
+    }
+    return [names componentsJoinedByString:@" "];
+}
+
+static void probeCoverList(UIView *tilt) {
+    static NSUInteger probes;
+    if (probes >= 3) return;
+    UIView *cell = nil;
+    UICollectionView *list = nil;
+    for (UIView *v = tilt; v; v = v.superview) {
+        if (!cell && [v isKindOfClass:coverCellClass()]) cell = v;
+        if (cell && [v isKindOfClass:UICollectionView.class]) { list = (UICollectionView *)v; break; }
+    }
+    if (!list) return;
+    probes++;
+    id source = list.dataSource;
+    SEL itemSel = NSSelectorFromString(@"itemIdentifierForIndexPath:");
+    BOOL answers = [source respondsToSelector:itemSel];
+    SGLog(@"redesign player: probe cover list %@, data source %@, answers itemIdentifierForIndexPath: %d, %ld item(s)",
+          NSStringFromClass(list.class), source ? NSStringFromClass([source class]) : @"none", answers,
+          (long)[list numberOfItemsInSection:0]);
+    if (probes == 1) {
+        SGLog(@"redesign player: probe cover cell ivars: %@", ivarsOf(cell, 30));
+        if (source) SGLog(@"redesign player: probe data source ivars: %@", ivarsOf(source, 30));
+    }
+    for (UICollectionViewCell *visible in list.visibleCells) {
+        NSIndexPath *path = [list indexPathForCell:visible];
+        NSString *item = @"-";
+        if (answers && path) {
+            id identifier = ((id (*)(id, SEL, NSIndexPath *))objc_msgSend)(source, itemSel, path);
+            NSString *text = [identifier description] ?: @"nil";
+            item = [NSString stringWithFormat:@"%@: %@", identifier ? NSStringFromClass([identifier class]) : @"nil",
+                    text.length > 300 ? [text substringToIndex:300] : text];
+        }
+        SGLog(@"redesign player: probe cell %ld%@: %@", (long)path.item, visible.hidden ? @" (hidden)" : @"", item);
+    }
+}
+
 static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
     NSString *uri = current != NSNotFound ? SGURIString(queue[current].URI) : nil;
     BOOL moving = NO;
     UIView *picked = SGRPickCoverTilt(sg_tilts.allObjects, coverCellClass(), &moving);
     NSInteger item = picked && !moving ? SGRCoverTiltItem(picked, coverCellClass()) : NSNotFound;
+    if (item != NSNotFound) probeCoverList(picked);
     if (item == NSNotFound || !uri.length) {
         sg_candidateURI = nil;
         return;
@@ -510,10 +578,10 @@ static void listLoaded(NSString *how) {
     NSArray *played = playedOf(state);
     NSInteger current = NSNotFound;
     // The played songs' order must be known to count them, unless there is at most one.
+    loadPlayedOrder();
     if (played.count > 1 && !sg_reverseOrder) {
         sg_listQueue = nil;
     } else {
-        if (played.count == 1 && !sg_reverseOrder) sg_reverseOrder = -1;
         sg_listQueue = queueOf(state, &current);
     }
     static NSUInteger logged;
@@ -708,10 +776,14 @@ static void enforceEveryTilt(void) {
         NSArray *played = playedOf(state);
         // Only a step on by one (the new song was the one to come next): the song just left is then the nearest played
         // one. A song tapped further down a list makes a new queue, whose first played song can be the one left.
+        loadPlayedOrder();
         if (!sg_reverseOrder && _trackURI.length && played.count > 1 && [uri isEqualToString:_nextURI ?: @""]) {
             if ([SGURIString([(SPTPlayerTrack *)played.firstObject URI]) isEqualToString:_trackURI]) sg_reverseOrder = 1;
             else if ([SGURIString([(SPTPlayerTrack *)played.lastObject URI]) isEqualToString:_trackURI]) sg_reverseOrder = -1;
-            if (sg_reverseOrder) SGLog(@"redesign player: the state's played songs come %@", sg_reverseOrder == 1 ? @"nearest first" : @"oldest first");
+            if (sg_reverseOrder) {
+                [NSUserDefaults.standardUserDefaults setInteger:sg_reverseOrder forKey:kPlayedOrderKey];
+                SGLog(@"redesign player: the state's played songs come %@ (kept)", sg_reverseOrder == 1 ? @"nearest first" : @"oldest first");
+            }
         }
         static NSUInteger probes;
         if (probes++ < 8) {

@@ -160,8 +160,33 @@ static void followPlayer(void) {
         artworkLog(@"custom cover %@ could not be read; using the track's artwork", coverPath.lastPathComponent);
     }
     NSURL *url = nil;
+    NSString *picture = pictureOf(track, &url);
+    // A local file with no picture of its own and no cover of the mod's: Spotify's placeholder grey is published, so
+    // the player's background leaves the last song's colours. Left alone, it kept Death Metal's red for every song
+    // after it (1 December): the screens have nothing to read for such a song either.
+    if (!picture && SGLocalFileIs(uri)) {
+        NSString *none = [@"none:" stringByAppendingString:uri];
+        if ([none isEqualToString:sg_wantedKey]) return;
+        sg_wantedKey = none;
+        [sg_fetch cancel];
+        sg_fetch = nil;
+        static UIImage *grey;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+            format.scale = 1;
+            grey = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(64, 64) format:format]
+                imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                    [[UIColor colorWithWhite:0x28 / 255.0 alpha:1] setFill];
+                    UIRectFill(CGRectMake(0, 0, 64, 64));
+                }];
+        });
+        artworkLog(@"%@ has no picture: the placeholder grey", uri);
+        publish(grey, none, SGRArtworkQualityExact);
+        return;
+    }
     // A track whose metadata names no picture is its own key: only the screens can show it then.
-    NSString *key = pictureOf(track, &url) ?: [@"track:" stringByAppendingString:uri];
+    NSString *key = picture ?: [@"track:" stringByAppendingString:uri];
     if ([key isEqualToString:sg_wantedKey]) return;
     sg_wantedKey = key;
     [sg_fetch cancel];
