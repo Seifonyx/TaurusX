@@ -12,8 +12,8 @@
 //   7 each cell's song counted from the one at rest: mid-swipe the cell sliding in is the next song of the queue, the
 //     one before is the song before, and a cell past the queue's end is none
 //   8 the songs of the cells as the phone has them (numbered from 5000, no songs before the playing one in the queue):
-//     after a swipe on, the cell before keeps its song, so a swipe back shows its cover on the way; another queue
-//     forgets the old
+//     after a quick swipe three cells on, the cells before keep their songs, so a swipe back shows their covers on the
+//     way; another queue (cell 5000 another song) forgets the old
 // The log ends with "playercover checks: n of 8 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -177,18 +177,20 @@ static Class sg_cellClass;
           [seen componentsJoinedByString:@", "], (long)before, pastEnd == NSNotFound ? @"none" : @"a song", right ? @"ok" : @"WRONG");
 
     // 8 As on the phone (1 December): cells numbered from 5000, a queue with no songs before the playing one.
-    NSDictionary *map = SGRCoverCellSongs(nil, 5000, @[@"Death Metal", @"Deep End", @"Eldia's Saviour"], 0, NO, 4);
+    NSString *(^name)(id) = ^NSString *(id song) { return song; };
+    NSDictionary *map = SGRCoverCellSongs(nil, 5000, @[@"Death Metal", @"Deep End", @"Eldia's Saviour"], 0, 8, name);
     BOOL first = [map[@5000] isEqual:@"Death Metal"] && [map[@5001] isEqual:@"Deep End"] && !map[@4999];
-    // swiped on to Deep End: the cell before keeps Death Metal, so a swipe back shows its cover on the way
-    map = SGRCoverCellSongs(map, 5001, @[@"Deep End", @"Eldia's Saviour", @"I Know"], 0, YES, 4);
-    BOOL back = [map[@5000] isEqual:@"Death Metal"] && [map[@5001] isEqual:@"Deep End"] && [map[@5003] isEqual:@"I Know"];
-    // another queue, started again far off: nothing kept from the old one
-    NSDictionary *fresh = SGRCoverCellSongs(map, 4990, @[@"Breathe", @"Sorry Bout That"], 0, NO, 4);
-    BOOL dropped = !fresh[@5000] && [fresh[@4990] isEqual:@"Breathe"];
+    // a quick swipe on through Deep End and Eldia's Saviour, at rest next on cell 5003: what the cells had is kept
+    map = SGRCoverCellSongs(map, 5003, @[@"I Can't Handle Change", @"I Know", @"Like That"], 0, 8, name);
+    BOOL back = [map[@5000] isEqual:@"Death Metal"] && [map[@5001] isEqual:@"Deep End"] && [map[@5003] isEqual:@"I Can't Handle Change"]
+        && [map[@5005] isEqual:@"Like That"];
+    // another queue, numbered from 5000 again: cell 5000 is another song now, so nothing of the old is kept
+    NSDictionary *fresh = SGRCoverCellSongs(map, 5000, @[@"Breathe", @"Sorry Bout That"], 0, 8, name);
+    BOOL dropped = [fresh[@5000] isEqual:@"Breathe"] && !fresh[@5002] && !fresh[@5003];
     right = first && back && dropped;
     checks++;
     if (!right) failures++;
-    NSLog(@"[harness] check 8 the cells' songs: at rest on Death Metal %d, after a swipe on the cell before is still Death Metal %d, "
+    NSLog(@"[harness] check 8 the cells' songs: at rest on Death Metal %d, three cells on the cells before still known %d, "
           @"another queue forgets the old %d -- %@", first, back, dropped, right ? @"ok" : @"WRONG");
 
     NSLog(@"[harness] playercover checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,

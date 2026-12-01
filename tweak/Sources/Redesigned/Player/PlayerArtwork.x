@@ -392,10 +392,12 @@ static NSMutableDictionary<NSNumber *, SPTPlayerTrack *> *sg_cellSongs;
 static NSInteger sg_anchorItem = NSNotFound, sg_candidateItem = NSNotFound;
 static NSString *sg_anchorURI, *sg_candidateURI;
 static CFTimeInterval sg_candidateSince;
-static const NSInteger kCellsKept = 4;
+static const NSInteger kCellsKept = 8;
 
-static void mapCells(NSInteger item, NSArray<SPTPlayerTrack *> *queue, NSInteger current, BOOL keepBefore) {
-    sg_cellSongs = [SGRCoverCellSongs(sg_cellSongs, item, queue, current, keepBefore, kCellsKept) mutableCopy];
+static void mapCells(NSInteger item, NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
+    sg_cellSongs = [SGRCoverCellSongs(sg_cellSongs, item, queue, current, kCellsKept, ^NSString *(id song) {
+        return SGURIString(((SPTPlayerTrack *)song).URI) ?: @"";
+    }) mutableCopy];
 }
 
 static BOOL mapHasSong(NSString *uri) {
@@ -419,7 +421,7 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
     if (item == sg_anchorItem && [uri isEqualToString:sg_anchorURI]) {
         // The same rest: the songs after it again, in case the queue changed.
         sg_candidateURI = nil;
-        mapCells(item, queue, current, YES);
+        mapCells(item, queue, current);
         return;
     }
     if (sg_anchorURI && mapHasSong(uri)) {
@@ -433,11 +435,10 @@ static void updateAnchor(NSArray<SPTPlayerTrack *> *queue, NSInteger current) {
         }
         if (now - sg_candidateSince < 0.5) return;
     }
-    BOOL adjacent = sg_anchorItem != NSNotFound && labs(item - sg_anchorItem) <= 1;
     sg_anchorItem = item;
     sg_anchorURI = [uri copy];
     sg_candidateURI = nil;
-    mapCells(item, queue, current, adjacent);
+    mapCells(item, queue, current);
     NSMutableArray<NSString *> *cells = [NSMutableArray array];
     for (NSNumber *cell in [sg_cellSongs.allKeys sortedArrayUsingSelector:@selector(compare:)])
         [cells addObject:[NSString stringWithFormat:@"%@ '%@'", cell, sg_cellSongs[cell].trackTitle ?: @""]];

@@ -588,13 +588,17 @@ static NSString *sg_miniTrackURI;
         if (refreshGeneration != sg_miniRefreshGeneration) return;
         // The queue ended with the bar minimized: the pill has nothing left to show, so the whole bar comes back.
         if (!hasTrack() && SGRTabBarMinimized()) SGRSetTabBarMinimized(NO, YES);
-        refreshMini();
+        // A new song: the card restyled at once (its cover of the mod's on or off), not only at its next layout. Left
+        // to that, the last song's cover stayed on the bar for the songs after it until something laid it out again
+        // (1 December: Death Metal's on Dark Knight Dummo and Csm, taken off 11 s later).
+        if (trackChanged) SGRNowPlayingBarRefresh();
+        else refreshMini();
     });
     if (!trackChanged) return;
     // A new track's cover reaches the card a little after the state does.
     for (NSNumber *delay in @[@0.3, @1, @2.5]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (generation == sg_miniTrackGeneration) refreshMini();
+            if (generation == sg_miniTrackGeneration) SGRNowPlayingBarRefresh();
         });
     }
 }

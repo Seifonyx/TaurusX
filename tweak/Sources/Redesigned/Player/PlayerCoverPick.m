@@ -59,15 +59,21 @@ NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anc
 }
 
 NSDictionary<NSNumber *, id> *SGRCoverCellSongs(NSDictionary<NSNumber *, id> *before, NSInteger item, NSArray *queue,
-                                                NSInteger current, BOOL keepBefore, NSInteger kept) {
-    NSMutableDictionary<NSNumber *, id> *map = [NSMutableDictionary dictionary];
-    if (keepBefore) {
-        for (NSNumber *cell in before)
-            if (cell.integerValue < item && item - cell.integerValue <= kept) map[cell] = before[cell];
-    }
+                                                NSInteger current, NSInteger kept, NSString *(^keyOf)(id song)) {
+    NSMutableDictionary<NSNumber *, id> *fromQueue = [NSMutableDictionary dictionary];
+    BOOL disagrees = NO;
     for (NSInteger i = 0; i < (NSInteger)queue.count; i++) {
         NSInteger cell = item + (i - current);
-        if (labs(cell - item) <= kept) map[@(cell)] = queue[i];
+        if (labs(cell - item) > kept) continue;
+        fromQueue[@(cell)] = queue[i];
+        id had = before[@(cell)];
+        if (had && ![keyOf(had) isEqualToString:keyOf(queue[i])]) disagrees = YES;
     }
+    NSMutableDictionary<NSNumber *, id> *map = [NSMutableDictionary dictionary];
+    if (!disagrees) {
+        for (NSNumber *cell in before)
+            if (labs(cell.integerValue - item) <= kept) map[cell] = before[cell];
+    }
+    [map addEntriesFromDictionary:fromQueue];
     return map;
 }

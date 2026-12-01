@@ -18,9 +18,10 @@ NSInteger SGRCoverTiltItem(UIView *tilt, Class cellClass);
 NSInteger SGRCoverQueueIndex(NSInteger item, NSInteger anchorItem, NSInteger anchorIndex, NSInteger count);
 
 // Which song each cell shows, by item, made when the list comes to rest on `item` with the song at `current` of `queue`
-// playing: that cell is the playing song, the cells after and before it the queue's songs after and before it, and,
-// with `keepBefore` (the list moved one cell or none since `before` was made), the cells before it keep what `before`
-// had for them (the player's queue lists no songs before this one, so a swipe back needs it). Only cells within `kept`
-// of `item`.
+// playing: that cell is the playing song and the cells after and before it the queue's songs after and before it. The
+// cells `before` knew are kept, unless `before` disagrees with the queue about a cell (another queue): the player's queue
+// lists no songs before this one, so a swipe back needs the songs the cells had at earlier rests, and those rests can
+// be several cells away (a quick swipe on through songs rests on each for less than the half second that counts).
+// `keyOf` names a song (the same song comes as different objects). Only cells within `kept` of `item`.
 NSDictionary<NSNumber *, id> *SGRCoverCellSongs(NSDictionary<NSNumber *, id> *before, NSInteger item, NSArray *queue,
-                                                NSInteger current, BOOL keepBefore, NSInteger kept);
+                                                NSInteger current, NSInteger kept, NSString *(^keyOf)(id song));
