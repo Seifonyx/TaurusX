@@ -367,8 +367,10 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
     [super viewDidLayoutSubviews];
     CGFloat width = self.tableView.bounds.size.width;
     if (width <= 0) return;
-    CGFloat side = 16, y = self.embedded ? 28 : 4;
-    _mastheadTitle.frame = CGRectMake(side + 4, y, width - 2 * side, 41);
+    // Inside Spotify's Settings: its 12pt sides and its font for the TaurusX heading between the two lists.
+    CGFloat side = self.embedded ? 12 : 16, y = self.embedded ? 28 : 4;
+    if (self.embedded) _mastheadTitle.font = [SGSpotifyHeadingFont() fontWithSize:28];
+    _mastheadTitle.frame = CGRectMake(side + (self.embedded ? 0 : 4), y, width - 2 * side, 41);
     y += 41 + 14;
     if (!_searching) {
         _versionCard.frame = CGRectMake(side, y, width - 2 * side, 80);
@@ -565,6 +567,12 @@ static void placeEmbedded(UICollectionView *list, SGTaurusSettingsPage *page) {
     if (table.superview != list) [list addSubview:table];
     CGFloat width = list.bounds.size.width;
     if (width <= 0) return;
+    // TaurusX's rows take Spotify's fonts once its rows are there to read them from.
+    if (SGSpotifyLookFrom(list, table)) {
+        [table reloadData];
+        [page.view setNeedsLayout];
+        [table layoutIfNeeded];
+    }
     if (table.bounds.size.width != width) {
         table.frame = CGRectMake(0, list.contentSize.height, width, MAX(table.bounds.size.height, 600));
         [table layoutIfNeeded];
@@ -626,6 +634,7 @@ static BOOL isSettingsRoot(UIViewController *list) {
         if (objc_getAssociatedObject(list, &kEmbedKey)) continue;
         SGTaurusSettingsPage *page = (SGTaurusSettingsPage *)modSettingsPage();
         page.embedded = YES;
+        page.spotifyStyle = YES;
         [controller addChildViewController:page];
         [list addSubview:page.tableView];
         [page didMoveToParentViewController:controller];

@@ -43,3 +43,16 @@ extern NSString *const SGDiscordURL;
 UIViewController *SGTopController(void);
 
 void SGPresentDark(UIViewController *vc);
+
+// Spotify's own settings rows, for TaurusX's section on its Settings page: its fonts as SGSpotifyLookFrom reads them
+// off its list (the system's until then), its grey, and a row, icon and heading drawn the way it draws them.
+UIFont *SGSpotifyTitleFont(void);      // a row's title (20pt on the phone on 2 December)
+UIFont *SGSpotifySubtitleFont(void);   // a row's second line and its value (17pt)
+UIFont *SGSpotifyHeadingFont(void);    // a section's heading: the title's font, bold and a little larger
+UIColor *SGSpotifyGrey(void);          // #B3B3B3
+// Reads the fonts off `list`'s labels, leaving out those inside `exclude`; YES the time it finds them.
+BOOL SGSpotifyLookFrom(UIView *list, UIView *exclude);
+void SGSpotifyStyleCell(UITableViewCell *cell);   // a row of SGFillCell's, in Spotify's fonts, greys and margins
+UIImage *SGSpotifyIcon(NSString *symbol);         // a plain icon, tinted white by the row
+extern const CGFloat SGSpotifySectionHeaderHeight;
+UIView *SGSpotifySectionHeader(UITableView *table, NSString *title);

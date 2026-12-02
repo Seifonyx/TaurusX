@@ -228,3 +228,91 @@ void SGOpenURL(NSString *url) {
 void SGPresentDark(UIViewController *vc) {
     if (vc) vc.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 }
+
+#pragma mark - Spotify's own settings rows
+
+// TaurusX's section on Spotify's Settings page is drawn as Spotify's rows are (asked on 2 December: "make both Spotify
+// settings and Taurus' go with each other and not look like they are two different pages or apps"). From the phone's
+// dump that day: a row's title 20pt white and its second line 17pt #B3B3B3 in Spotify's own font, a plain white 24pt
+// icon 12pt from the edge, the text 12pt after it, a chevron at the right, no card and no lines between rows.
+static UIFont *sg_spotifyTitle, *sg_spotifySubtitle;
+const CGFloat SGSpotifySectionHeaderHeight = 60;
+
+UIFont *SGSpotifyTitleFont(void) { return sg_spotifyTitle ?: [UIFont systemFontOfSize:17 weight:UIFontWeightMedium]; }
+UIFont *SGSpotifySubtitleFont(void) { return sg_spotifySubtitle ?: [UIFont systemFontOfSize:15]; }
+UIColor *SGSpotifyGrey(void) { return [UIColor colorWithRed:0xB3 / 255.0 green:0xB3 / 255.0 blue:0xB3 / 255.0 alpha:1]; }
+
+static UIFont *boldOf(UIFont *font, CGFloat size) {
+    UIFontDescriptor *bold = [font.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    return bold ? [UIFont fontWithDescriptor:bold size:size] : [font fontWithSize:size];
+}
+
+UIFont *SGSpotifyHeadingFont(void) {
+    UIFont *title = SGSpotifyTitleFont();
+    return boldOf(title, round(title.pointSize * 1.15));
+}
+
+// The size most of the list's labels of a kind use, and its font: a title is white, a second line Spotify's grey.
+static UIFont *commonest(NSArray<UIFont *> *fonts) {
+    NSCountedSet<NSNumber *> *sizes = [NSCountedSet set];
+    for (UIFont *font in fonts) [sizes addObject:@(font.pointSize)];
+    NSNumber *best = nil;
+    for (NSNumber *size in sizes) if (!best || [sizes countForObject:size] > [sizes countForObject:best]) best = size;
+    for (UIFont *font in fonts) if (best && font.pointSize == best.doubleValue) return font;
+    return nil;
+}
+
+BOOL SGSpotifyLookFrom(UIView *list, UIView *exclude) {
+    if (sg_spotifyTitle && sg_spotifySubtitle) return NO;
+    NSMutableArray<UIFont *> *titles = [NSMutableArray array], *subtitles = [NSMutableArray array];
+    SGForEachView(list, ^(UIView *v) {
+        if (![v isKindOfClass:UILabel.class] || (exclude && SGIsInside(v, exclude))) return;
+        UILabel *label = (UILabel *)v;
+        if (label.text.length < 2 || label.hidden || !label.font) return;
+        CGFloat size = label.font.pointSize, white = brightness(label.textColor);
+        if (white > 0.95 && size >= 15 && size <= 30) [titles addObject:label.font];
+        else if (white > 0.62 && white < 0.78 && size >= 12 && size <= 24) [subtitles addObject:label.font];
+    });
+    UIFont *title = commonest(titles), *subtitle = commonest(subtitles);
+    if (!title || !subtitle) return NO;
+    sg_spotifyTitle = title;
+    sg_spotifySubtitle = subtitle;
+    SGLog(@"settings: Spotify's rows use %@ %.0f and %@ %.0f", title.fontName, title.pointSize, subtitle.fontName, subtitle.pointSize);
+    return YES;
+}
+
+void SGSpotifyStyleCell(UITableViewCell *cell) {
+    if (![cell.contentConfiguration isKindOfClass:UIListContentConfiguration.class]) return;
+    UIListContentConfiguration *content = [(UIListContentConfiguration *)cell.contentConfiguration copy];
+    content.textProperties.font = SGSpotifyTitleFont();
+    content.secondaryTextProperties.font = SGSpotifySubtitleFont();
+    // A warning row keeps its own colour; the rest take Spotify's grey.
+    if ([content.secondaryTextProperties.color isEqual:SGGrey()]) content.secondaryTextProperties.color = SGSpotifyGrey();
+    content.textToSecondaryTextVerticalPadding = 4;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(16, 12, 16, 12);
+    if (content.image) {
+        content.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
+        content.imageToTextPadding = 12;
+    }
+    cell.contentConfiguration = content;
+    cell.backgroundColor = UIColor.clearColor;
+}
+
+UIImage *SGSpotifyIcon(NSString *symbol) {
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular];
+    return [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+UIView *SGSpotifySectionHeader(UITableView *table, NSString *title) {
+    UILabel *label = [UILabel new];
+    label.text = title;
+    label.font = SGSpotifyHeadingFont();
+    label.textColor = UIColor.whiteColor;
+    label.accessibilityTraits = UIAccessibilityTraitHeader;
+    CGFloat height = ceil(label.font.lineHeight);
+    label.frame = CGRectMake(12, SGSpotifySectionHeaderHeight - height - 8, table.bounds.size.width - 24, height);
+    label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, table.bounds.size.width, SGSpotifySectionHeaderHeight)];
+    [header addSubview:label];
+    return header;
+}

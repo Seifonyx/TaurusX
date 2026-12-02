@@ -245,14 +245,21 @@ SGModRow *SGWithSymbol(SGModRow *row, NSString *symbol) {
     return row;
 }
 
-static UIView *valueAndChevron(NSString *text) {
+// A row's chevron; Spotify's is larger and in its grey.
+static UIImageView *chevronView(BOOL spotify) {
+    UIImageView *chevron = spotify ? SGSymbolView(@"chevron.right", 15, UIImageSymbolWeightSemibold, 20)
+                                   : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+    chevron.tintColor = spotify ? SGSpotifyGrey() : SGChevronColor();
+    return chevron;
+}
+
+static UIView *valueAndChevron(NSString *text, BOOL spotify) {
     UILabel *label = [UILabel new];
-    label.font = SGTitleFont();
-    label.textColor = SGGrey();
+    label.font = spotify ? SGSpotifySubtitleFont() : SGTitleFont();
+    label.textColor = spotify ? SGSpotifyGrey() : SGGrey();
     label.text = text;
     [label sizeToFit];
-    UIImageView *chevron = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
-    chevron.tintColor = SGChevronColor();
+    UIImageView *chevron = chevronView(spotify);
     CGFloat height = MAX(label.bounds.size.height, chevron.bounds.size.height);
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, label.bounds.size.width + 6 + chevron.bounds.size.width, height)];
     label.center = CGPointMake(label.bounds.size.width / 2, height / 2);
@@ -524,10 +531,24 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
     return view ? [self.tableView indexPathForCell:(UITableViewCell *)view] : nil;
 }
 
+// Drawn as Spotify's settings, the table is a plain-width grouped one: an inset grouped table's cards cannot be
+// taken off its rows.
+- (void)loadView {
+    if (!self.spotifyStyle) {
+        [super loadView];
+        return;
+    }
+    UITableView *table = [[UITableView alloc] initWithFrame:UIScreen.mainScreen.bounds style:UITableViewStyleGrouped];
+    table.dataSource = self;
+    table.delegate = self;
+    self.tableView = table;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.tableHeaderView = _intro;
     self.tableView.tableFooterView = _footer;
+    if (self.spotifyStyle) self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
 }
 
 - (void)viewWillLayoutSubviews {
@@ -602,11 +623,13 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
     NSString *title = _sections[(NSUInteger)section].title;
-    return title ? SGSectionHeader(table, title) : nil;
+    if (!title) return nil;
+    return self.spotifyStyle ? SGSpotifySectionHeader(table, title) : SGSectionHeader(table, title);
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return _sections[(NSUInteger)section].title ? SGSectionHeaderHeight : SGSectionGap;
+    if (!_sections[(NSUInteger)section].title) return SGSectionGap;
+    return self.spotifyStyle ? SGSpotifySectionHeaderHeight : SGSectionHeaderHeight;
 }
 
 - (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
@@ -625,7 +648,7 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
     BOOL waiting = row.waitsOn && !SGFlag(row.waitsOn, NO);
     if (row.number) {
         SGModSliderCell *cell = [table dequeueReusableCellWithIdentifier:@"slider"] ?: [[SGModSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"slider"];
-        cell.backgroundColor = SGCardBackground();
+        cell.backgroundColor = self.spotifyStyle ? UIColor.clearColor : SGCardBackground();
         [cell showRow:row];
         cell.userInteractionEnabled = !waiting;
         cell.alpha = waiting ? 0.4 : 1.0;
@@ -641,10 +664,15 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
         content.imageProperties.tintColor = row.color ?: SGIconColor();
         content.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
         content.imageToTextPadding = 14;
+    } else if (tile && self.spotifyStyle) {
+        content.image = SGSpotifyIcon(row.symbol);
+        content.imageProperties.tintColor = UIColor.whiteColor;
     } else if (tile) {
         content.image = SGTileImage(row.symbol);
     }
+    if (self.spotifyStyle && row.image && !row.color) content.imageProperties.tintColor = UIColor.whiteColor;
     cell.contentConfiguration = content;
+    if (self.spotifyStyle) SGSpotifyStyleCell(cell);
     BOOL leading = row.symbol || row.image;
     cell.separatorInset = UIEdgeInsetsMake(0, leading ? 54 : 16, 0, 0);
     showProgress(cell, row, NO);
@@ -675,14 +703,14 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
         cell.accessoryView = row.info ? [self infoButtonBeside:toggle] : toggle;
         cell.selectionStyle = locked ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     } else if (row.page) {
-        UIView *chevron = row.value ? valueAndChevron(row.value()) : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
-        chevron.tintColor = SGChevronColor();
+        UIView *chevron = row.value ? valueAndChevron(row.value(), self.spotifyStyle) : chevronView(self.spotifyStyle);
+        chevron.tintColor = self.spotifyStyle ? SGSpotifyGrey() : SGChevronColor();
         cell.accessoryView = chevron;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (row.value) {
         UILabel *label = [UILabel new];
-        label.font = SGTitleFont();
-        label.textColor = SGGrey();
+        label.font = self.spotifyStyle ? SGSpotifySubtitleFont() : SGTitleFont();
+        label.textColor = self.spotifyStyle ? SGSpotifyGrey() : SGGrey();
         label.text = row.value();
         [label sizeToFit];
         cell.accessoryView = label;

@@ -4,6 +4,10 @@ Each release's notes, newest first, as people read them in the update screen and
 section under its version (harness/publish.sh); a version with none says "Performance and stability improvements."
 Written for the people who use TaurusX: what they will see or can now do, in a line each, under New, Improved or Fixed.
 
+## 0.60.6.62
+### Improved
+- TaurusX's settings now look like Spotify's own: the same type, sizes, greys and icons, in one list with Spotify's settings.
+
 ## 0.60.6.61
 ### New
 - A redesigned update screen, with What's New for every version since yours, the download size and the version you have.

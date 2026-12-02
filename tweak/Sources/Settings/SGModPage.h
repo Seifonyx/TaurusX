@@ -43,6 +43,9 @@
 
 @interface SGModPage : SGPage
 @property (nonatomic, copy) NSArray<SGModSection *> *sections;
+// Rows drawn as Spotify's own settings rows (SGSpotifyStyleCell), full width with no cards or lines between them,
+// for a page shown inside Spotify's Settings. Set before the page's view loads.
+@property (nonatomic) BOOL spotifyStyle;
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections footer:(NSString *)footer;
 // Re-reads every row's visible block so rows that come and go on their own appear or leave now.
 - (void)refreshVisibility;
