@@ -128,9 +128,12 @@ finish_check() { # id conclusion title summary-file text-file
         -F "output[summary]=@$4" -F "output[text]=@$5" >/dev/null
 }
 
+# simctl can stall: on 2 December deleting the harness simulators after a failed run hung for 2 h 20 min, with every
+# push waiting behind it. Each call gets a minute at most (macOS has no timeout(1); perl's alarm ends the command).
+limit() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
 clean_simulators() {
-    xcrun simctl shutdown all >/dev/null 2>&1
-    xcrun simctl list devices | sed -n 's/^ *harness (\([0-9A-F-]*\)).*/\1/p' | while read -r u; do xcrun simctl delete "$u" >/dev/null 2>&1; done
+    limit 60 xcrun simctl shutdown all >/dev/null 2>&1
+    limit 60 xcrun simctl list devices | sed -n 's/^ *harness (\([0-9A-F-]*\)).*/\1/p' | while read -r u; do limit 60 xcrun simctl delete "$u" >/dev/null 2>&1; done
 }
 
 process() { # sha branch
