@@ -290,6 +290,7 @@ void SGSpotifyStyleCell(UITableViewCell *cell) {
     if ([content.secondaryTextProperties.color isEqual:SGGrey()]) content.secondaryTextProperties.color = SGSpotifyGrey();
     content.textToSecondaryTextVerticalPadding = 4;
     content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(16, 12, 16, 12);
+    content.axesPreservingSuperviewLayoutMargins = 0; // else the table's 16pt side margin wins over our 12
     if (content.image) {
         content.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
         content.imageToTextPadding = 12;
