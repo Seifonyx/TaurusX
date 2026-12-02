@@ -566,6 +566,27 @@ BOOL SGTestRunPutOff(NSString *key) {
     return key && [sg_putOff containsObject:key];
 }
 
+// The prompt is a strip at the top of the screen, not an alert: an alert covered the screen and held it, so the phone's
+// owner could not first open the playlist a test needs (asked for on 2 December). Its window is only the strip's size,
+// so the app under it is used as usual until Start or the close button is tapped.
+@interface SGTestPromptStrip : UIWindow
+@property (nonatomic, copy) void (^onStart)(void);
+@property (nonatomic, copy) void (^onClose)(void);
+@end
+
+@implementation SGTestPromptStrip
+- (void)startTapped {
+    self.hidden = YES;
+    if (self.onStart) self.onStart();
+}
+- (void)closeTapped {
+    self.hidden = YES;
+    if (self.onClose) self.onClose();
+}
+@end
+
+static SGTestPromptStrip *sg_prompt;
+
 void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void)) {
     // The runner's own harness (harness/testrunner), which cannot tap Start, says so; nothing else sets it.
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"spotifyglass.testrunner.startWithoutAsking"]) {
@@ -576,8 +597,11 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
         if (later) later();
         return;
     }
-    UIViewController *top = SGTopController();
-    if (!top || top.presentedViewController.isBeingPresented) {
+    UIWindowScene *scene = nil;
+    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
+        if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive)
+            scene = (UIWindowScene *)candidate;
+    if (!scene) {
         if (later) later();
         return;
     }
@@ -586,27 +610,68 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
     for (id step in steps)
         if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
     sg_asking = YES;
-    NSString *message = [NSString stringWithFormat:@"%@ · %lu step%@ · about %.0f s.\nSpotify will play, skip and open the player by itself; "
-                                                   @"a banner at the top counts down.", run[@"id"] ?: @"a test", (unsigned long)steps.count,
-                                                   steps.count == 1 ? @"" : @"s", MAX(1, ceil(estimate))];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test ready" message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    UIAlertAction *go = [UIAlertAction actionWithTitle:@"Start" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+
+    CGRect screen = scene.coordinateSpace.bounds;
+    CGFloat width = MIN(screen.size.width - 16, 380), height = 48;
+    CGFloat top = scene.statusBarManager.statusBarFrame.size.height + 4;
+    sg_prompt = [[SGTestPromptStrip alloc] initWithWindowScene:scene];
+    sg_prompt.windowLevel = UIWindowLevelAlert + 2;
+    sg_prompt.frame = CGRectMake((screen.size.width - width) / 2, top, width, height);
+    sg_prompt.backgroundColor = UIColor.clearColor;
+
+    UIView *pill = [[UIView alloc] initWithFrame:sg_prompt.bounds];
+    pill.backgroundColor = [UIColor.systemIndigoColor colorWithAlphaComponent:0.95];
+    pill.layer.cornerRadius = height / 2;
+    pill.layer.cornerCurve = kCACornerCurveContinuous;
+    [sg_prompt addSubview:pill];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
+    close.tintColor = UIColor.whiteColor;
+    close.frame = CGRectMake(width - 44, 2, 40, height - 4);
+    close.accessibilityLabel = @"Not now";
+    [close addTarget:sg_prompt action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [pill addSubview:close];
+
+    UIButton *go = [UIButton buttonWithType:UIButtonTypeSystem];
+    [go setTitle:@"Start" forState:UIControlStateNormal];
+    go.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    [go setTitleColor:UIColor.systemIndigoColor forState:UIControlStateNormal];
+    go.backgroundColor = UIColor.whiteColor;
+    go.layer.cornerRadius = 16;
+    go.frame = CGRectMake(width - 44 - 72, (height - 32) / 2, 68, 32);
+    [go addTarget:sg_prompt action:@selector(startTapped) forControlEvents:UIControlEventTouchUpInside];
+    [pill addSubview:go];
+
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, CGRectGetMinX(go.frame) - 22, height)];
+    label.numberOfLines = 2;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.7;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    label.text = [NSString stringWithFormat:@"Test ready · %@\n%lu step%@ · about %.0f s", run[@"id"] ?: @"a test", (unsigned long)steps.count,
+                  steps.count == 1 ? @"" : @"s", MAX(1, ceil(estimate))];
+    [pill addSubview:label];
+
+    NSString *name = [run[@"id"] description] ?: @"?";
+    sg_prompt.onStart = ^{
         sg_asking = NO;
+        // Let go of the strip after its button is done with the tap.
+        dispatch_async(dispatch_get_main_queue(), ^{ sg_prompt = nil; });
         start();
-    }];
-    [alert addAction:go];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+    };
+    sg_prompt.onClose = ^{
         sg_asking = NO;
+        // Let go of the strip after its button is done with the tap.
+        dispatch_async(dispatch_get_main_queue(), ^{ sg_prompt = nil; });
         if (key) {
             if (!sg_putOff) sg_putOff = [NSMutableSet set];
             [sg_putOff addObject:key];
         }
-        SGLog(@"test runner: %@ put off", run[@"id"] ?: @"?");
+        SGLog(@"test runner: %@ put off", name);
         if (later) later();
-    }]];
-    alert.preferredAction = go;
-    [top presentViewController:alert animated:YES completion:nil];
+    };
+    sg_prompt.hidden = NO;
 }
 
 static BOOL sg_running;
