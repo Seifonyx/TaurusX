@@ -537,7 +537,7 @@ static void applyMinimized(UIView *stockBar, BOOL animated) {
 
 @end
 
-static const CGFloat kFadeRise = 112;
+static const CGFloat kFadeRise = 64;
 static const NSUInteger kFadeStops = 7;
 
 @interface SGRTabBarHost : UIView
@@ -550,6 +550,8 @@ static const NSUInteger kFadeStops = 7;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
     _fade = [CAGradientLayer layer];
     NSNull *off = NSNull.null;
     _fade.actions = @{@"bounds": off, @"position": off, @"frame": off};
@@ -557,7 +559,7 @@ static const NSUInteger kFadeStops = 7;
     NSMutableArray *colors = [NSMutableArray array], *locations = [NSMutableArray array];
     for (NSUInteger i = 0; i < kFadeStops; i++) {
         CGFloat t = (CGFloat)i / (kFadeStops - 1);
-        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:0.5 * t * t * (3 - 2 * t)].CGColor];
+        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:0.22 * t * t * (3 - 2 * t)].CGColor];
         [locations addObject:@(t)];
     }
     _fade.colors = colors;
@@ -574,6 +576,8 @@ static const NSUInteger kFadeStops = 7;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
     BOOL visible = SGFlag(SGRKeyNavbarBottomGradient, YES);
     _fade.hidden = !visible;
     _fade.opacity = visible ? 1 : 0;

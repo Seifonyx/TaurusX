@@ -55,6 +55,16 @@ static void storeFloat(atomic_uint *slot, float value) {
 
 #pragma mark - the render thread: the chain
 
+// A render that failed leaves whatever was in the buffers: silence instead of that (from the Taurus 2 fork). Every byte,
+// where the fork stopped at a float per frame, half of an interleaved stereo buffer.
+static void zeroBufferList(AudioBufferList *data, UInt32 frames) {
+    if (!data) return;
+    for (UInt32 b = 0; b < data->mNumberBuffers; b++) {
+        if (!data->mBuffers[b].mData) continue;
+        if (data->mBuffers[b].mDataByteSize) memset(data->mBuffers[b].mData, 0, data->mBuffers[b].mDataByteSize);
+    }
+}
+
 static OSStatus pullForUnit(void *context, UInt32 frames, AudioBufferList *data) {
     return SGAudioPipelinePull(frames, data, NULL);
 }
@@ -72,7 +82,13 @@ static bool processPull(UInt32 frames, AudioBufferList *data, OSStatus *status) 
     atomic_store(&sg_busy, true);
     SGTimePitch *unit = atomic_load(&sg_chain);
     bool handles = data && atomic_load(&sg_engaged) && unit && fitsUnit(data, frames, unit);
-    if (handles) *status = SGTimePitchRender(unit, frames, data);
+    if (handles) {
+        OSStatus renderStatus = SGTimePitchRender(unit, frames, data);
+        if (renderStatus != noErr) {
+            zeroBufferList(data, frames);
+        }
+        if (status) *status = renderStatus;
+    }
     // An errored render may already have pulled input. Do not pull it a second time as a fallback.
     atomic_store(&sg_busy, false);
     return handles;
@@ -294,6 +310,7 @@ static SGTimePitch *unitForFormat(void) {
         if (unit) {
             SGTimePitchSetRate(unit, pull ? sg_speed : 1);
             SGTimePitchSetSemitones(unit, sg_semitones);
+            SGTimePitchReset(unit);
         }
         atomic_store(slot, unit);
         if (pull) atomic_store(&sg_chain, unit);
@@ -337,6 +354,7 @@ static void apply(void) {
     if (tapped() && atomic_load(&sg_chain) != unit) {
         // Pitch began or stopped following speed: the other unit takes the chain over, from silence.
         disengage();
+        SGTimePitchReset(unit);
         atomic_store(&sg_chain, unit);
         SGLog(@"redesign speed: the %@ takes over at %.2fx", SGTimePitchIsVarispeed(unit) ? @"varispeed" : @"time and pitch unit", sg_speed);
     }

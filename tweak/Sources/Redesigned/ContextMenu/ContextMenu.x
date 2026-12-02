@@ -863,20 +863,53 @@ static NSString *storedKey(NSString *kind) {
     [table layoutIfNeeded];
     _table = table;
     NSMutableArray<NSArray<SGRSheetRow *> *> *groups = [NSMutableArray array];
+    
+    // A row the sheet already has (a title and subtitle) is not listed again (from the Taurus 2 fork).
+    NSMutableSet<NSString *> *seenKeys = [NSMutableSet set];
+
     NSArray<SGRSheetRow *> *header = [self modRows:modRowsIn(table.tableHeaderView)];
-    if (header.count) [groups addObject:header];
+    if (header.count) {
+        for (SGRSheetRow *row in header) {
+            if (row.title.length) {
+                NSString *key = [NSString stringWithFormat:@"%@|%@", row.title, row.subtitle ?: @""];
+                [seenKeys addObject:key];
+            }
+        }
+        [groups addObject:header];
+    }
+    
     NSUInteger read = 0;
     for (NSInteger section = 0; section < table.numberOfSections; section++) {
         NSMutableArray<SGRSheetRow *> *rows = [NSMutableArray array];
         for (NSInteger index = 0; index < [table numberOfRowsInSection:section]; index++) {
             SGRSheetRow *row = [self rowAt:[NSIndexPath indexPathForRow:index inSection:section] inTable:table];
-            if (row) [rows addObject:row];
+            if (row) {
+                NSString *key = [NSString stringWithFormat:@"%@|%@", row.title ?: @"", row.subtitle ?: @""];
+                if (row.title.length && [seenKeys containsObject:key]) {
+                    SGLog(@"system menu: skipped duplicate row %@", row.title);
+                    continue;
+                }
+                if (row.title.length) [seenKeys addObject:key];
+                
+                [rows addObject:row];
+            }
         }
         read += rows.count;
         if (rows.count) [groups addObject:rows];
     }
     NSArray<SGRSheetRow *> *footer = [self modRows:modRowsIn(table.tableFooterView)];
-    if (footer.count) [groups addObject:footer];
+    if (footer.count) {
+        NSMutableArray<SGRSheetRow *> *uniqueFooter = [NSMutableArray array];
+        for (SGRSheetRow *row in footer) {
+            NSString *key = [NSString stringWithFormat:@"%@|%@", row.title ?: @"", row.subtitle ?: @""];
+            if (row.title.length && ![seenKeys containsObject:key]) {
+                [seenKeys addObject:key];
+                [uniqueFooter addObject:row];
+            }
+        }
+        if (uniqueFooter.count) [groups addObject:uniqueFooter];
+    }
+    
     _groups = groups;
     CFTimeInterval now = CACurrentMediaTime(), from = self.touchedAt ?: self.takenAt;
     SGLog(@"system menu: %lu of Spotify's rows and %lu of the mod's read in %.0f ms, %.2f s after the %@", (unsigned long)read,

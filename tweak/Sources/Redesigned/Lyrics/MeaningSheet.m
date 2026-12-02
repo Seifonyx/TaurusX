@@ -4,6 +4,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 
 static const CGFloat kSide = 24, kTop = 28, kGap = 12;
+static const CGFloat kCloseSize = 30, kCloseTop = 16, kCloseRight = 16;
 
 static NSString *authorName(SGLyricsMeaningAuthor author) {
     switch (author) {
@@ -27,7 +28,7 @@ static NSString *authorSymbol(SGLyricsMeaningAuthor author) {
     NSUInteger _index;
     UIScrollView *_scroll;
     UILabel *_quote, *_body, *_count;
-    UIButton *_author, *_next, *_open;
+    UIButton *_author, *_next, *_open, *_close;
 }
 
 - (instancetype)initWithLine:(NSString *)lineText meanings:(NSArray<SGLyricsMeaning *> *)meanings {
@@ -94,6 +95,19 @@ static NSString *authorSymbol(SGLyricsMeaningAuthor author) {
     _count.numberOfLines = 1;
     _next = [self buttonWithTitle:@"Next" action:@selector(showNext)];
     _open = [self buttonWithTitle:@"View on Genius" action:@selector(openGenius)];
+
+    UIButtonConfiguration *closeConfig = [UIButtonConfiguration filledButtonConfiguration];
+    closeConfig.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    closeConfig.image = [UIImage systemImageNamed:@"xmark"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightBold]];
+    closeConfig.baseBackgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+    closeConfig.baseForegroundColor = [UIColor colorWithWhite:1 alpha:0.85];
+    closeConfig.contentInsets = NSDirectionalEdgeInsetsZero;
+    _close = [UIButton buttonWithConfiguration:closeConfig primaryAction:nil];
+    _close.accessibilityLabel = @"Close";
+    [_close addTarget:self action:@selector(closeSheet) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_close];
+
     [self show];
 }
 
@@ -115,10 +129,17 @@ static NSString *authorSymbol(SGLyricsMeaningAuthor author) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat closeX = self.view.bounds.size.width - safe.right - kCloseRight - kCloseSize;
+    CGFloat closeY = MAX(kCloseTop, safe.top + 10);
+    _close.frame = CGRectMake(closeX, closeY, kCloseSize, kCloseSize);
+    [self.view bringSubviewToFront:_close];
+
     CGFloat width = self.view.bounds.size.width - 2 * kSide;
+    CGFloat quoteWidth = MAX(120, closeX - kSide - 12);
     CGFloat y = kTop;
-    _quote.frame = CGRectMake(kSide, y, width, [_quote sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height);
-    y = CGRectGetMaxY(_quote.frame) + kGap;
+    _quote.frame = CGRectMake(kSide, y, quoteWidth, [_quote sizeThatFits:CGSizeMake(quoteWidth, CGFLOAT_MAX)].height);
+    y = MAX(CGRectGetMaxY(_quote.frame), CGRectGetMaxY(_close.frame)) + kGap;
     CGSize badge = [_author sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
     _author.frame = CGRectMake(kSide, y, MIN(width, badge.width), badge.height);
     y = CGRectGetMaxY(_author.frame) + kGap + 4;
@@ -135,7 +156,11 @@ static NSString *authorSymbol(SGLyricsMeaningAuthor author) {
         CGSize size = [_open sizeThatFits:CGSizeZero];
         _open.frame = CGRectMake(right - size.width, y, size.width, 22);
     }
-    _scroll.contentSize = CGSizeMake(self.view.bounds.size.width, y + 22 + kTop + self.view.safeAreaInsets.bottom);
+    _scroll.contentSize = CGSizeMake(self.view.bounds.size.width, y + 22 + kTop + safe.bottom);
+}
+
+- (void)closeSheet {
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)showNext {

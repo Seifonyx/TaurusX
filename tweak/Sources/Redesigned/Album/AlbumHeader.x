@@ -89,6 +89,7 @@ static char kReadyContext;
     AVQueuePlayer *_player;
     AVPlayerLooper *_looper;
     AVPlayerLayer *_motion;
+    BOOL _observingReady;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -120,9 +121,35 @@ static char kReadyContext;
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self teardownMotion];
+}
+
+- (void)teardownMotion {
     [_fetch cancel];
-    [_motion removeObserver:self forKeyPath:@"readyForDisplay" context:&kReadyContext];
-    [_player pause];
+    _fetch = nil;
+
+    if (_observingReady && _motion) {
+        @try {
+            [_motion removeObserver:self forKeyPath:@"readyForDisplay" context:&kReadyContext];
+        } @catch (__unused NSException *e) {}
+        _observingReady = NO;
+    }
+
+    if (_player) {
+        [_player pause];
+        [_player removeAllItems];
+        _player = nil;
+    }
+
+    if (_looper) {
+        [_looper disableLooping];
+        _looper = nil;
+    }
+
+    if (_motion) {
+        [_motion removeFromSuperlayer];
+        _motion = nil;
+    }
 }
 
 - (void)sgr_fieldColorDidChange {
@@ -159,12 +186,23 @@ static char kReadyContext;
 }
 
 - (void)findMotionOf:(NSString *)album by:(NSString *)artist {
-    if (!album.length || !artist.length || !SGFlag(SGRKeyAnimatedCovers, YES)) return;
+    if (!album.length || !artist.length || !SGFlag(SGRKeyAnimatedCovers, YES)) {
+        _motionFor = nil;
+        [self teardownMotion];
+        return;
+    }
     // Not even looked up while it could not move: the clip is megabytes.
-    if (SGRReduceMotion() || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
+    if (SGRReduceMotion() || NSProcessInfo.processInfo.lowPowerModeEnabled) {
+        _motionFor = nil;
+        [self teardownMotion];
+        return;
+    }
+
     NSString *wanted = [NSString stringWithFormat:@"%@\n%@", artist, album];
     if ([_motionFor isEqualToString:wanted]) return;
     _motionFor = wanted;
+    [self teardownMotion];
+
     __weak SGRAlbumHero *weakSelf = self;
     SGAppleArtworkFind(artist, album, NO, ^(SGCanvas *canvas, NSString *note) {
         SGRAlbumHero *hero = weakSelf;
@@ -187,12 +225,16 @@ static char kReadyContext;
 
 // Muted, never on AirPlay, and letting the screen lock: a picture, not a video.
 - (void)playMotion:(NSURL *)file {
-    if (_motion) return;
-    AVQueuePlayer *player = [AVQueuePlayer new];
+    [self teardownMotion];
+    if (!file) return;
+
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:file];
+    AVQueuePlayer *player = [AVQueuePlayer queuePlayerWithItems:@[item]];
     player.muted = YES;
     player.allowsExternalPlayback = NO;
     player.preventsDisplaySleepDuringVideoPlayback = NO;
-    _looper = [AVPlayerLooper playerLooperWithPlayer:player templateItem:[AVPlayerItem playerItemWithURL:file]];
+
+    _looper = [AVPlayerLooper playerLooperWithPlayer:player templateItem:item];
     _player = player;
     _motion = [AVPlayerLayer playerLayerWithPlayer:player];
     _motion.videoGravity = AVLayerVideoGravityResizeAspectFill;
@@ -201,9 +243,20 @@ static char kReadyContext;
     _motion.frame = self.bounds;
     [self.layer addSublayer:_motion];
     [_motion addObserver:self forKeyPath:@"readyForDisplay" options:0 context:&kReadyContext];
+    _observingReady = YES;
+
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
-                                      NSProcessInfoPowerStateDidChangeNotification, UIAccessibilityReduceMotionStatusDidChangeNotification]) {
+    [center removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
+    [center removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
+    [center removeObserver:self name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    [center removeObserver:self name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+
+    for (NSNotificationName name in @[
+        UIApplicationDidBecomeActiveNotification,
+        UIApplicationWillResignActiveNotification,
+        NSProcessInfoPowerStateDidChangeNotification,
+        UIAccessibilityReduceMotionStatusDidChangeNotification
+    ]) {
         [center addObserver:self selector:@selector(updateMotionSoon) name:name object:nil];
     }
     [self updateMotion];
@@ -214,18 +267,23 @@ static char kReadyContext;
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
+    __weak SGRAlbumHero *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self->_motion.readyForDisplay || self->_motion.opacity > 0) return;
+        SGRAlbumHero *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_motion.readyForDisplay || strongSelf->_motion.opacity > 0) return;
         [CATransaction begin];
         [CATransaction setAnimationDuration:SGRCrossfade];
-        self->_motion.opacity = 1;
+        strongSelf->_motion.opacity = 1;
         [CATransaction commit];
     });
 }
 
 // The power state is reported off the main thread.
 - (void)updateMotionSoon {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
+    __weak SGRAlbumHero *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf updateMotion];
+    });
 }
 
 // Only while the page is on screen and in front: a page under another one, or a tab away, holds still.
@@ -318,7 +376,9 @@ static NSString *firstText(UIView *root) {
 static NSString *metadataText(UIView *metadata) {
     NSMutableArray<UILabel *> *labels = [NSMutableArray array];
     SGForEachView(metadata, ^(UIView *v) {
-        if ([v isKindOfClass:UILabel.class] && trimmed(((UILabel *)v).text) && v.window) [labels addObject:(UILabel *)v];
+        if ([v isKindOfClass:UILabel.class] && trimmed(((UILabel *)v).text) && v.window) {
+            [labels addObject:(UILabel *)v];
+        }
     });
     [labels sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
         CGFloat ax = [a convertPoint:CGPointZero toView:metadata].x, bx = [b convertPoint:CGPointZero toView:metadata].x;

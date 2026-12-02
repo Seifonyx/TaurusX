@@ -2,11 +2,28 @@
 #import "Redesigned/Kit/SGRRepaint.h"
 
 static char kPageGlassKey;
+static char kSavedColorsKey;   // the ancestors' colours taken off, put back when the page leaves (Taurus 2 fork)
 
-static UIView *clearAncestors(UIView *view) {
+static UIView *clearAncestors(UIView *view, NSMutableArray *savedColors) {
     UIView *top = view;
     for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]
             && ![NSStringFromClass(v.class) hasPrefix:@"UITransition"]; v = v.superview) {
+        
+        // Save the original color if it exists and hasn't been saved yet
+        if (v.layer.backgroundColor != NULL) {
+            BOOL alreadySaved = NO;
+            for (NSDictionary *dict in savedColors) {
+                if (dict[@"view"] == v) {
+                    alreadySaved = YES;
+                    break;
+                }
+            }
+            if (!alreadySaved) {
+                // Store the view and its original CGColorRef
+                [savedColors addObject:@{@"view": v, @"color": (__bridge id)v.layer.backgroundColor}];
+            }
+        }
+        
         v.layer.backgroundColor = NULL;
         top = v;
     }
@@ -27,7 +44,15 @@ static UIView *clearAncestors(UIView *view) {
     if (page.bounds.size.height < 200) return;
 
     page.layer.backgroundColor = NULL;
-    sgr_lyricsPageRoot = clearAncestors(page);
+    
+    // Retrieve or create the storage array for original colors
+    NSMutableArray *savedColors = objc_getAssociatedObject(page, &kSavedColorsKey);
+    if (!savedColors) {
+        savedColors = [NSMutableArray array];
+        objc_setAssociatedObject(page, &kSavedColorsKey, savedColors, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    
+    sgr_lyricsPageRoot = clearAncestors(page, savedColors);
 
     UIVisualEffectView *glass = SGGlassFor(page, &kPageGlassKey);
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -35,6 +60,37 @@ static UIView *clearAncestors(UIView *view) {
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Full bleed, so the shape is spelled out: a fresh pane does not promise square corners.
     SGShapeGlass(glass, 0, NO);
+}
+
+// Leaving the page puts back what it took: its glass, and the colours of the ancestors it cleared, which the player
+// shares, so the lyrics no longer show through it after (from the Taurus 2 fork).
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    %orig;
+    
+    // If newWindow is nil, the view is being dismissed and removed from the screen
+    if (newWindow == nil) {
+        UIView *page = (UIView *)self;
+        
+        // 1. Remove the injected glass effect view immediately
+        UIVisualEffectView *glass = objc_getAssociatedObject(page, &kPageGlassKey);
+        if (glass) {
+            [glass removeFromSuperview];
+            objc_setAssociatedObject(page, &kPageGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+
+        // 2. Restore the background colors of the ancestors we stripped
+        NSMutableArray *savedColors = objc_getAssociatedObject(page, &kSavedColorsKey);
+        if (savedColors) {
+            for (NSDictionary *dict in savedColors) {
+                UIView *v = dict[@"view"];
+                CGColorRef color = (__bridge CGColorRef)dict[@"color"];
+                v.layer.backgroundColor = color;
+            }
+            // Clean up memory
+            [savedColors removeAllObjects];
+            objc_setAssociatedObject(page, &kSavedColorsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
 }
 %end
 

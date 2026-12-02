@@ -81,6 +81,7 @@ static CGFloat screenRadius(void) {
     CGColorRef _overlayColor;
     BOOL _coverHidden;
     BOOL _follows;   // 9.1.90: Spotify animates the player's frame and alpha, which the morph then only reads
+    BOOL _tornDown;
 }
 
 // Where the player's top edge rests when it has become the bar: 9.1.90's CompactOverlayTransition slides it down only
@@ -108,10 +109,11 @@ static CGFloat screenRadius(void) {
     _cardRadius = radius;
     _barArtwork = SGRNowPlayingArtworkFrameIn(container);
     _spotifyAlpha = overlay.alpha;
+    _spotifyFrame = overlay.frame;
 
     _sheet = [[UIView alloc] initWithFrame:card];
     _sheet.userInteractionEnabled = NO;
-    _sheet.backgroundColor = SGRPlayerField().fieldColor ?: UIColor.blackColor;
+    _sheet.backgroundColor = [SGRPlayerField().fieldColor colorWithAlphaComponent:0.85] ?: UIColor.clearColor;
     _sheet.layer.cornerCurve = kCACornerCurveContinuous;
     _sheet.clipsToBounds = YES;
     [container insertSubview:_sheet belowSubview:overlay];
@@ -142,16 +144,16 @@ static CGFloat screenRadius(void) {
         _cover.layer.cornerRadius = _barArtwork.size.width / 2;
         [container addSubview:_cover];
     }
-
-    static NSUInteger logged;
-    if (logged++ < 3) SGLog(@"player morph: card %@ r=%.0f, artwork %@, cover %@, screen r=%.0f", NSStringFromCGRect(card), radius,
-                            NSStringFromCGRect(_barArtwork), _cover ? @"flown" : @"not flown", screenRadius());
     return self;
 }
 
 - (void)apply:(CGFloat)t {
+    if (_tornDown) return;
     UIView *container = _container, *overlay = _overlay, *bar = _bar;
-    if (!container || !overlay) return;
+    if (!container || !overlay || !overlay.window) {
+        [self tearDown];
+        return;
+    }
     t = MIN(1, MAX(0, t));
     _spotifyAlpha = overlay.alpha;
     _spotifyFrame = overlay.frame;
@@ -230,23 +232,37 @@ static CGFloat screenRadius(void) {
 }
 
 - (void)tearDown {
+    if (_tornDown) return;
+    _tornDown = YES;
     UIView *overlay = _overlay;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    overlay.layer.sublayerTransform = CATransform3DIdentity;
-    if (overlay.layer.mask == _mask) overlay.layer.mask = nil;
-    if (!_follows) overlay.alpha = _spotifyAlpha;
-    if (overlay && !_follows) overlay.frame = _spotifyFrame;
+    if (overlay) {
+        overlay.layer.sublayerTransform = CATransform3DIdentity;
+        if (overlay.layer.mask == _mask) overlay.layer.mask = nil;
+        if (!_follows) {
+            overlay.alpha = _spotifyAlpha;
+            overlay.frame = _spotifyFrame;
+        }
+        if (!overlay.layer.backgroundColor && _overlayColor) overlay.layer.backgroundColor = _overlayColor;
+    }
     if (_follows) _bar.hidden = NO;
-    if (!overlay.layer.backgroundColor) overlay.layer.backgroundColor = _overlayColor;
-    CGColorRelease(_overlayColor);
-    _overlayColor = NULL;
+    if (_overlayColor) {
+        CGColorRelease(_overlayColor);
+        _overlayColor = NULL;
+    }
     [_sheet removeFromSuperview];
+    _sheet = nil;
     [_cover removeFromSuperview];
+    _cover = nil;
+    _mask = nil;
     [CATransaction commit];
     if (_coverHidden) SGRPlayerSetCoverHidden(NO);
     _coverHidden = NO;
-    _cover = nil;
+}
+
+- (void)dealloc {
+    [self tearDown];
 }
 
 @end
@@ -290,7 +306,7 @@ static SGRPlayerMorph *morphFor(SPTBarOverlayPresentationTransition *transition,
 // stand-ins (npbSnapshotView, tabBarSnapshotView; BarTransition.x). A display link reads how far up Spotify's animation
 // has the player and morphs to match, so Spotify's frame, alpha and completion stay its own. It is let go once the
 // transition is no longer interactive and the player has no animation left and holds still a few frames.
-static const CFTimeInterval kGiveUp = 0.9;   // UIKit's presentation runs about 0.5 s
+static const CFTimeInterval kGiveUp = 0.7;   // UIKit's presentation runs about 0.5 s (0.9 before the Taurus 2 fork's edit)
 static const float kCloseSpeed = 1.5;         // how much faster than Spotify's a close it runs on its own plays
 
 @interface SGRMorphFollower : NSObject
@@ -316,7 +332,7 @@ static void runFaster(CALayer *layer) {
 @implementation SGRMorphFollower
 - (void)tick:(CADisplayLink *)link {
     UIView *container = self.container, *overlay = self.overlay;
-    if (!container || !overlay || !overlay.window) {
+    if (!container || !overlay || !overlay.window || self.context.transitionWasCancelled) {
         [self finish];
         return;
     }
@@ -337,7 +353,7 @@ static void runFaster(CALayer *layer) {
     // on the player would keep its glass buttons from drawing.
     CFTimeInterval now = CACurrentMediaTime();
     if (interactive || !self.settledSince) self.settledSince = now;
-    if (self.still >= 3 || now - self.settledSince > kGiveUp) [self finish];
+    if (self.still >= 2 || now - self.settledSince > kGiveUp) [self finish];
 }
 - (void)finish {
     if (!self.link) return;
@@ -345,7 +361,7 @@ static void runFaster(CALayer *layer) {
     if (logged++ < 3) SGLog(@"player morph: let go after %.2f s, %@", CACurrentMediaTime() - self.settledSince, self.still >= 3 ? @"settled" : @"given up");
     [self.link invalidate];
     self.link = nil;
-    if (self.sped) {
+    if (self.sped && self.container) {
         CALayer *layer = self.container.layer;
         layer.speed = 1;
         layer.beginTime = 0;
@@ -353,6 +369,9 @@ static void runFaster(CALayer *layer) {
     }
     [self.morph tearDown];
     self.morph = nil;
+}
+- (void)dealloc {
+    [self finish];
 }
 @end
 

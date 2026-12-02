@@ -25,7 +25,9 @@ NSArray<NSString *> *SGMotionSourceOrder(void) {
     NSArray *keys = [stored isKindOfClass:NSArray.class] ? stored : @[kCanvas, kAppleMusic];
     NSMutableArray<NSString *> *order = [NSMutableArray array];
     for (id key in keys) {
-        if (([key isEqual:kCanvas] || [key isEqual:kAppleMusic]) && ![order containsObject:key]) [order addObject:key];
+        if (([key isEqual:kCanvas] || [key isEqual:kAppleMusic]) && ![order containsObject:key]) {
+            [order addObject:key];
+        }
     }
     return order;
 }
@@ -47,13 +49,22 @@ static NSMutableDictionary<NSString *, id> *sg_answers;
 static NSMutableDictionary<NSString *, NSMutableArray *> *sg_asking;
 
 static void finishCanvasAsk(NSString *uri, NSString *address, BOOL answered) {
+    if (!uri.length) return;
     if (answered) sg_answers[uri] = address ?: (id)NSNull.null;
-    NSArray *waiting = sg_asking[uri];
+    NSArray *waiting = [sg_asking[uri] copy];
     [sg_asking removeObjectForKey:uri];
-    for (void (^waiter)(NSURL *) in waiting) waiter(address ? [NSURL URLWithString:address] : nil);
+    NSURL *url = address.length ? [NSURL URLWithString:address] : nil;
+    for (void (^waiter)(NSURL *) in waiting) {
+        if (waiter) waiter(url);
+    }
 }
 
 static void canvasFromService(NSString *uri, void (^done)(NSURL *canvas)) {
+    if (!done) return;
+    if (!uri.length) {
+        done(nil);
+        return;
+    }
     // Songs only: a local file, an episode or an ad has no Canvas to ask for.
     id answer = [uri hasPrefix:@"spotify:track:"] ? sg_answers[uri] : NSNull.null;
     if (answer) {
@@ -93,7 +104,9 @@ static void canvasFromService(NSString *uri, void (^done)(NSURL *canvas)) {
             NSString *address = status == 200 ? SGMotionCanvasInReply(reply) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 static NSUInteger logged;
-                if (logged++ < 5 || status != 200) SGLog(@"motion: Canvas service for %@: %ld, %@", uri, (long)status, address ? @"a video" : @"none");
+                if (logged++ < 5 || status != 200) {
+                    SGLog(@"motion: Canvas service for %@: %ld, %@", uri, (long)status, address ? @"a video" : @"none");
+                }
                 finishCanvasAsk(uri, address, status == 200 && !error);
             });
         }] resume];
@@ -106,33 +119,57 @@ static void canvasFromService(NSString *uri, void (^done)(NSURL *canvas)) {
     });
 }
 
-void SGMotionClipFor(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, SGMotionShape shape, CGFloat pixels,
-                     void (^done)(NSURL *file, NSString *source)) {
+void SGMotionClipFor(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, SGMotionShape shape, CGFloat pixels, void (^done)(NSURL *file, NSString *source)) {
+    if (!done) return;
     NSArray<NSString *> *order = SGMotionSourceOrder();
+    if (!order.count) {
+        done(nil, nil);
+        return;
+    }
+
     // The walk holds itself until it ends, when it lets go.
     __block void (^ask)(NSUInteger) = nil;
+    __block BOOL finished = NO;
     void (^finish)(NSURL *, NSString *) = ^(NSURL *file, NSString *source) {
+        if (finished) return;
+        finished = YES;
         ask = nil;
-        done(file, source);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            done(file, source);
+        });
     };
     void (^step)(NSUInteger) = ^(NSUInteger index) {
+        if (finished) return;
         if (index >= order.count) {
             finish(nil, nil);
             return;
         }
         NSString *source = order[index];
         void (^next)(NSURL *) = ^(NSURL *file) {
+            if (finished) return;
             if (file) finish(file, source);
-            else ask(index + 1);
+            else if (ask) ask(index + 1);
         };
         if ([source isEqualToString:kCanvas]) {
-            if (canvas) SGMotionFile(canvas, next);
-            else canvasFromService(uri, ^(NSURL *found) {
-                if (found) SGMotionFile(found, next);
-                else next(nil);
-            });
+            if (canvas) {
+                SGMotionFile(canvas, next);
+            } else {
+                canvasFromService(uri, ^(NSURL *found) {
+                    if (found) SGMotionFile(found, next);
+                    else next(nil);
+                });
+            }
+        } else if ([source isEqualToString:kAppleMusic]) {
+            NSString *cleanArtist = artist.length ? artist : nil;
+            NSString *cleanAlbum = album.length ? album : nil;
+            if (!cleanArtist && !cleanAlbum) {
+                next(nil);
+                return;
+            }
+            CGFloat targetPixels = pixels > 0 ? pixels : SGMotionPixels();
+            SGMotionAlbumCover(cleanArtist, cleanAlbum, shape, targetPixels, next);
         } else {
-            SGMotionAlbumCover(artist, album, shape, pixels, next);
+            next(nil);
         }
     };
     ask = step;

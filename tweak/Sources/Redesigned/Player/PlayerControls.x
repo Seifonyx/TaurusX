@@ -395,7 +395,17 @@ CGFloat SGRSeekShareAt(UISlider *slider, CGPoint point) {
 }
 
 // Whether a tap at `point` in the duration unit's view seeks.
+// A tap on (or 12pt around) a play button is the button's, never a seek (from the Taurus 2 fork).
+static BOOL pointOnPlayControl(UIView *reference, CGPoint point) {
+    for (UIView *play in sg_playViews.allObjects) {
+        if (!play.window || play.hidden || play.alpha < 0.01 || play.window != reference.window) continue;
+        if (CGRectContainsPoint(CGRectInset(play.bounds, -12, -12), [play convertPoint:point fromView:reference])) return YES;
+    }
+    return NO;
+}
+
 BOOL SGRSeekTapLands(UIView *unit, UISlider *slider, CGPoint point) {
+    if (pointOnPlayControl(unit, point)) return NO;
     if (!slider.window || !slider.enabled || ![slider isDescendantOfView:unit] || !CGRectContainsPoint(unit.bounds, point)) return NO;
     CGRect bar = [unit convertRect:slider.bounds fromView:slider];
     if (point.x < CGRectGetMinX(bar) - kSeekReach || point.x > CGRectGetMaxX(bar) + kSeekReach) return NO;

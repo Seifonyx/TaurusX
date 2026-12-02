@@ -70,9 +70,29 @@ static void finish(UIViewController *unit, BOOL changed) {
     if (changed) [unit.viewIfLoaded setNeedsLayout];
 }
 
+// The DJ, which the classic player's tidying would break (from the Taurus 2 fork): its playlist, or a context named "dj"
+// as a whole part of the URI. The fork looked for "dj" anywhere, which a base-62 id holds by chance.
+static BOOL isDJURI(id value) {
+    NSString *uri = SGURIString(value);
+    if (!uri.length) return NO;
+    if ([uri containsString:@"37i9dQZF1EYkqdzj48dyYq"]) return YES;
+    for (NSString *part in [uri.lowercaseString componentsSeparatedByString:@":"]) {
+        if ([part isEqualToString:@"dj"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL isDJSessionActive(void) {
+    SPTPlayerState *state = SGPlayerState();
+    if (isDJURI(state.contextURI)) return YES;
+    NSDictionary *meta = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
+    return isDJURI(meta[@"context_uri"]);
+}
+
 %hook _TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
+    if (isDJSessionActive()) return;
     NSArray<UIView *> *items = SGRowIn(((UIViewController *)self).viewIfLoaded).arrangedSubviews;
     if (items.count != 5 || !SGHasClass(items[2], @"PlayButton")) return;
     BOOL changed = NO;
@@ -85,6 +105,7 @@ static void finish(UIViewController *unit, BOOL changed) {
 %hook _TtC20NowPlaying_ModesImpl18FooterElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
+    if (isDJSessionActive()) return;
     BOOL changed = NO;
     for (UIView *item in SGRowIn(((UIViewController *)self).viewIfLoaded).arrangedSubviews) {
         if (item.hidden || item.bounds.size.width < 20) continue;
@@ -104,7 +125,7 @@ static void finish(UIViewController *unit, BOOL changed) {
 - (void)viewDidLayoutSubviews {
     %orig;
     sg_infoUnit = (UIViewController *)self;
-    if (!SGHidden(SGHideAddTo)) return;
+    if (isDJSessionActive() || !SGHidden(SGHideAddTo)) return;
     BOOL changed = NO;
     for (UIView *item in SGRowIn(((UIViewController *)self).viewIfLoaded).arrangedSubviews) {
         if (SGHasClass(item, @"AddToButton")) changed |= vanish(item);
@@ -115,11 +136,11 @@ static void finish(UIViewController *unit, BOOL changed) {
 
 %hook _TtC22Lyrics_NPVContainerKit19LyricsContainerView
 - (void)setHidden:(BOOL)hidden {
-    %orig(SGHidden(SGHideLyricsInline) ? YES : hidden);
+    %orig((SGHidden(SGHideLyricsInline) && !isDJSessionActive()) ? YES : hidden);
 }
 - (void)didMoveToWindow {
     %orig;
-    if (SGHidden(SGHideLyricsInline)) ((UIView *)self).hidden = YES;
+    if (SGHidden(SGHideLyricsInline) && !isDJSessionActive()) ((UIView *)self).hidden = YES;
 }
 %end
 

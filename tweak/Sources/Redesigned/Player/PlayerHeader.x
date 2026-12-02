@@ -95,6 +95,37 @@ void SGRPlayerTriggerMoreMenu(void) {
 
 @end
 
+static BOOL isStrayPlayingSongText(NSString *text) {
+    return [text isEqualToString:@"Playing Song"];
+}
+
+static void hideLabelAndPill(UILabel *label) {
+    if (!label) return;
+    UIView *box = objc_getAssociatedObject(label, &kPillViewKey);
+    if (box) {
+        box.hidden = YES;
+        box.alpha = 0;
+        box.userInteractionEnabled = NO;
+        box.accessibilityElementsHidden = YES;
+    }
+    label.text = @"";
+    label.attributedText = nil;
+    label.hidden = YES;
+    label.alpha = 0;
+    label.accessibilityElementsHidden = YES;
+}
+
+static void hideStrayPlayingSongLabels(UIView *host) {
+    if (!host) return;
+    SGForEachView(host, ^(UIView *view) {
+        if (![view isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)view;
+        if (isStrayPlayingSongText(label.text)) {
+            hideLabelAndPill(label);
+        }
+    });
+}
+
 static void glassInside(UIViewController *unit, NSArray<NSString *> *identifiers, const void **findKeys) {
     UIView *host = unit.viewIfLoaded;
     if (!host) return;
@@ -161,6 +192,7 @@ static UILabel *contextLabelIn(UIView *host) {
         if (found || ![view isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)view;
         if (label.hidden || !label.text.length || label.bounds.size.width < 60) return;
+        if (isStrayPlayingSongText(label.text)) return;
         if (label.alpha < 0.01) {
             if (!fading) fading = label;
             return;
@@ -259,6 +291,7 @@ static NSUInteger sg_pillTries;   // looks again for a name not there yet, reset
 static void pillBehindContext(UIViewController *unit) {
     UIView *host = unit.viewIfLoaded;
     if (!host) return;
+    hideStrayPlayingSongLabels(host);
     UILabel *label = contextLabelIn(host);
     UIView *box = label ? objc_getAssociatedObject(label, &kPillViewKey) : nil;
     if (!label || !label.superview) {
