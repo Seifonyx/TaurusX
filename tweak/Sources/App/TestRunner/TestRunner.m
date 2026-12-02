@@ -567,6 +567,11 @@ BOOL SGTestRunPutOff(NSString *key) {
 }
 
 void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void)) {
+    // The runner's own harness (harness/testrunner), which cannot tap Start, says so; nothing else sets it.
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"spotifyglass.testrunner.startWithoutAsking"]) {
+        start();
+        return;
+    }
     if (sg_asking || SGTestRunPutOff(key)) {
         if (later) later();
         return;

@@ -35,6 +35,8 @@ static void check(BOOL right, NSString *what) {
     [self.window makeKeyAndVisible];
     [NSFileManager.defaultManager createDirectoryAtPath:SGTestRunFolder() withIntermediateDirectories:YES attributes:nil error:nil];
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:SGKeyUpdateTestBuilds];
+    // The run starts without the Start prompt here (no one to tap it).
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"spotifyglass.testrunner.startWithoutAsking"];
     [self put:@{@"id": @"tap-1", @"steps": @[@{@"do": @"tap", @"text": @"Death Metal"}, @{@"do": @"wait", @"s": @0.3},
                                              @{@"do": @"record", @"s": @0.4, @"label": @"after the tap"}, @{@"do": @"state"}]}];
     [self performSelector:@selector(first) withObject:nil afterDelay:2.5];

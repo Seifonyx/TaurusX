@@ -27,3 +27,5 @@ void SGForEachView(UIView *view, void (^fn)(UIView *)) {
 NSString *SGRNowPlayingPillNow(void) { return @""; }
 void SGRNowPlayingOpenPlayer(void) {}
 BOOL SGIsMarkedCover(UIImage *image) { return NO; }
+NSString *SGLogContents(void) { return @""; }
+UIViewController *SGTopController(void) { return nil; }
