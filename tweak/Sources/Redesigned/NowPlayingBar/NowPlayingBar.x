@@ -281,9 +281,15 @@ static void restyleCardContent(UIView *card) {
         CGSize size = v.bounds.size;
         BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
         if (!square || v.layer.cornerRadius <= 0) return;
-        // The play button is a round square of that size too: taken for the artwork, the pill read its picture.
-        for (UIView *u = v; u && u != card; u = u.superview)
-            if ([u.accessibilityIdentifier containsString:@"PlayButton"]) return;
+        // Only the square that holds the cover's picture (Encore's image view): the play button and, with a Connect
+        // device such as AirPods, the device button are round squares of that size too. Taken for the artwork, the pill
+        // showed the play button's picture, or a green headphones icon instead of the cover (a recording of 2 December).
+        __block BOOL holdsCover = NO;
+        SGForEachView(v, ^(UIView *part) {
+            if ([part.accessibilityIdentifier isEqualToString:@"Encore.ImageView"] || [NSStringFromClass(part.class) containsString:@"ImageDataElementInput"])
+                holdsCover = YES;
+        });
+        if (!holdsCover) return;
         CGFloat radius = SGFlag(SGRKeyNowPlayingRoundedArtwork, NO) ? MIN(9, size.width * 0.22) : size.width / 2;
         UIView *outer = v;
         for (UIView *u = v; u && u != card && CGSizeEqualToSize(u.bounds.size, size); u = u.superview) {
@@ -917,7 +923,11 @@ NSString *SGRNowPlayingPillNow(void) {
     for (UIView *v = mini; v; v = v.superview)
         if (v.hidden || v.alpha < 0.01) return @"";
     UIImage *cover = mini.cover.image;
-    NSString *art = cover ? [NSString stringWithFormat:@"%.0fx%.0f%@", cover.size.width, cover.size.height, SGIsMarkedCover(cover) ? @" mod" : @""]
+    // An icon instead of a cover (a symbol, or a picture too small to be a cover) is called out: the pill once showed the
+    // Connect button's headphones (2 December).
+    BOOL icon = cover && (cover.isSymbolImage || MIN(cover.size.width, cover.size.height) < 40);
+    NSString *art = cover ? [NSString stringWithFormat:@"%.0fx%.0f%@%@", cover.size.width, cover.size.height, SGIsMarkedCover(cover) ? @" mod" : @"",
+                                                       icon ? @" ICON NOT A COVER" : @""]
                           : @"no cover";
     return [NSString stringWithFormat:@" || pill: \"%@\" %@", mini.title.text ?: @"", art];
 }
