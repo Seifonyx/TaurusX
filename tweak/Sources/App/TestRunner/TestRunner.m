@@ -445,32 +445,95 @@ static void writeLines(NSString *path, NSArray<NSString *> *lines) {
 
 #pragma mark - the look
 
-// The strip and the banner in the redesign's own look (asked on 2 December: "does it follow the app's design?"): a dark
-// glass capsule like the now playing bar's, white text, the accent colour (Spotify's green while none is picked).
+// The test controls in the redesign's own look (asked on 2 December: "does it follow the app's design?", then "make it
+// actually look excellent, collapse-able so I don't have to restart the app each time I want to test and remove the X"):
+// dark glass like the now playing bar's with a soft shadow, white text, the accent colour (Spotify's green while none
+// is picked), SF Symbols.
 static UIColor *runnerAccent(void) {
     return SGRAccentColor() ?: [UIColor colorWithRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1];
 }
 
-static UIVisualEffectView *glassCapsule(CGRect frame) {
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
-    glass.frame = frame;
-    glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    SGShapeGlass(glass, frame.size.height / 2, YES);
-    return glass;
+// Glass of the given corner radius in a view that casts its shadow; the glass fills the view and follows its size, and
+// what is put in `content` is clipped to its shape (iOS 26's glass does not clip, and the card shrinks to a pill).
+@interface SGRunnerGlass : UIView
+@property (nonatomic, strong) UIVisualEffectView *glass;
+@property (nonatomic, strong) UIView *content;
+@property (nonatomic) CGFloat radius;
+@end
+
+@implementation SGRunnerGlass
+- (instancetype)initWithFrame:(CGRect)frame radius:(CGFloat)radius {
+    if ((self = [super initWithFrame:frame])) {
+        _radius = radius;
+        self.backgroundColor = UIColor.clearColor;
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowOpacity = 0.26;
+        self.layer.shadowRadius = 16;
+        self.layer.shadowOffset = CGSizeMake(0, 8);
+        _glass = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+        _glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        _glass.frame = self.bounds;
+        _glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_glass];
+        _content = [[UIView alloc] initWithFrame:self.bounds];
+        _content.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _content.clipsToBounds = YES;
+        _content.layer.cornerCurve = kCACornerCurveContinuous;
+        [_glass.contentView addSubview:_content];
+        [self shape];
+    }
+    return self;
+}
+- (void)setRadius:(CGFloat)radius {
+    _radius = radius;
+    [self shape];
+}
+- (void)shape {
+    SGShapeGlass(_glass, _radius, NO);
+    _content.layer.cornerRadius = _radius;
+    // A hairline edge on the blur of iOS before 26; the glass draws its own.
+    if (_glass.clipsToBounds) {
+        _glass.layer.borderWidth = 0.5;
+        _glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+    }
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:_radius].CGPath;
+}
+@end
+
+static UIImage *runnerSymbol(NSString *name, CGFloat size, UIFontWeight weight) {
+    return [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size weight:weight]];
+}
+
+static UIWindowScene *activeScene(void) {
+    UIWindowScene *scene = nil;
+    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
+        if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive)
+            scene = (UIWindowScene *)candidate;
+    return scene;
+}
+
+static CGFloat topInset(UIWindowScene *scene) {
+    return scene.statusBarManager.statusBarFrame.size.height + 6;
 }
 
 #pragma mark - the banner
 
-// A small banner at the top of the screen while a run goes, so the phone's owner knows a test is driving the app and
-// when it ends (asked for on 1 December): "Test running · step 3 of 12 · 5 s left", then "Test finished" or where it
-// stopped, for two seconds. Its window takes no touches, and the frame log does not look at it.
+// A banner at the top of the screen while a run goes, so the phone's owner knows a test is driving the app and when it
+// ends (asked for on 1 December): the run's name, a ring that fills as it goes, "12/36 · 25 s"; then a check and
+// "Finished in 31 s", or a stop sign and the step it stopped at, for two and a half seconds. Its window takes no
+// touches, and the frame log does not look at it.
 static UIWindow *sg_bannerWindow;
-static UILabel *sg_bannerLabel;
-static UIVisualEffectView *sg_bannerGlass;
-static UIView *sg_bannerDot;
+static SGRunnerGlass *sg_bannerGlass;
+static UILabel *sg_bannerTitle, *sg_bannerCount;
+static CAShapeLayer *sg_bannerTrack, *sg_bannerRing;
+static UIImageView *sg_bannerMark;
 static NSTimer *sg_bannerTimer;
 static CFTimeInterval sg_runStarted, sg_runEstimate;
 static NSUInteger sg_runStep, sg_runSteps;
+static NSString *sg_runName;
 
 // How long a step should take, for the countdown.
 static NSTimeInterval estimateOf(NSDictionary *step) {
@@ -481,48 +544,97 @@ static NSTimeInterval estimateOf(NSDictionary *step) {
     return 0.1;
 }
 
-static void showBanner(NSString *text, UIColor *color) {
-    if (!sg_bannerWindow) {
-        UIWindowScene *scene = nil;
-        for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
-            if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive)
-                scene = (UIWindowScene *)candidate;
-        if (!scene) return;
-        sg_bannerWindow = [[UIWindow alloc] initWithWindowScene:scene];
-        sg_bannerWindow.windowLevel = UIWindowLevelAlert + 1;
-        sg_bannerWindow.userInteractionEnabled = NO;
-        sg_bannerWindow.backgroundColor = UIColor.clearColor;
-        sg_bannerLabel = [UILabel new];
-        sg_bannerLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
-        sg_bannerLabel.textColor = SGRPrimary();
-        sg_bannerDot = [UIView new];
-        sg_bannerDot.layer.cornerRadius = 4;
+static void makeBanner(void) {
+    if (sg_bannerWindow) return;
+    UIWindowScene *scene = activeScene();
+    if (!scene) return;
+    sg_bannerWindow = [[UIWindow alloc] initWithWindowScene:scene];
+    sg_bannerWindow.windowLevel = UIWindowLevelAlert + 1;
+    sg_bannerWindow.userInteractionEnabled = NO;
+    sg_bannerWindow.backgroundColor = UIColor.clearColor;
+    CGRect screen = scene.coordinateSpace.bounds;
+    CGFloat width = MIN(screen.size.width - 24, 360), height = 46;
+    sg_bannerWindow.frame = CGRectMake((screen.size.width - width) / 2, topInset(scene), width, height + 24);
+    sg_bannerGlass = [[SGRunnerGlass alloc] initWithFrame:CGRectMake(0, 0, width, height) radius:height / 2];
+    [sg_bannerWindow addSubview:sg_bannerGlass];
+    UIView *content = sg_bannerGlass.content;
+
+    CGRect ring = CGRectMake(12, (height - 26) / 2, 26, 26);
+    UIBezierPath *circle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(13, 13) radius:11 startAngle:-M_PI_2 endAngle:1.5 * M_PI clockwise:YES];
+    sg_bannerTrack = [CAShapeLayer layer];
+    sg_bannerRing = [CAShapeLayer layer];
+    for (CAShapeLayer *layer in @[sg_bannerTrack, sg_bannerRing]) {
+        layer.frame = ring;
+        layer.path = circle.CGPath;
+        layer.fillColor = UIColor.clearColor.CGColor;
+        layer.lineWidth = 3;
+        layer.lineCap = kCALineCapRound;
+        [content.layer addSublayer:layer];
     }
-    sg_bannerLabel.text = text;
-    sg_bannerDot.backgroundColor = color;
-    CGSize size = [sg_bannerLabel sizeThatFits:CGSizeMake(320, 32)];
-    CGFloat height = 32, width = MIN(size.width + 44, 360), top = sg_bannerWindow.windowScene.statusBarManager.statusBarFrame.size.height + 4;
-    CGRect screen = sg_bannerWindow.windowScene.coordinateSpace.bounds;
-    sg_bannerWindow.frame = CGRectMake((screen.size.width - width) / 2, top, width, height);
-    if (!sg_bannerGlass || !CGSizeEqualToSize(sg_bannerGlass.bounds.size, sg_bannerWindow.bounds.size)) {
-        [sg_bannerGlass removeFromSuperview];
-        sg_bannerGlass = glassCapsule(sg_bannerWindow.bounds);
-        [sg_bannerGlass.contentView addSubview:sg_bannerDot];
-        [sg_bannerGlass.contentView addSubview:sg_bannerLabel];
-        [sg_bannerWindow addSubview:sg_bannerGlass];
+    sg_bannerTrack.strokeColor = [UIColor colorWithWhite:1 alpha:0.16].CGColor;
+    sg_bannerRing.strokeEnd = 0;
+    sg_bannerMark = [[UIImageView alloc] initWithFrame:ring];
+    sg_bannerMark.contentMode = UIViewContentModeCenter;
+    [content addSubview:sg_bannerMark];
+
+    sg_bannerCount = [[UILabel alloc] init];
+    sg_bannerCount.font = [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightMedium];
+    sg_bannerCount.textColor = SGRSecondary();
+    sg_bannerCount.textAlignment = NSTextAlignmentRight;
+    [content addSubview:sg_bannerCount];
+    sg_bannerTitle = [[UILabel alloc] init];
+    sg_bannerTitle.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    sg_bannerTitle.textColor = SGRPrimary();
+    sg_bannerTitle.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [content addSubview:sg_bannerTitle];
+}
+
+static void layoutBanner(void) {
+    CGFloat width = sg_bannerGlass.bounds.size.width, height = sg_bannerGlass.bounds.size.height;
+    CGFloat countWidth = ceil([sg_bannerCount sizeThatFits:CGSizeMake(200, height)].width);
+    sg_bannerCount.frame = CGRectMake(width - 16 - countWidth, 0, countWidth, height);
+    sg_bannerTitle.frame = CGRectMake(48, 0, CGRectGetMinX(sg_bannerCount.frame) - 56, height);
+}
+
+// In from above, or out upwards.
+static void slideBanner(BOOL in) {
+    if (in && !sg_bannerWindow.hidden && sg_bannerGlass.alpha > 0.99) return;
+    if (in) {
+        sg_bannerWindow.hidden = NO;
+        sg_bannerGlass.transform = CGAffineTransformMakeTranslation(0, -24);
+        sg_bannerGlass.alpha = 0;
     }
-    sg_bannerDot.frame = CGRectMake(14, (height - 8) / 2, 8, 8);
-    sg_bannerLabel.frame = CGRectMake(30, 0, width - 44, height);
-    sg_bannerWindow.hidden = NO;
+    [UIView animateWithDuration:in ? 0.5 : 0.35 delay:0 usingSpringWithDamping:in ? 0.78 : 1 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        sg_bannerGlass.transform = in ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, -16);
+        sg_bannerGlass.alpha = in ? 1 : 0;
+    } completion:^(BOOL finished) {
+        if (!in && finished && !sg_bannerTimer) sg_bannerWindow.hidden = YES;
+    }];
 }
 
 static void updateBanner(void) {
-    NSTimeInterval left = MAX(0, sg_runEstimate - (CACurrentMediaTime() - sg_runStarted));
-    showBanner([NSString stringWithFormat:@"Test running · step %lu of %lu · %.0f s left", (unsigned long)sg_runStep,
-                (unsigned long)sg_runSteps, ceil(left)], runnerAccent());
+    makeBanner();
+    CFTimeInterval spent = CACurrentMediaTime() - sg_runStarted;
+    NSTimeInterval left = MAX(0, sg_runEstimate - spent);
+    // The ring fills by time (smooth) but never past the steps done, nor back.
+    double byTime = sg_runEstimate > 0 ? MIN(1, spent / sg_runEstimate) : 0;
+    double bySteps = sg_runSteps ? (double)sg_runStep / sg_runSteps : 0;
+    CGFloat fill = MAX(sg_bannerRing.strokeEnd, MIN(byTime, bySteps));
+    sg_bannerRing.strokeColor = runnerAccent().CGColor;
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:0.25];
+    sg_bannerRing.strokeEnd = fill;
+    [CATransaction commit];
+    sg_bannerTrack.hidden = sg_bannerRing.hidden = NO;
+    sg_bannerMark.image = nil;
+    sg_bannerTitle.text = sg_runName;
+    sg_bannerCount.text = [NSString stringWithFormat:@"%lu/%lu · %.0f s", (unsigned long)sg_runStep, (unsigned long)sg_runSteps, ceil(left)];
+    layoutBanner();
+    slideBanner(YES);
 }
 
-static void startBanner(NSArray *steps) {
+static void startBanner(NSString *name, NSArray *steps) {
     NSTimeInterval estimate = 0;
     for (id step in steps)
         if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
@@ -531,6 +643,8 @@ static void startBanner(NSArray *steps) {
         sg_runEstimate = estimate;
         sg_runSteps = steps.count;
         sg_runStep = 1;
+        sg_runName = name;
+        sg_bannerRing.strokeEnd = 0;
         [sg_bannerTimer invalidate];
         sg_bannerTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) { updateBanner(); }];
         updateBanner();
@@ -545,9 +659,22 @@ static void endBanner(NSString *text, BOOL ok) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [sg_bannerTimer invalidate];
         sg_bannerTimer = nil;
-        showBanner(text, ok ? runnerAccent() : UIColor.systemRedColor);
+        makeBanner();
+        sg_bannerTrack.hidden = sg_bannerRing.hidden = YES;
+        sg_bannerMark.image = runnerSymbol(ok ? @"checkmark.circle.fill" : @"exclamationmark.octagon.fill", 22, UIFontWeightSemibold);
+        sg_bannerMark.tintColor = ok ? runnerAccent() : UIColor.systemRedColor;
+        sg_bannerMark.transform = CGAffineTransformMakeScale(0.4, 0.4);
+        sg_bannerTitle.text = text;
+        sg_bannerCount.text = @"";
+        layoutBanner();
+        slideBanner(YES);
+        [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0 options:0 animations:^{
+            sg_bannerMark.transform = CGAffineTransformIdentity;
+        } completion:nil];
+        UINotificationFeedbackGenerator *haptic = [UINotificationFeedbackGenerator new];
+        [haptic notificationOccurred:ok ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!sg_bannerTimer) sg_bannerWindow.hidden = YES;
+            if (!sg_bannerTimer) slideBanner(NO);
         });
     });
 }
@@ -558,7 +685,7 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
-    startBanner(steps);
+    startBanner([run[@"id"] description] ?: @"A test", steps);
     CFTimeInterval started = CACurrentMediaTime();
     for (NSUInteger i = 0; i < steps.count; i++) {
         NSDictionary *step = [steps[i] isKindOfClass:NSDictionary.class] ? steps[i] : @{};
@@ -584,35 +711,136 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
 #pragma mark - asking first
 
 // A run waits for the phone's owner to start it (asked for on 1 December: the phone may be in their hand doing other
-// things): "Test ready" with what it is and how long, Start or Not now. Not now leaves it waiting and asks again when
-// the app next comes to the front.
-static BOOL sg_asking;
-static NSMutableSet<NSString *> *sg_putOff;
-
-BOOL SGTestRunPutOff(NSString *key) {
-    return key && [sg_putOff containsObject:key];
-}
-
-// The prompt is a strip at the top of the screen, not an alert: an alert covered the screen and held it, so the phone's
-// owner could not first open the playlist a test needs (asked for on 2 December). Its window is only the strip's size,
-// so the app under it is used as usual until Start or the close button is tapped.
+// things). It is a card at the top of the screen, not an alert (an alert held the screen, so the playlist a test needs
+// could not be opened first): the run's name, "Ready · 36 steps · about 31 s", and Start. Swiped up or its handle
+// tapped, it shrinks to a small pill at the right edge, which can be dragged up and down and is tapped to bring the
+// card back: the run keeps waiting there however long the app is used or put away, so it never takes a restart to get
+// back to it (asked for on 2 December, with the close button gone). Its window is only the card's or the pill's size,
+// so the app around it is used as usual.
 @interface SGTestPromptStrip : UIWindow
 @property (nonatomic, copy) void (^onStart)(void);
-@property (nonatomic, copy) void (^onClose)(void);
+@property (nonatomic) BOOL collapsed;
+@property (nonatomic, strong) SGRunnerGlass *card;
+@property (nonatomic, strong) UIView *full, *small;
+@property (nonatomic, strong) UIView *pulse;
+@property (nonatomic) CGFloat pillY;   // the pill's top, where it was dragged to
+@property (nonatomic) CGFloat dragFrom;
+- (CGRect)cardFrame;
+- (CGRect)pillFrame;
 @end
 
+static const CGFloat kCardHeight = 82, kPillWidth = 58, kPillHeight = 44, kEdge = 10;
+
 @implementation SGTestPromptStrip
+- (CGRect)cardFrame {
+    CGRect screen = self.windowScene.coordinateSpace.bounds;
+    CGFloat width = MIN(screen.size.width - 2 * kEdge, 400);
+    return CGRectMake((screen.size.width - width) / 2, topInset(self.windowScene), width, kCardHeight);
+}
+
+- (CGRect)pillFrame {
+    CGRect screen = self.windowScene.coordinateSpace.bounds;
+    CGFloat top = topInset(self.windowScene);
+    CGFloat y = MIN(MAX(self.pillY ?: top, top), screen.size.height - kPillHeight - 110);
+    return CGRectMake(screen.size.width - kPillWidth - kEdge, y, kPillWidth, kPillHeight);
+}
+
 - (void)startTapped {
-    self.hidden = YES;
+    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [haptic impactOccurred];
+    [UIView animateWithDuration:0.25 animations:^{
+        self.card.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        self.card.alpha = 0;
+    } completion:^(BOOL finished) {
+        self.hidden = YES;
+    }];
     if (self.onStart) self.onStart();
 }
-- (void)closeTapped {
-    self.hidden = YES;
-    if (self.onClose) self.onClose();
+
+- (void)setCollapsed:(BOOL)collapsed animated:(BOOL)animated {
+    _collapsed = collapsed;
+    [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+    CGRect target = collapsed ? self.pillFrame : self.cardFrame;
+    void (^change)(void) = ^{
+        self.frame = target;
+        self.card.frame = self.bounds;
+        self.card.radius = collapsed ? kPillHeight / 2 : 24;
+        self.full.alpha = collapsed ? 0 : 1;
+        self.small.alpha = collapsed ? 1 : 0;
+        self.full.transform = collapsed ? CGAffineTransformMakeScale(0.85, 0.85) : CGAffineTransformIdentity;
+        self.small.transform = collapsed ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.6, 0.6);
+    };
+    if (animated)
+        [UIView animateWithDuration:0.55 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState animations:change completion:nil];
+    else
+        change();
+    [self breathe:collapsed];
+}
+
+- (void)hideTapped {
+    [self setCollapsed:YES animated:YES];
+}
+
+- (void)showTapped {
+    [self setCollapsed:NO animated:YES];
+}
+
+// The card swiped up: it follows the finger and, let go high enough or fast enough, shrinks to the pill, else goes back.
+// The pill: dragged up or down the right edge, and left where it is let go.
+- (void)dragged:(UIPanGestureRecognizer *)pan {
+    CGFloat y = [self convertPoint:[pan locationInView:self] toCoordinateSpace:self.windowScene.coordinateSpace].y;
+    if (pan.state == UIGestureRecognizerStateBegan) self.dragFrom = y;
+    CGFloat by = y - self.dragFrom;
+    if (self.collapsed) {
+        if (pan.state == UIGestureRecognizerStateBegan) self.dragFrom = y - self.frame.origin.y;
+        else {
+            self.pillY = y - self.dragFrom;
+            self.frame = self.pillFrame;
+        }
+        return;
+    }
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        self.card.transform = CGAffineTransformMakeTranslation(0, by < 0 ? by : by * 0.15);
+    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        BOOL away = pan.state == UIGestureRecognizerStateEnded && (by < -24 || [pan velocityInView:self].y < -300);
+        [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self.card.transform = CGAffineTransformIdentity;
+        } completion:nil];
+        if (away) [self setCollapsed:YES animated:YES];
+    }
+}
+
+// The pill's dot breathes while the run waits.
+- (void)breathe:(BOOL)on {
+    [self.pulse.layer removeAllAnimations];
+    if (!on) return;
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @1;
+    fade.toValue = @0.3;
+    fade.duration = 1.1;
+    fade.autoreverses = YES;
+    fade.repeatCount = HUGE_VALF;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.pulse.layer addAnimation:fade forKey:@"breathe"];
 }
 @end
 
 static SGTestPromptStrip *sg_prompt;
+static BOOL sg_asking;
+
+static UIView *iconTile(CGFloat size) {
+    UIView *tile = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size, size)];
+    tile.backgroundColor = [runnerAccent() colorWithAlphaComponent:0.18];
+    tile.layer.cornerRadius = size / 2;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:runnerSymbol(@"testtube.2", size * 0.45, UIFontWeightSemibold)];
+    icon.tintColor = runnerAccent();
+    icon.contentMode = UIViewContentModeCenter;
+    icon.frame = tile.bounds;
+    [tile addSubview:icon];
+    return tile;
+}
 
 void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void)) {
     // The runner's own harness (harness/testrunner), which cannot tap Start, says so; nothing else sets it.
@@ -620,15 +848,8 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
         start();
         return;
     }
-    if (sg_asking || SGTestRunPutOff(key)) {
-        if (later) later();
-        return;
-    }
-    UIWindowScene *scene = nil;
-    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
-        if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive)
-            scene = (UIWindowScene *)candidate;
-    if (!scene) {
+    UIWindowScene *scene = activeScene();
+    if (sg_asking || !scene) {
         if (later) later();
         return;
     }
@@ -638,70 +859,113 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
         if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
     sg_asking = YES;
 
-    CGRect screen = scene.coordinateSpace.bounds;
-    CGFloat width = MIN(screen.size.width - 16, 380), height = 48;
-    CGFloat top = scene.statusBarManager.statusBarFrame.size.height + 4;
-    sg_prompt = [[SGTestPromptStrip alloc] initWithWindowScene:scene];
-    sg_prompt.windowLevel = UIWindowLevelAlert + 2;
-    sg_prompt.frame = CGRectMake((screen.size.width - width) / 2, top, width, height);
-    sg_prompt.backgroundColor = UIColor.clearColor;
+    SGTestPromptStrip *strip = [[SGTestPromptStrip alloc] initWithWindowScene:scene];
+    sg_prompt = strip;
+    strip.windowLevel = UIWindowLevelAlert + 2;
+    strip.backgroundColor = UIColor.clearColor;
+    strip.frame = strip.cardFrame;
+    CGFloat width = strip.frame.size.width;
 
-    UIVisualEffectView *glass = glassCapsule(sg_prompt.bounds);
-    [sg_prompt addSubview:glass];
-    UIView *pill = glass.contentView;
+    strip.card = [[SGRunnerGlass alloc] initWithFrame:strip.bounds radius:24];
+    [strip addSubview:strip.card];
+    UIView *content = strip.card.content;
 
-    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    close.tintColor = SGRSecondary();
-    close.frame = CGRectMake(width - 44, 2, 40, height - 4);
-    close.accessibilityLabel = @"Not now";
-    [close addTarget:sg_prompt action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
-    [pill addSubview:close];
+    // The card: icon, name and what it is, Start; a handle under it.
+    strip.full = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, kCardHeight)];
+    strip.full.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [content addSubview:strip.full];
+    UIView *tile = iconTile(42);
+    tile.frame = CGRectMake(16, 15, 42, 42);
+    [strip.full addSubview:tile];
 
     UIButton *go = [UIButton buttonWithType:UIButtonTypeSystem];
-    [go setTitle:@"Start" forState:UIControlStateNormal];
-    go.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-    [go setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
-    go.backgroundColor = runnerAccent();
-    go.layer.cornerRadius = 16;
-    go.frame = CGRectMake(width - 44 - 72, (height - 32) / 2, 68, 32);
-    [go addTarget:sg_prompt action:@selector(startTapped) forControlEvents:UIControlEventTouchUpInside];
-    [pill addSubview:go];
+    UIButtonConfiguration *look = [UIButtonConfiguration filledButtonConfiguration];
+    look.baseBackgroundColor = runnerAccent();
+    look.baseForegroundColor = UIColor.blackColor;
+    look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    look.image = runnerSymbol(@"play.fill", 12, UIFontWeightBold);
+    look.imagePadding = 6;
+    look.contentInsets = NSDirectionalEdgeInsetsMake(0, 14, 0, 16);
+    look.attributedTitle = [[NSAttributedString alloc] initWithString:@"Start"
+        attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightBold]}];
+    go.configuration = look;
+    go.accessibilityLabel = @"Start test";
+    go.frame = CGRectMake(width - 16 - 90, 17, 90, 38);
+    [go addTarget:strip action:@selector(startTapped) forControlEvents:UIControlEventTouchUpInside];
+    [strip.full addSubview:go];
 
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, CGRectGetMinX(go.frame) - 22, height)];
-    label.numberOfLines = 2;
-    label.adjustsFontSizeToFitWidth = YES;
-    label.minimumScaleFactor = 0.7;
-    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
-        initWithString:[NSString stringWithFormat:@"Test ready · %@", run[@"id"] ?: @"a test"]
-            attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: SGRPrimary()}];
-    [text appendAttributedString:[[NSAttributedString alloc]
-        initWithString:[NSString stringWithFormat:@"\n%lu step%@ · about %.0f s", (unsigned long)steps.count, steps.count == 1 ? @"" : @"s",
+    CGFloat textX = CGRectGetMaxX(tile.frame) + 12, textWidth = CGRectGetMinX(go.frame) - 10 - textX;
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(textX, 16, textWidth, 21)];
+    name.text = [run[@"id"] description] ?: @"A test";
+    name.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    name.textColor = SGRPrimary();
+    name.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    name.accessibilityIdentifier = @"test-name";
+    [strip.full addSubview:name];
+    UILabel *about = [[UILabel alloc] initWithFrame:CGRectMake(textX, 38, textWidth, 18)];
+    NSMutableAttributedString *aboutText = [[NSMutableAttributedString alloc] initWithString:@"Ready"
+        attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: runnerAccent()}];
+    [aboutText appendAttributedString:[[NSAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@" · %lu step%@ · about %.0f s", (unsigned long)steps.count, steps.count == 1 ? @"" : @"s",
                         MAX(1, ceil(estimate))]
-            attributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular],
+            attributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:12.5 weight:UIFontWeightRegular],
                          NSForegroundColorAttributeName: SGRSecondary()}]];
-    label.attributedText = text;
-    [pill addSubview:label];
+    about.attributedText = aboutText;
+    about.adjustsFontSizeToFitWidth = YES;
+    about.minimumScaleFactor = 0.8;
+    about.accessibilityIdentifier = @"test-about";
+    [strip.full addSubview:about];
 
-    NSString *name = [run[@"id"] description] ?: @"?";
-    sg_prompt.onStart = ^{
+    UIButton *handle = [UIButton buttonWithType:UIButtonTypeCustom];
+    handle.frame = CGRectMake((width - 120) / 2, kCardHeight - 18, 120, 18);
+    handle.accessibilityLabel = @"Hide test";
+    [handle addTarget:strip action:@selector(hideTapped) forControlEvents:UIControlEventTouchUpInside];
+    UIView *grip = [[UIView alloc] initWithFrame:CGRectMake((120 - 36) / 2, 7, 36, 4)];
+    grip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.3];
+    grip.layer.cornerRadius = 2;
+    grip.userInteractionEnabled = NO;
+    [handle addSubview:grip];
+    [strip.full addSubview:handle];
+
+    // The pill: the icon with a breathing dot, tapped to bring the card back.
+    strip.small = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kPillWidth, kPillHeight)];
+    strip.small.alpha = 0;
+    [content addSubview:strip.small];
+    UIButton *pill = [UIButton buttonWithType:UIButtonTypeCustom];
+    pill.frame = strip.small.bounds;
+    pill.accessibilityLabel = @"Show test";
+    [pill setImage:runnerSymbol(@"testtube.2", 18, UIFontWeightSemibold) forState:UIControlStateNormal];
+    pill.tintColor = runnerAccent();
+    [pill addTarget:strip action:@selector(showTapped) forControlEvents:UIControlEventTouchUpInside];
+    [strip.small addSubview:pill];
+    strip.pulse = [[UIView alloc] initWithFrame:CGRectMake(kPillWidth - 17, 9, 8, 8)];
+    strip.pulse.backgroundColor = runnerAccent();
+    strip.pulse.layer.cornerRadius = 4;
+    strip.pulse.userInteractionEnabled = NO;
+    [strip.small addSubview:strip.pulse];
+
+    [strip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:strip action:@selector(dragged:)]];
+
+    NSString *runName = [run[@"id"] description] ?: @"?";
+    __weak SGTestPromptStrip *weakStrip = strip;
+    strip.onStart = ^{
         sg_asking = NO;
-        // Let go of the strip after its button is done with the tap.
-        dispatch_async(dispatch_get_main_queue(), ^{ sg_prompt = nil; });
+        SGLog(@"test runner: %@ started from the card", runName);
+        // Let go of the card once it has faded.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (sg_prompt == weakStrip) sg_prompt = nil;
+        });
         start();
     };
-    sg_prompt.onClose = ^{
-        sg_asking = NO;
-        // Let go of the strip after its button is done with the tap.
-        dispatch_async(dispatch_get_main_queue(), ^{ sg_prompt = nil; });
-        if (key) {
-            if (!sg_putOff) sg_putOff = [NSMutableSet set];
-            [sg_putOff addObject:key];
-        }
-        SGLog(@"test runner: %@ put off", name);
-        if (later) later();
-    };
-    sg_prompt.hidden = NO;
+
+    // In from above, with a light tap.
+    strip.hidden = NO;
+    strip.card.transform = CGAffineTransformMakeTranslation(0, -kCardHeight - 40);
+    [UIView animateWithDuration:0.6 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0 options:0 animations:^{
+        strip.card.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    SGLog(@"test runner: %@ waits on the card", runName);
 }
 
 static BOOL sg_running;
@@ -712,8 +976,6 @@ BOOL SGTestRunPending(void) {
     NSString *request = [folder stringByAppendingPathComponent:@"test-run.json"];
     NSData *data = [NSData dataWithContentsOfFile:request];
     if (!data || sg_asking) return NO;
-    NSString *key = [NSString stringWithFormat:@"usb:%lu:%lu", (unsigned long)data.length, (unsigned long)data.hash];
-    if (SGTestRunPutOff(key)) return NO;
     id run = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     NSString *results = [folder stringByAppendingPathComponent:@"test-results"];
     [NSFileManager.defaultManager createDirectoryAtPath:results withIntermediateDirectories:YES attributes:nil error:nil];
@@ -724,7 +986,7 @@ BOOL SGTestRunPending(void) {
     }
     NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
     NSString *path = [results stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
-    SGTestRunAsk(run, key, ^{
+    SGTestRunAsk(run, [NSString stringWithFormat:@"usb:%lu", (unsigned long)data.hash], ^{
         [NSFileManager.defaultManager removeItemAtPath:request error:nil];
         sg_running = YES;
         SGLog(@"test runner: %@ started", name);
@@ -740,10 +1002,5 @@ __attribute__((constructor)) static void watchForTestRuns(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         // A run-loop timer on main: nothing while the app is in the background, when there is no screen to test.
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { SGTestRunPending(); }];
-        // A run put off is asked about again the next time the app comes to the front.
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
-                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            [sg_putOff removeAllObjects];
-        }];
     });
 }

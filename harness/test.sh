@@ -66,6 +66,20 @@ for run in "$@"; do
     kill $launcher 2>/dev/null || true
     grep "\[harness\]" "$log" || true
     xcrun simctl uninstall "$SIM" "$bundle" 2>/dev/null || true
+    # A harness that asks for it (it logs "keep the screenshot") has its end photo kept on the harness-shots branch, in
+    # the commit's own folder, to be looked at by someone who cannot see the simulator: the keeper's runs keep no files.
+    if grep -q "keep the screenshot" "$log" && [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -f "$RESULTS/$scenario-end.png" ]; then
+        commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+        shot="$RESULTS/$scenario-end"
+        if sips -s format jpeg -s formatOptions 82 -Z 1400 "$shot.png" --out "$shot.jpg" >/dev/null 2>&1 &&
+            base64 -i "$shot.jpg" | tr -d '\n' > "$shot.b64" &&
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/shots/$commit/$scenario.jpg" -f branch=harness-shots \
+                -f message="screenshot: $scenario at $commit" -F "content=@$shot.b64" >/dev/null 2>&1; then
+            echo "[harness] $scenario screenshot kept: harness-shots shots/$commit/$scenario.jpg"
+        else
+            echo "[harness] $scenario screenshot not kept"
+        fi
+    fi
     if grep -q -- "-- FAIL" "$log"; then
         failed="$failed $scenario"
     elif ! grep -q -- "-- PASS" "$log"; then
