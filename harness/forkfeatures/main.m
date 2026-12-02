@@ -67,9 +67,11 @@ static void playerSays(BOOL paused) {
     NSError *error = nil;
     BOOL saved = [store saveVideoFromURL:source forTrackKey:key error:&error];
     NSURL *found = [store videoURLForTrackKey:key];
+    // Compared before the remove below deletes it.
+    BOOL same = found && [NSFileManager.defaultManager contentsEqualAtPath:found.path andPath:source.path];
     BOOL removed = [store removeVideoForTrackKey:key error:nil];
     NSURL *after = [store videoURLForTrackKey:key];
-    check(saved && found && [NSFileManager.defaultManager contentsEqualAtPath:found.path andPath:source.path] && removed && !after,
+    check(saved && same && removed && !after,
           [NSString stringWithFormat:@"saved %d (%@), found %@, removed %d, found after %@", saved, error.localizedDescription, found.lastPathComponent,
            removed, after]);
 
