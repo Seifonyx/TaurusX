@@ -131,6 +131,11 @@ Shared:
                   MP4, which is fetched whole. The clip is downloaded into Caches, centre cropped once to the
                   shape the key wants (Apple's 3:4 cover needs none) and kept under a 120 MB cap. Checked on
                   the Mac against harness/lockart/
+    Listen/       Vesper's radio and podcasts, played while Spotify is paused: stations from Radio Browser and shows
+                  from Apple's podcast search and their own RSS feeds (VSDirectory.m, plain Foundation, tested by
+                  harness/listen), the player (VSStreamPlayer.m: AVPlayer, the lock screen, a station's song title from
+                  its stream, giving way when Spotify plays) and the Radio, Podcasts and show pages (VSListenPages.m),
+                  opened from Settings and from tabs whose link is vesper:radio or vesper:podcasts
     Navigation/   the page transition fix (PageTransition.x) and opening a spotify: link (Links.x)
     ConnectDiscovery/  Bonjour resolves local Spotify Connect receivers. When Spotify's own mDNS send
                   fails without the multicast entitlement, a bounded round sends its query by IPv4/IPv6

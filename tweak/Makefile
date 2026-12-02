@@ -22,6 +22,9 @@ spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
 Sources/Shared/Jam/LocalJam.x_CFLAGS := -Wno-deprecated-declarations
+# A station's song title is read with AVMetadataItem.stringValue, deprecated for an async load in iOS 16 but still the
+# one call that works from the metadata output's callback.
+Sources/Shared/Listen/VSStreamPlayer.m_CFLAGS := -Wno-deprecated-declarations
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

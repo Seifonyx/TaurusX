@@ -3,6 +3,7 @@
 #import "Headers/SPTEncoreIconView.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/Listen/VSListenPages.h"
 #import "Settings/SGPageStyle.h"
 #import <objc/message.h>
 
@@ -92,6 +93,13 @@ static UIView *iconView(NSDictionary *entry) {
 }
 
 - (void)open {
+    // Vesper's own pages are not Spotify links: pushed onto the selected tab's stack.
+    UIViewController *listen = VSListenPageForLink(self.uri);
+    if (listen) {
+        SGLog(@"navbar: open %@ -> Vesper's page", self.uri);
+        SGShowPage(SGTopController(), listen);
+        return;
+    }
     NSURL *url = SGRNavbarTabURL(self.uri);
     if (!url) {
         SGLog(@"navbar: open \"%@\" -> invalid Spotify URI, ignored", self.uri ?: @"");

@@ -28,6 +28,7 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Downloads/Downloads.h"
 #import "Shared/ListeningStats/ListeningStats.h"
+#import "Shared/Listen/VSListenPages.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Pages.h"
@@ -492,6 +493,8 @@ static UIViewController *modSettingsPage(void) {
     NSArray<SGModRow *> *music = @[
         downloads,
         pageRow(@"Your files", @"folder", ^UIViewController *{ return SGLocalFilesSettingsPage(); }),
+        pageRow(@"Radio", @"dot.radiowaves.left.and.right", ^UIViewController *{ return VSRadioPage(); }),
+        pageRow(@"Podcasts", @"mic", ^UIViewController *{ return VSPodcastsPage(); }),
         pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
     ];
 

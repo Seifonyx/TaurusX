@@ -5,6 +5,7 @@
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/Listen/VSListenPages.h"
 
 static NSArray<NSDictionary *> *tabPresets(void) {
     return @[
@@ -25,6 +26,11 @@ static NSArray<NSDictionary *> *tabPresets(void) {
         @{SGRNavbarTitle: @"Concerts", SGRNavbarURI: @"spotify:concerts", SGRNavbarIcon: @"events"},
         @{SGRNavbarTitle: @"Queue", SGRNavbarURI: @"spotify:now-playing:queue", SGRNavbarIcon: @"queue"},
         @{SGRNavbarTitle: @"Create", SGRNavbarURI: @"spotify:create-menu", SGRNavbarIcon: @"plus"},
+        // Vesper's own pages (Shared/Listen), drawn with SF Symbols.
+        @{SGRNavbarTitle: @"Radio", SGRNavbarURI: @"vesper:radio", SGRNavbarIcon: @"dot.radiowaves.left.and.right",
+          SGRNavbarIconSet: SGTabIconSetSymbols},
+        @{SGRNavbarTitle: @"Any podcast", SGRNavbarURI: @"vesper:podcasts", SGRNavbarIcon: @"mic",
+          SGRNavbarIconSet: SGTabIconSetSymbols},
     ];
 }
 
@@ -65,6 +71,7 @@ static void appendTab(NSDictionary *tab) {
 static NSArray<NSDictionary *> *openablePresets(void) {
     NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
     for (NSDictionary *tab in tabPresets()) {
+        if (VSIsListenLink(tab[SGRNavbarURI])) { [kept addObject:tab]; continue; }
         NSString *via = nil;
         SGLinkRoute route = SGSpotifyURIRoute([NSURL URLWithString:tab[SGRNavbarURI]], &via);
         SGLog(@"navbar: preset %@ -> %@", tab[SGRNavbarURI],

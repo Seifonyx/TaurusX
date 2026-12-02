@@ -8,6 +8,8 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 ### New
 - TaurusX is now Vesper: the same app and settings under its new name, still built on Taurus.
 - The redesign's colour is Vesper's navy instead of bright green. A colour you picked yourself stays as it is.
+- Radio: thousands of internet stations, the popular ones and search, with favourites and the song that's on now. In Settings under Your music, or add it as a tab.
+- Podcasts: search any show, follow it, and play its episodes. Vesper remembers where you stopped. Also a tab you can add ("Any podcast").
 ### Improved
 - Vesper's settings now look like Spotify's own: the same type, sizes, greys and icons, in one list with Spotify's settings.
 
