@@ -857,46 +857,52 @@ static BOOL frameShown(UIView *view) {
     return YES;
 }
 
+// A view's frame in the card as it is drawn (its presentation layer's, mid-animation too), not as it is set: a one-frame
+// flash of the song before's title after a change of song (a recording of 2 December) was in what is drawn, while the
+// frames as set were right.
+static CGRect drawnFrame(UIView *view, UIView *card) {
+    CALayer *layer = view.layer.presentationLayer ?: view.layer;
+    CALayer *cardLayer = card.layer.presentationLayer ?: card.layer;
+    return [layer convertRect:layer.bounds toLayer:cardLayer];
+}
+
 NSString *SGRNowPlayingBarNow(void) {
     UIView *card = sg_cardContent;
     if (!card.window) return @"-";
     NSMutableArray<UILabel *> *labels = [NSMutableArray array];
     __block BOOL modCover = NO;
     __block UIImageView *picture = nil;
+    __block UIScrollView *titleList = nil;
     SGForEachView(card, ^(UIView *v) {
         if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length && frameShown(v)) {
-            CGRect f = [v convertRect:v.bounds toView:card];
-            // Only what is inside the card: a label of a page beside it is clipped away.
-            if (CGRectIntersectsRect(f, card.bounds)) [labels addObject:(UILabel *)v];
+            // Only what is drawn inside the card: a label of a page beside it is clipped away.
+            if (CGRectIntersectsRect(drawnFrame(v, card), card.bounds)) [labels addObject:(UILabel *)v];
         }
         if ([NSStringFromClass(v.class) isEqualToString:@"SGCoverOverlay"] && frameShown(v)) modCover = YES;
         if (!picture && [v isKindOfClass:UIImageView.class] && [v.superview.accessibilityIdentifier isEqualToString:@"Encore.ImageView"])
             picture = (UIImageView *)v;
+        if (!titleList && [v isKindOfClass:UIScrollView.class] && [NSStringFromClass(v.class) containsString:@"InformationCollectionView"])
+            titleList = (UIScrollView *)v;
     });
     [labels sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
-        CGRect af = [a convertRect:a.bounds toView:card], bf = [b convertRect:b.bounds toView:card];
+        CGRect af = drawnFrame(a, card), bf = drawnFrame(b, card);
         if (fabs(af.origin.y - bf.origin.y) > 4) return af.origin.y < bf.origin.y ? NSOrderedAscending : NSOrderedDescending;
         return af.origin.x < bf.origin.x ? NSOrderedAscending : (af.origin.x > bf.origin.x ? NSOrderedDescending : NSOrderedSame);
     }];
     NSMutableArray<NSString *> *texts = [NSMutableArray array];
     for (UILabel *label in labels) {
         NSString *text = label.text.length > 28 ? [label.text substringToIndex:28] : label.text;
-        CGRect f = [label convertRect:label.bounds toView:card];
-        [texts addObject:[NSString stringWithFormat:@"\"%@\"@%.0f,%.0f", text, f.origin.x, f.origin.y]];
-        // Off its place (the one-frame flicker, 1 December: the title at -27,0 for a frame after each change of song):
-        // the views above it to the card, each with its frame in its own superview, to tell which one moved.
-        if (f.origin.x < 0 || f.origin.y < 2) {
-            NSMutableArray<NSString *> *chain = [NSMutableArray array];
-            for (UIView *v = label; v && v != card && chain.count < 8; v = v.superview) {
-                NSString *name = NSStringFromClass(v.class);
-                if (name.length > 28) name = [name substringFromIndex:name.length - 28];
-                [chain addObject:[NSString stringWithFormat:@"%@(%.0f,%.0f %.0fx%.0f%@)", name, v.frame.origin.x, v.frame.origin.y,
-                                  v.frame.size.width, v.frame.size.height,
-                                  CGAffineTransformIsIdentity(v.transform) ? @"" : [NSString stringWithFormat:@" t%.2f,%.2f,%.0f,%.0f", v.transform.a,
-                                                                                     v.transform.d, v.transform.tx, v.transform.ty]]];
-            }
-            [texts addObject:[@"[chain " stringByAppendingString:[[chain componentsJoinedByString:@" < "] stringByAppendingString:@"]"]]];
-        }
+        CGRect f = drawnFrame(label, card), set = [label convertRect:label.bounds toView:card];
+        BOOL moving = fabs(f.origin.x - set.origin.x) > 1 || fabs(f.origin.y - set.origin.y) > 1;
+        [texts addObject:[NSString stringWithFormat:@"\"%@\"@%.0f,%.0f%@", text, f.origin.x, f.origin.y,
+                          moving ? [NSString stringWithFormat:@"(set %.0f,%.0f)", set.origin.x, set.origin.y] : @""]];
+    }
+    // The title list's scroll: as set, and as drawn when an animation is between.
+    if (titleList) {
+        CALayer *drawn = titleList.layer.presentationLayer ?: titleList.layer;
+        CGFloat set = titleList.contentOffset.x, shown = drawn.bounds.origin.x;
+        [texts addObject:fabs(set - shown) > 1 ? [NSString stringWithFormat:@"[list %.0f drawn %.0f]", set, shown]
+                                               : [NSString stringWithFormat:@"[list %.0f]", set]];
     }
     NSString *art = modCover ? @"mod cover"
         : (picture.image && frameShown(picture) ? (SGIsMarkedCover(picture.image) ? @"mod picture" : @"spotify picture") : @"placeholder");
