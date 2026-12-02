@@ -24,11 +24,12 @@ jobs:
   # On Linux, which starts at once: is a keeper (keeper.yml, harness/keeper.sh) in its loop on a Mac of its own? Then
   # this push is the keeper's, which builds, tests and publishes it at once, and the Mac job below is left out (the
   # keeper looks for runs whose "ci" was skipped). A keeper past 320 minutes is handing over and takes no more pushes.
-  # Without one, the Mac job runs as before.
+  # With none in its loop or waiting for a Mac, one is started, and this push left to it: GitHub gives this repository one
+  # Mac at a time, and a Mac job of this run's would only wait in line with it. A keeper already waiting has it too.
   route:
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: write
     outputs:
       mac: ${{ steps.r.outputs.mac }}
     steps:
@@ -43,6 +44,20 @@ jobs:
                 --jq '[.jobs[] | select(.name=="keeper" and .status=="in_progress" and ((now - (.started_at | fromdateiso8601)) < 19200))] | length' 2>/dev/null)
               [ "${n:-0}" -gt 0 ] && { mac=no; echo "keeper run $id has this push"; }
             done
+            if [ $mac = yes ]; then
+              waiting=0
+              for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/keeper.yml/runs?per_page=10" --jq '.workflow_runs[] | select(.status != "completed") | .id' 2>/dev/null); do
+                s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="keeper") | .status] | first // "none"' 2>/dev/null)
+                case $s in queued|waiting|pending|none) waiting=$((waiting + 1)) ;; esac
+              done
+              if [ "$waiting" -gt 0 ]; then
+                mac=no; echo "a keeper waiting for a Mac takes this push"
+              elif gh workflow run keeper.yml -R "$GITHUB_REPOSITORY" --ref main; then
+                mac=no; echo "no keeper: started one, which takes this push"
+              else
+                echo "no keeper, and none could be started: the Mac job here"
+              fi
+            fi
           fi
           echo "Mac job here: $mac"
           echo "mac=$mac" >> "$GITHUB_OUTPUT"

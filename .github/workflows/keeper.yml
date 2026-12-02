@@ -2,8 +2,9 @@ name: Keeper
 
 # A Mac kept for this repository (harness/keeper.sh): waiting for GitHub to give a Mac was most of a run's time. One
 # keeper job holds a Mac for up to 6 hours and builds and tests each push as it comes; build-tweak.yml leaves its own
-# Mac job out while one is in its loop. Before its 6 hours are up the keeper starts the next one (relay), and every
-# 20 minutes the schedule starts one if none is running or waiting (after a gap, or if a relay did not get a Mac).
+# Mac job out while one is in its loop. Before its 6 hours are up the keeper starts the next one (relay), lets go of its
+# Mac when that one waits for it, and starts another if it got none. A push with no keeper starts one (build-tweak.yml),
+# and so does the schedule, every 20 minutes, when GitHub runs it (twice in the day before 2 December).
 #
 # Scheduled and dispatched runs use this file as it is on main (the default branch); the keeper's scripts are
 # taurus-060's.
@@ -16,6 +17,15 @@ on:
       scripts:
         description: "the branch whose harness/keeper.sh runs (taurus-060; a test branch to try a change to it)"
         default: "taurus-060"
+      relay_at:
+        description: "to try the handover: seconds until the next keeper is started (empty: 290 minutes)"
+        default: ""
+      stop_at:
+        description: "to try the handover: seconds until this one stops (empty: 320 minutes)"
+        default: ""
+      relay_wait:
+        description: "to try the handover: seconds the next keeper may wait for a Mac before this one lets go (empty: 240)"
+        default: ""
   schedule:
     - cron: '*/20 * * * *'
 
@@ -99,6 +109,42 @@ jobs:
         run: brew install make ldid
 
       - name: Keep
+        env:
+          SCRIPTS: ${{ github.event.inputs.scripts || 'taurus-060' }}
+          RELAY_AT: ${{ github.event.inputs.relay_at }}
+          STOP_AT: ${{ github.event.inputs.stop_at }}
+          RELAY_WAIT: ${{ github.event.inputs.relay_wait }}
+          TRY_RELAY_AT: ${{ github.event.inputs.relay_at }}
+          TRY_STOP_AT: ${{ github.event.inputs.stop_at }}
+          TRY_RELAY_WAIT: ${{ github.event.inputs.relay_wait }}
         run: |
           cp harness/keeper.sh harness/package.sh harness/publish.sh "$RUNNER_TEMP/"
           sh "$RUNNER_TEMP/keeper.sh"
+
+  # On Linux once the keeper's job has ended. If it never got a Mac (cancelled while waiting for one, as on 2 December),
+  # or ended with no keeper after it, another is started, so a gap closes by itself. Not after a keeper stopped by hand
+  # while in its loop, nor with the repository variable KEEPER_OFF set to yes (to stop the keepers for good).
+  again:
+    needs: [need, keeper]
+    if: always() && needs.need.outputs.start == 'yes' && vars.KEEPER_OFF != 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.keeper.result }}
+          SCRIPTS: ${{ github.event.inputs.scripts || 'taurus-060' }}
+          TRY_RELAY_AT: ${{ github.event.inputs.relay_at }}
+          TRY_STOP_AT: ${{ github.event.inputs.stop_at }}
+          TRY_RELAY_WAIT: ${{ github.event.inputs.relay_wait }}
+        run: |
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"             --jq '[.jobs[] | select(.name=="keeper") | .steps[]? | select(.name=="Keep" and .conclusion != "skipped" and .status != "queued")] | length')
+          echo "keeper job: $RESULT, its loop ran: ${kept:-0}"
+          if [ "$RESULT" = cancelled ] && [ "${kept:-0}" -gt 0 ]; then echo "stopped by hand in its loop: none started"; exit 0; fi
+          others=0
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/keeper.yml/runs?per_page=10"                 --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .status != \"completed\") | .id"); do
+            s=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="keeper") | .status] | first // "none"')
+            case $s in in_progress|queued|waiting|pending|none) others=$((others + 1)) ;; esac
+          done
+          if [ "$others" -gt 0 ]; then echo "another keeper is in its loop or on its way: none started"; exit 0; fi
+          gh workflow run keeper.yml -R "$GITHUB_REPOSITORY" --ref main -f scripts="$SCRIPTS"             -f relay_at="$TRY_RELAY_AT" -f stop_at="$TRY_STOP_AT" -f relay_wait="$TRY_RELAY_WAIT"
+          echo "no keeper after this one: started another"

@@ -12,7 +12,10 @@
 # Theos, the tools and the built objects stay between pushes, so a run is the build and the checks only.
 #
 # A job lasts 6 hours at most. At RELAY_AT the keeper starts the next one (workflow_dispatch, relay=yes), and stops
-# taking pushes once that one is in its loop, or at STOP_AT; what it is doing then it finishes.
+# taking pushes once that one is in its loop, or at STOP_AT; what it is doing then it finishes. GitHub gives this
+# repository one Mac at a time, so the next one mostly waits for this one's: once it has waited RELAY_WAIT, this one lets
+# go. And a next one whose run ended without a loop (on 2 December a relay waited 15 minutes for a Mac and was
+# cancelled, and with no keeper after it every push waited for a Mac again) is started again.
 set -u
 R=$GITHUB_REPOSITORY
 ME=$GITHUB_RUN_ID
@@ -20,12 +23,16 @@ URL="$GITHUB_SERVER_URL/$R/actions/runs/$ME"
 TOOLS=$(cd "$(dirname "$0")" && pwd)
 RELAY_AT=${RELAY_AT:-17400}   # 290 min
 STOP_AT=${STOP_AT:-19200}     # 320 min
+RELAY_WAIT=${RELAY_WAIT:-240} # how long the next keeper may wait for a Mac before this one lets go of its own
+SCRIPTS=${SCRIPTS:-taurus-060}  # the branch whose keeper.sh this is, passed on to the next one
 BEGAN=$(date +%s)
 SEEN="$RUNNER_TEMP/keeper-seen"
 : > "$SEEN"
 OURS="$RUNNER_TEMP/keeper-ours"
 : > "$OURS"
 relayed=no
+relay_after=0          # the newest keeper run before the relay was started: the relay is a later one
+relay_waiting_since=0
 last_heads=""
 hot_until=0
 last_scan=0
@@ -34,13 +41,30 @@ last_relay_look=0
 say() { echo "[keeper $(date -u +%H:%M:%S)] $*"; }
 elapsed() { echo $(( $(date +%s) - BEGAN )); }
 
-# Another keeper (a later run) in its loop: its Mac job in progress.
-successor_running() {
-    for id in $(gh api "repos/$R/actions/workflows/keeper.yml/runs?status=in_progress&per_page=10" --jq ".workflow_runs[] | select(.id > $ME) | .id" 2>/dev/null); do
-        n=$(gh api "repos/$R/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="keeper" and .status=="in_progress")] | length' 2>/dev/null)
-        [ "${n:-0}" -gt 0 ] && return 0
-    done
-    return 1
+# The keepers started since the relay, together: "loop" when one's Mac job is in progress, "waiting" when one is yet to get
+# a Mac (or to be asked for one), "gone" when every one has ended without a loop, "none" before any shows up.
+successor_state() {
+    state=none
+    gh api "repos/$R/actions/workflows/keeper.yml/runs?per_page=10" \
+        --jq ".workflow_runs[] | select(.id > $relay_after) | \"\\(.id) \\(.status)\"" > "$RUNNER_TEMP/keeper-next" 2>/dev/null || { echo unknown; return; }
+    while read -r n_id n_status; do
+        job=$(gh api "repos/$R/actions/runs/$n_id/jobs" --jq '[.jobs[] | select(.name=="keeper") | .status] | first // "none"' 2>/dev/null) || { echo unknown; return; }
+        case $job in
+            in_progress) echo loop; return ;;
+            queued|waiting|pending) state=waiting ;;
+            none) if [ "$n_status" = completed ]; then [ $state = none ] && state=gone; else state=waiting; fi ;;
+            *) [ $state = none ] && state=gone ;;
+        esac
+    done < "$RUNNER_TEMP/keeper-next"
+    echo $state
+}
+
+start_relay() {
+    relay_after=$(gh api "repos/$R/actions/workflows/keeper.yml/runs?per_page=1" --jq '.workflow_runs[0].id // 0' 2>/dev/null)
+    [ -n "$relay_after" ] || return 1
+    relay_waiting_since=0
+    gh workflow run keeper.yml -R "$R" --ref main -f relay=yes -f scripts="$SCRIPTS" \
+        -f relay_at="${TRY_RELAY_AT:-}" -f stop_at="${TRY_STOP_AT:-}" -f relay_wait="${TRY_RELAY_WAIT:-}"
 }
 
 check_count() { # sha name [conclusion]
@@ -188,12 +212,21 @@ say "in the loop, run $URL"
 while :; do
     e=$(elapsed)
     if [ $relayed = no ] && [ "$e" -ge "$RELAY_AT" ]; then
-        if gh workflow run keeper.yml -R "$R" --ref main -f relay=yes; then relayed=yes; say "started the next keeper"; fi
+        if start_relay; then relayed=yes; last_relay_look=$e; say "started the next keeper (after run $relay_after)"; fi
     fi
     if [ "$e" -ge "$STOP_AT" ]; then say "time is up, handing over"; break; fi
     if [ $relayed = yes ] && [ $((e - last_relay_look)) -ge 60 ]; then
         last_relay_look=$e
-        if successor_running; then say "the next keeper is in its loop, handing over"; break; fi
+        next=$(successor_state)
+        case $next in
+            loop) say "the next keeper is in its loop, handing over"; break ;;
+            waiting)
+                [ "$relay_waiting_since" = 0 ] && relay_waiting_since=$e
+                if [ $((e - relay_waiting_since)) -ge "$RELAY_WAIT" ]; then
+                    say "the next keeper has waited $((e - relay_waiting_since)) s for a Mac: letting go of this one for it"; break
+                fi ;;
+            gone) say "the next keeper ended without getting a Mac: starting another"; relayed=no ;;
+        esac
     fi
     heads=$(git ls-remote origin 'refs/heads/taurus-060' 'refs/heads/test/*' 2>/dev/null)
     if [ -n "$heads" ] && [ "$heads" != "$last_heads" ]; then
