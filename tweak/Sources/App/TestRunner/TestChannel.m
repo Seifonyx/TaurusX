@@ -6,8 +6,18 @@
 // The token is a fine-grained GitHub token the phone's owner makes for that one repository (contents: read and write),
 // pasted in Settings > About > Test channel token. It is kept in the Keychain, sent only to api.github.com for that
 // repository, and never logged.
+//
+// A run taken is remembered (kPendingKey) until its results are sent. On 2 December a run (bar-tap-many) was taken and
+// its results never came: the app quit during it, or the upload failed, and nothing sent them later. Now results not
+// sent are sent at the next look, again every kRetryEvery, with a note of what happened and the app's log from the
+// run's start (to the app's quitting, when it quit during the run); and a crash during a run is noted at the end of its
+// results file before the app goes. No new run is taken while one's results wait to be sent.
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
+#import <execinfo.h>
+#import <fcntl.h>
+#import <signal.h>
+#import <unistd.h>
 #import "Core/SGCore.h"
 #import "App/About/About.h"
 #import "TestRunner.h"
@@ -16,7 +26,16 @@ static NSString *const kRepo = @"Seifonyx/TaurusX-tests";
 static NSString *const kKeychainService = @"spotifyglass.testchannel";
 static NSString *const kKeychainAccount = @"github";
 static NSString *const kLastRunKey = @"spotifyglass.testchannel.lastRun";
+// {file, name, started[, quitAt, noted, tries]}: the run whose results are yet to be sent. file is the results file's
+// name in test-results (the app's folder can move when it is updated, so not its path).
+static NSString *const kPendingKey = @"spotifyglass.testchannel.pending";
+// Builds before this one kept nothing: their last run's results, if not sent, are looked for once.
+static NSString *const kLeftoversLookedKey = @"spotifyglass.testchannel.leftoversLooked";
 static const NSTimeInterval kLookEvery = 5;
+static const NSTimeInterval kRetryEvery = 20;
+static const NSInteger kMaxTries = 6;
+static const NSUInteger kLogLines = 150;
+static NSDate *sg_launched;
 
 #pragma mark - the token, in the Keychain
 
@@ -89,6 +108,83 @@ static void send(NSMutableURLRequest *request, NSDictionary *body, void (^done)(
 
 static BOOL sg_busy;   // main queue only
 
+#pragma mark - a run's results until they are sent
+
+static NSString *resultsFolder(void) {
+    return [SGTestRunFolder() stringByAppendingPathComponent:@"test-results"];
+}
+
+static NSDictionary *pendingRun(void) {
+    id pending = [NSUserDefaults.standardUserDefaults objectForKey:kPendingKey];
+    return [pending isKindOfClass:NSDictionary.class] && [pending[@"file"] isKindOfClass:NSString.class] ? pending : nil;
+}
+
+static void setPending(NSDictionary *pending) {
+    if (pending) [NSUserDefaults.standardUserDefaults setObject:pending forKey:kPendingKey];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:kPendingKey];
+}
+
+static void appendText(NSString *path, NSString *text) {
+    NSFileHandle *file = [NSFileHandle fileHandleForWritingAtPath:path];
+    [file seekToEndOfFile];
+    [file writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+    [file closeFile];
+}
+
+// The app's log lines stamped from `from` to before `until` (with the unstamped lines that go on one of them), the last
+// `limit` of them: SGLog stamps a line "yyyy-MM-dd HH:mm:ss.SSS" in the phone's time, so the stamps compare as text.
+static NSArray<NSString *> *logLinesBetween(NSDate *from, NSDate *until, NSUInteger limit) {
+    NSDateFormatter *format = [NSDateFormatter new];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    format.dateFormat = @"yyyy-MM-dd HH:mm:ss.SSS";
+    NSString *start = [format stringFromDate:from], *end = [format stringFromDate:until];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    BOOL inside = NO;
+    for (NSString *line in [SGLogContents() componentsSeparatedByString:@"\n"]) {
+        BOOL stamped = line.length >= 23 && [line characterAtIndex:4] == '-' && [line characterAtIndex:13] == ':';
+        if (stamped) {
+            NSString *stamp = [line substringToIndex:23];
+            inside = [stamp compare:start] != NSOrderedAscending && [stamp compare:end] == NSOrderedAscending;
+        }
+        if (inside && line.length) [lines addObject:line];
+    }
+    return lines.count > limit ? [lines subarrayWithRange:NSMakeRange(lines.count - limit, limit)] : lines;
+}
+
+// The results of a run that were not sent: the one remembered, or (once, for a run of a build that remembered none)
+// the newest results file of the last two days.
+static NSDictionary *leftoverRun(void) {
+    NSDictionary *pending = pendingRun();
+    if (!pending && ![NSUserDefaults.standardUserDefaults boolForKey:kLeftoversLookedKey]) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:kLeftoversLookedKey];
+        NSString *newest = nil;
+        NSDate *newestDate = nil;
+        for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:resultsFolder() error:nil]) {
+            if (![file.pathExtension isEqualToString:@"txt"]) continue;
+            NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:[resultsFolder() stringByAppendingPathComponent:file] error:nil];
+            NSDate *made = attributes.fileCreationDate ?: attributes.fileModificationDate;
+            if (made && -made.timeIntervalSinceNow < 2 * 24 * 3600 && (!newestDate || [made compare:newestDate] == NSOrderedDescending)) {
+                newest = file;
+                newestDate = made;
+            }
+        }
+        if (newest) {
+            // When it ended is not known: its log is read for the 5 minutes from its start.
+            pending = @{@"file": newest, @"name": newest.stringByDeletingPathExtension, @"started": newestDate,
+                        @"quitAt": [newestDate dateByAddingTimeInterval:300], @"older": @YES};
+            setPending(pending);
+            SGLog(@"test channel: results of %@ from an earlier build, to be sent", newest.stringByDeletingPathExtension);
+        }
+    }
+    if (pending && ![NSFileManager.defaultManager fileExistsAtPath:[resultsFolder() stringByAppendingPathComponent:pending[@"file"]]]) {
+        SGLog(@"test channel: results file %@ of a run not sent is gone", pending[@"file"]);
+        setPending(nil);
+        return nil;
+    }
+    return pending;
+}
+
+// Sent: the run is no longer remembered. Not sent: it stays, to be sent again.
 static void uploadResults(NSString *token, NSString *name, NSString *path) {
     NSData *data = [NSData dataWithContentsOfFile:path] ?: [@"== no results file\n" dataUsingEncoding:NSUTF8StringEncoding];
     NSDateFormatter *format = [NSDateFormatter new];
@@ -98,10 +194,111 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
     NSString *target = [NSString stringWithFormat:@"results/%@-%@.txt", name, [format stringFromDate:NSDate.date]];
     send(requestFor(target, @"PUT", token), @{@"message": [@"results of " stringByAppendingString:name],
                                               @"content": [data base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
-        SGLog(@"test channel: results of %@ %@ (HTTP %ld)", name, status == 201 || status == 200 ? @"uploaded" : @"not uploaded", (long)status);
-        dispatch_async(dispatch_get_main_queue(), ^{ sg_busy = NO; });
+        BOOL sent = status == 201 || status == 200;
+        SGLog(@"test channel: results of %@ %@ (HTTP %ld)", name, sent ? @"uploaded" : @"not uploaded, to be sent again", (long)status);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (sent && [pendingRun()[@"file"] isEqualToString:path.lastPathComponent]) setPending(nil);
+            sg_busy = NO;
+        });
     });
 }
+
+// Results not sent, sent: the first time with a note of what happened and the app's log from the run, then as they are.
+// After kMaxTries they are given up on, so a run that can never be sent does not stop every run after it.
+static void sendLeftover(NSString *token, NSDictionary *pending) {
+    NSString *path = [resultsFolder() stringByAppendingPathComponent:pending[@"file"]];
+    NSMutableDictionary *now = [pending mutableCopy];
+    NSInteger tries = [pending[@"tries"] integerValue];
+    if (tries >= kMaxTries) {
+        SGLog(@"test channel: results of %@ not sent after %ld tries, given up", pending[@"name"], (long)tries);
+        setPending(nil);
+        sg_busy = NO;
+        return;
+    }
+    if (![pending[@"noted"] boolValue]) {
+        NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        BOOL ended = [text containsString:@"\n== done"] || [text containsString:@"\n== failed at step"];
+        NSDate *started = [pending[@"started"] isKindOfClass:NSDate.class] ? pending[@"started"] : [NSDate dateWithTimeIntervalSinceNow:-300];
+        NSDate *quitAt = [pending[@"quitAt"] isKindOfClass:NSDate.class] ? pending[@"quitAt"] : nil;
+        NSMutableString *note = [NSMutableString stringWithString:@"\n"];
+        if ([pending[@"older"] boolValue])
+            [note appendString:@"== sent by a later build: the build that ran this did not send it\n"];
+        if (!ended && quitAt)
+            [note appendString:@"== the app quit during the run, in the step above (crashed, or closed): sent when it was opened again\n"];
+        else if (!ended)
+            [note appendString:@"== the run did not end, and its results are sent as they are\n"];
+        else
+            [note appendString:@"== the run ended, but its results could not be sent then: sent again\n"];
+        NSArray<NSString *> *lines = logLinesBetween([started dateByAddingTimeInterval:-1], quitAt ?: NSDate.date, kLogLines);
+        [note appendFormat:@"== the app's log from the run's start%@, %lu line(s):\n", quitAt ? @" to the app's quitting" : @"", (unsigned long)lines.count];
+        if (lines.count) [note appendFormat:@"%@\n", [lines componentsJoinedByString:@"\n"]];
+        appendText(path, note);
+        now[@"noted"] = @YES;
+    }
+    now[@"tries"] = @(tries + 1);
+    setPending(now);
+    SGLog(@"test channel: sending the results of %@ (try %ld)", pending[@"name"], (long)tries + 1);
+    uploadResults(token, pending[@"name"] ?: pending[@"file"], path);
+}
+
+#pragma mark - a crash during a run, noted in its results
+
+static char sg_crashPath[1024];
+static struct sigaction sg_oldActions[NSIG];
+static const int kCrashSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE};
+static NSUncaughtExceptionHandler *sg_oldExceptionHandler;
+static volatile sig_atomic_t sg_crashNoted;
+
+// Only what is safe in a signal handler: the note and the stack written to the file, the app's own handler put back,
+// and the signal let go on to it.
+static void crashSignal(int signal) {
+    if (sg_crashPath[0] && !sg_crashNoted) {
+        sg_crashNoted = 1;
+        int fd = open(sg_crashPath, O_WRONLY | O_APPEND);
+        if (fd >= 0) {
+            char note[64] = "== the app crashed here: signal ";
+            size_t at = strlen(note);
+            if (signal >= 10) note[at++] = (char)('0' + signal / 10);
+            note[at++] = (char)('0' + signal % 10);
+            note[at++] = '\n';
+            write(fd, note, at);
+            void *frames[64];
+            backtrace_symbols_fd(frames, backtrace(frames, 64), fd);
+            close(fd);
+        }
+    }
+    sigaction(signal, &sg_oldActions[signal], NULL);
+    // Returning runs the faulting instruction again, now into the app's own handler; a raised signal is raised again.
+    if (signal == SIGABRT || signal == SIGTRAP) raise(signal);
+}
+
+static void crashException(NSException *exception) {
+    if (sg_crashPath[0]) {
+        appendText(@(sg_crashPath), [NSString stringWithFormat:@"== the app crashed here: %@: %@\n%@\n", exception.name, exception.reason,
+                                     [exception.callStackSymbols componentsJoinedByString:@"\n"]]);
+        sg_crashNoted = 1;
+    }
+    if (sg_oldExceptionHandler) sg_oldExceptionHandler(exception);
+}
+
+static void noteCrashesIn(NSString *path) {
+    strlcpy(sg_crashPath, path.fileSystemRepresentation, sizeof sg_crashPath);
+    sg_crashNoted = 0;
+    struct sigaction action = {0};
+    action.sa_handler = crashSignal;
+    sigemptyset(&action.sa_mask);
+    for (size_t i = 0; i < sizeof kCrashSignals / sizeof *kCrashSignals; i++) sigaction(kCrashSignals[i], &action, &sg_oldActions[kCrashSignals[i]]);
+    sg_oldExceptionHandler = NSGetUncaughtExceptionHandler();
+    NSSetUncaughtExceptionHandler(crashException);
+}
+
+static void stopNotingCrashes(void) {
+    for (size_t i = 0; i < sizeof kCrashSignals / sizeof *kCrashSignals; i++) sigaction(kCrashSignals[i], &sg_oldActions[kCrashSignals[i]], NULL);
+    if (NSGetUncaughtExceptionHandler() == crashException) NSSetUncaughtExceptionHandler(sg_oldExceptionHandler);
+    sg_crashPath[0] = 0;
+}
+
+#pragma mark - looking for runs
 
 static void take(NSString *token, NSString *sha, NSDictionary *run);
 
@@ -110,6 +307,16 @@ static void look(void) {
     if (![NSUserDefaults.standardUserDefaults boolForKey:SGKeyUpdateTestBuilds]) return;
     NSString *token = SGTestChannelToken();
     if (!token) return;
+    // Results not sent go first, and no new run is taken until they are.
+    NSDictionary *leftover = leftoverRun();
+    if (leftover) {
+        static CFTimeInterval lastTry;
+        if (lastTry && CACurrentMediaTime() - lastTry < kRetryEvery) return;
+        lastTry = CACurrentMediaTime();
+        sg_busy = YES;
+        sendLeftover(token, leftover);
+        return;
+    }
     sg_busy = YES;
     send(requestFor(@"run.json", @"GET", token), nil, ^(NSInteger status, NSDictionary *json) {
         NSString *sha = [json[@"sha"] isKindOfClass:NSString.class] ? json[@"sha"] : nil;
@@ -142,24 +349,35 @@ static void look(void) {
     });
 }
 
-// Started: taken from GitHub (deleted there, so the computer knows, and a run is never run twice), run, its results
-// uploaded.
+// Started: taken from GitHub (deleted there, so the computer knows, and a run is never run twice), remembered until its
+// results are sent, run, its results uploaded.
 static void take(NSString *token, NSString *sha, NSDictionary *run) {
     [NSUserDefaults.standardUserDefaults setObject:sha forKey:kLastRunKey];
+    NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
+    NSString *file = [name stringByAppendingPathExtension:@"txt"];
+    setPending(@{@"file": file, @"name": name, @"started": NSDate.date});
     send(requestFor(@"run.json", @"DELETE", token), @{@"message": @"taken by the phone", @"sha": sha}, ^(NSInteger deleted, NSDictionary *unused) {
-        NSString *name = [[run[@"id"] description] stringByReplacingOccurrencesOfString:@"/" withString:@"-"] ?: @"run";
-        NSString *folder = [SGTestRunFolder() stringByAppendingPathComponent:@"test-results"];
-        [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
-        NSString *path = [folder stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"txt"]];
+        [NSFileManager.defaultManager createDirectoryAtPath:resultsFolder() withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *path = [resultsFolder() stringByAppendingPathComponent:file];
         SGLog(@"test channel: run %@ taken from GitHub", name);
         dispatch_async(SGTestRunQueue(), ^{
+            noteCrashesIn(path);
             SGTestRun(run, path);
+            stopNotingCrashes();
             uploadResults(token, name, path);
         });
     });
 }
 
 __attribute__((constructor)) static void watchTheChannel(void) {
+    sg_launched = NSDate.date;
+    // A run remembered from before this launch: the app quit before its results were sent. When, is now (at the latest).
+    NSDictionary *pending = pendingRun();
+    if (pending && !pending[@"quitAt"]) {
+        NSMutableDictionary *quit = [pending mutableCopy];
+        quit[@"quitAt"] = sg_launched;
+        setPending(quit);
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSTimer scheduledTimerWithTimeInterval:kLookEvery repeats:YES block:^(NSTimer *timer) { look(); }];
     });
