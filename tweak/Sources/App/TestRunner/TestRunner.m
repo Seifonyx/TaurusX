@@ -24,6 +24,9 @@
 #import <objc/message.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
+#import "Core/SGGlass.h"
+#import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "Diagnostics/Diagnostics.h"
 #import "TestRunner.h"
 #import "App/About/About.h"
@@ -440,6 +443,22 @@ static void writeLines(NSString *path, NSArray<NSString *> *lines) {
     [file closeFile];
 }
 
+#pragma mark - the look
+
+// The strip and the banner in the redesign's own look (asked on 2 December: "does it follow the app's design?"): a dark
+// glass capsule like the now playing bar's, white text, the accent colour (Spotify's green while none is picked).
+static UIColor *runnerAccent(void) {
+    return SGRAccentColor() ?: [UIColor colorWithRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1];
+}
+
+static UIVisualEffectView *glassCapsule(CGRect frame) {
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+    glass.frame = frame;
+    glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    SGShapeGlass(glass, frame.size.height / 2, YES);
+    return glass;
+}
+
 #pragma mark - the banner
 
 // A small banner at the top of the screen while a run goes, so the phone's owner knows a test is driving the app and
@@ -447,6 +466,8 @@ static void writeLines(NSString *path, NSArray<NSString *> *lines) {
 // stopped, for two seconds. Its window takes no touches, and the frame log does not look at it.
 static UIWindow *sg_bannerWindow;
 static UILabel *sg_bannerLabel;
+static UIVisualEffectView *sg_bannerGlass;
+static UIView *sg_bannerDot;
 static NSTimer *sg_bannerTimer;
 static CFTimeInterval sg_runStarted, sg_runEstimate;
 static NSUInteger sg_runStep, sg_runSteps;
@@ -473,26 +494,32 @@ static void showBanner(NSString *text, UIColor *color) {
         sg_bannerWindow.backgroundColor = UIColor.clearColor;
         sg_bannerLabel = [UILabel new];
         sg_bannerLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
-        sg_bannerLabel.textColor = UIColor.whiteColor;
-        sg_bannerLabel.textAlignment = NSTextAlignmentCenter;
-        sg_bannerLabel.layer.cornerRadius = 14;
-        sg_bannerLabel.layer.masksToBounds = YES;
-        [sg_bannerWindow addSubview:sg_bannerLabel];
+        sg_bannerLabel.textColor = SGRPrimary();
+        sg_bannerDot = [UIView new];
+        sg_bannerDot.layer.cornerRadius = 4;
     }
     sg_bannerLabel.text = text;
-    sg_bannerLabel.backgroundColor = [color colorWithAlphaComponent:0.9];
-    CGSize size = [sg_bannerLabel sizeThatFits:CGSizeMake(360, 28)];
-    CGFloat width = MIN(size.width + 28, 360), top = sg_bannerWindow.windowScene.statusBarManager.statusBarFrame.size.height + 4;
+    sg_bannerDot.backgroundColor = color;
+    CGSize size = [sg_bannerLabel sizeThatFits:CGSizeMake(320, 32)];
+    CGFloat height = 32, width = MIN(size.width + 44, 360), top = sg_bannerWindow.windowScene.statusBarManager.statusBarFrame.size.height + 4;
     CGRect screen = sg_bannerWindow.windowScene.coordinateSpace.bounds;
-    sg_bannerWindow.frame = CGRectMake((screen.size.width - width) / 2, top, width, 28);
-    sg_bannerLabel.frame = sg_bannerWindow.bounds;
+    sg_bannerWindow.frame = CGRectMake((screen.size.width - width) / 2, top, width, height);
+    if (!sg_bannerGlass || !CGSizeEqualToSize(sg_bannerGlass.bounds.size, sg_bannerWindow.bounds.size)) {
+        [sg_bannerGlass removeFromSuperview];
+        sg_bannerGlass = glassCapsule(sg_bannerWindow.bounds);
+        [sg_bannerGlass.contentView addSubview:sg_bannerDot];
+        [sg_bannerGlass.contentView addSubview:sg_bannerLabel];
+        [sg_bannerWindow addSubview:sg_bannerGlass];
+    }
+    sg_bannerDot.frame = CGRectMake(14, (height - 8) / 2, 8, 8);
+    sg_bannerLabel.frame = CGRectMake(30, 0, width - 44, height);
     sg_bannerWindow.hidden = NO;
 }
 
 static void updateBanner(void) {
     NSTimeInterval left = MAX(0, sg_runEstimate - (CACurrentMediaTime() - sg_runStarted));
     showBanner([NSString stringWithFormat:@"Test running · step %lu of %lu · %.0f s left", (unsigned long)sg_runStep,
-                (unsigned long)sg_runSteps, ceil(left)], UIColor.systemIndigoColor);
+                (unsigned long)sg_runSteps, ceil(left)], runnerAccent());
 }
 
 static void startBanner(NSArray *steps) {
@@ -518,7 +545,7 @@ static void endBanner(NSString *text, BOOL ok) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [sg_bannerTimer invalidate];
         sg_bannerTimer = nil;
-        showBanner(text, ok ? UIColor.systemGreenColor : UIColor.systemRedColor);
+        showBanner(text, ok ? runnerAccent() : UIColor.systemRedColor);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!sg_bannerTimer) sg_bannerWindow.hidden = YES;
         });
@@ -619,15 +646,13 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
     sg_prompt.frame = CGRectMake((screen.size.width - width) / 2, top, width, height);
     sg_prompt.backgroundColor = UIColor.clearColor;
 
-    UIView *pill = [[UIView alloc] initWithFrame:sg_prompt.bounds];
-    pill.backgroundColor = [UIColor.systemIndigoColor colorWithAlphaComponent:0.95];
-    pill.layer.cornerRadius = height / 2;
-    pill.layer.cornerCurve = kCACornerCurveContinuous;
-    [sg_prompt addSubview:pill];
+    UIVisualEffectView *glass = glassCapsule(sg_prompt.bounds);
+    [sg_prompt addSubview:glass];
+    UIView *pill = glass.contentView;
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    close.tintColor = UIColor.whiteColor;
+    close.tintColor = SGRSecondary();
     close.frame = CGRectMake(width - 44, 2, 40, height - 4);
     close.accessibilityLabel = @"Not now";
     [close addTarget:sg_prompt action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -636,8 +661,8 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
     UIButton *go = [UIButton buttonWithType:UIButtonTypeSystem];
     [go setTitle:@"Start" forState:UIControlStateNormal];
     go.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-    [go setTitleColor:UIColor.systemIndigoColor forState:UIControlStateNormal];
-    go.backgroundColor = UIColor.whiteColor;
+    [go setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    go.backgroundColor = runnerAccent();
     go.layer.cornerRadius = 16;
     go.frame = CGRectMake(width - 44 - 72, (height - 32) / 2, 68, 32);
     [go addTarget:sg_prompt action:@selector(startTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -647,10 +672,15 @@ void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^
     label.numberOfLines = 2;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.7;
-    label.textColor = UIColor.whiteColor;
-    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    label.text = [NSString stringWithFormat:@"Test ready · %@\n%lu step%@ · about %.0f s", run[@"id"] ?: @"a test", (unsigned long)steps.count,
-                  steps.count == 1 ? @"" : @"s", MAX(1, ceil(estimate))];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"Test ready · %@", run[@"id"] ?: @"a test"]
+            attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: SGRPrimary()}];
+    [text appendAttributedString:[[NSAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"\n%lu step%@ · about %.0f s", (unsigned long)steps.count, steps.count == 1 ? @"" : @"s",
+                        MAX(1, ceil(estimate))]
+            attributes:@{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular],
+                         NSForegroundColorAttributeName: SGRSecondary()}]];
+    label.attributedText = text;
     [pill addSubview:label];
 
     NSString *name = [run[@"id"] description] ?: @"?";

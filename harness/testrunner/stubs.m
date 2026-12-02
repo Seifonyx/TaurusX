@@ -29,3 +29,8 @@ void SGRNowPlayingOpenPlayer(void) {}
 BOOL SGIsMarkedCover(UIImage *image) { return NO; }
 NSString *SGLogContents(void) { return @""; }
 UIViewController *SGTopController(void) { return nil; }
+UIVisualEffect *SGGlassEffect(void) { return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]; }
+void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) { glass.layer.cornerRadius = radius; glass.clipsToBounds = YES; }
+UIColor *SGRAccentColor(void) { return nil; }
+UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
+UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
