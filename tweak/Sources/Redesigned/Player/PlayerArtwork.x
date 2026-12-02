@@ -19,6 +19,8 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/SGRLocalCanvasStore.h"
+#import "PlayerLocalCanvas.h"
 #import "Player.h"
 #import "PlayerCoverPick.h"
 #import <objc/runtime.h>
@@ -29,7 +31,7 @@ static const CGFloat kPausedScale = 0.84;
 // the cover is the player's too; a smaller one is another preview, not ours.
 static const CGFloat kCoverMinWidth = 200;
 
-static char kPlateKey, kCustomCoverOfficialImageKey;
+static char kPlateKey, kCustomCoverOfficialImageKey, kLocalCanvasKey;
 static NSHashTable<UIView *> *sg_tilts;
 // The cover of each tilt view once found. A frame Spotify sets on a scaled view becomes its scaled
 // size, leaving bounds that no longer match the tilt view's, so the cover is not looked for by size again.
@@ -75,6 +77,38 @@ static void scaleCover(UIView *tilt, CGFloat scale) {
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
     cover.transform = transform;
     plate.transform = transform;
+}
+
+#pragma mark - a local song's own Canvas
+
+// From the Taurus 2 fork (gitlab.com/useriscoolb/taurus-3): a video picked in the player's menu (Local Canvas) plays over
+// a local song's cover. Only on the cover of the song playing: the fork put the playing song's video on every cover of
+// the swipe list, the one before and after too.
+static SPTPlayerTrack *songOfTilt(UIView *tilt);
+
+static NSURL *localCanvasURLFor(SPTPlayerTrack *track) {
+    NSString *key = SGRLocalCanvasKeyFor(track);
+    return key.length ? [SGRLocalCanvasStore.sharedStore videoURLForTrackKey:key] : nil;
+}
+
+static void syncLocalCanvas(UIView *tilt, UIView *cover) {
+    if (!tilt || !cover) return;
+    SPTPlayerTrack *playing = SGPlayerState().track, *song = songOfTilt(tilt);
+    BOOL current = song && [SGURIString(song.URI) isEqualToString:SGURIString(playing.URI)];
+    NSURL *video = current ? localCanvasURLFor(playing) : nil;
+    SGRLocalCanvasPlayerController *controller = objc_getAssociatedObject(cover, &kLocalCanvasKey);
+    if (!controller && !video) return;
+    if (!controller) {
+        controller = [[SGRLocalCanvasPlayerController alloc] initWithContainerView:cover];
+        objc_setAssociatedObject(cover, &kLocalCanvasKey, controller, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [controller layoutInContainerBounds:cover.bounds cornerRadius:SGRRadiusArtwork];
+    [controller updateWithVideoURL:video active:video != nil];
+    if (video && SGPlayerState().isPaused) [controller pause];
+}
+
+static void syncEveryLocalCanvas(void) {
+    for (UIView *tilt in sg_tilts.allObjects) syncLocalCanvas(tilt, coverIn(tilt));
 }
 
 #pragma mark - where the cover is
@@ -288,6 +322,7 @@ static void watchHold(UIView *tilt) {
     plate.center = cover.center;
     // The same value an animation in flight is heading to, so a layout pass never cuts one short.
     scaleCover(tilt, currentScale());
+    syncLocalCanvas(tilt, cover);
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"redesign player: cover %@ rounded %.0f with a shadow plate, scale %.2f", NSStringFromClass(cover.class), SGRRadiusArtwork, currentScale()); });
@@ -844,6 +879,7 @@ static void enforceEveryTilt(void) {
     id nextTrack = [coming isKindOfClass:NSArray.class] ? [coming firstObject] : nil;
     _nextURI = [SGURIString([nextTrack respondsToSelector:@selector(URI)] ? [(SPTPlayerTrack *)nextTrack URI] : nil) copy];
     NSInteger paused = state.isPaused ? 1 : 0;
+    syncEveryLocalCanvas();
     if (paused == _paused) return;
     _paused = paused;
     scaleEveryCover(YES);
@@ -862,6 +898,7 @@ static SGRPlayerArtworkWatcher *sg_artworkWatcher;
     sg_covers = [NSMapTable weakToWeakObjectsMapTable];
     sg_artworkWatcher = [SGRPlayerArtworkWatcher new];
     SGAddPlayerStateObserver(sg_artworkWatcher);
+    SGRRegisterLocalCanvasSyncHandler(^{ syncEveryLocalCanvas(); });
     SGRequireClasses(@[
         @"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView",
         @"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl",

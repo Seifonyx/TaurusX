@@ -10,9 +10,6 @@ static SGModRow *contextRow(NSString *title, NSString *key) {
     return row;
 }
 
-// The server's own config on the two mechanisms this page drives, out of the file Premium.m keeps for a support
-// request: a crossfade that sounds like nothing while these lines say the flags are on is the difference between
-// a config the core ignores and a preference the core never reads.
 static NSString *configLines(void) {
     NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *file = [[caches URLByAppendingPathComponent:@"spoti.pw/AdBlock" isDirectory:YES] URLByAppendingPathComponent:@"live-config.txt"];
@@ -36,9 +33,9 @@ UIViewController *SGAutoMixSettingsPage(void) {
     style.waitsOn = SGKeyAutoMix;
     style.chosen = ^(NSInteger index) { SGAutoMixSettingsChanged(); };
     SGModRow *length = SGSliderRow(@"Crossfade length", @"Also used when no Spotify transition is available",
-        1, 12, 1, ^double { return SGAutoMixBlendSeconds(); }, ^(double value) {
-            SGSetInt(SGKeyAutoMixLength, (NSInteger)llround(value)); SGAutoMixSettingsChanged();
-        }, ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f s", value]; });
+                                   1, 12, 1, ^double { return SGAutoMixBlendSeconds(); }, ^(double value) {
+        SGSetInt(SGKeyAutoMixLength, (NSInteger)llround(value)); SGAutoMixSettingsChanged();
+    }, ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f s", value]; });
     length.waitsOn = SGKeyAutoMix;
     SGModRow *status = SGStatRow(@"Current playback", ^NSString *{ return SGAutoMixStatus(); });
     status.refreshOn = SGAutoMixStatusDidChangeNotification;
@@ -51,8 +48,8 @@ UIViewController *SGAutoMixSettingsPage(void) {
         UIViewController *top = SGTopController();
         if (!top || top.presentedViewController) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:applied ? @"Playback settings applied" : @"AutoMix is waiting"
-            message:applied ? @"The transition happens near the end of the song. Use Preview next transition to jump to its last 15 seconds. Smart blend uses Spotify's plan when one is available; otherwise it crossfades." : SGAutoMixStatus()
-            preferredStyle:UIAlertControllerStyleAlert];
+                                                                      message:applied ? @"The transition happens near the end of the song. Use Preview next transition to jump to its last 15 seconds. Smart blend uses Spotify's plan when one is available; otherwise it crossfades." : SGAutoMixStatus()
+                                                               preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:alert animated:YES completion:nil];
     });
@@ -62,9 +59,9 @@ UIViewController *SGAutoMixSettingsPage(void) {
         UIViewController *top = SGTopController();
         if (!top || top.presentedViewController) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:started ? @"Preview started" : @"Can't preview yet"
-            message:started ? @"The song is moving to its final 15 seconds. Listen for the next song to fade in before this one ends. For a clear comparison, choose Crossfade with a 12-second length."
-                : @"Play a music playlist or album on this iPhone with another song queued. The current song must be longer than 15 seconds."
-            preferredStyle:UIAlertControllerStyleAlert];
+                                                                      message:started ? @"The song is moving to its final 15 seconds. Listen for the next song to fade in before this one ends. For a clear comparison, choose Crossfade with a 12-second length."
+                                                                                    : @"Play a music playlist or album on this iPhone with another song queued. The current song must be longer than 15 seconds."
+                                                               preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:alert animated:YES completion:nil];
     });
@@ -73,7 +70,7 @@ UIViewController *SGAutoMixSettingsPage(void) {
         UIViewController *top = SGTopController();
         if (!top || top.presentedViewController) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Transition details"
-            message:SGAutoMixTransitionDetails() preferredStyle:UIAlertControllerStyleAlert];
+                                                                      message:SGAutoMixTransitionDetails() preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:alert animated:YES completion:nil];
     });
@@ -81,20 +78,21 @@ UIViewController *SGAutoMixSettingsPage(void) {
         UIViewController *top = SGTopController();
         if (!top || top.presentedViewController) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Crossfade and automix in Spotify's config"
-            message:configLines() preferredStyle:UIAlertControllerStyleAlert];
+                                                                      message:configLines() preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:alert animated:YES completion:nil];
     });
     return [[SGModPage alloc] initWithTitle:@"AutoMix"
-        intro:@"Restart Spotify after enabling AutoMix, then start playback from a playlist or album. Start playback again after changing the context options."
-        sections:@[
-            SGSection(nil, @[enabled, style, length]),
-            SGNotedSection(@"Apply to", @[
-                contextRow(@"Playlists", SGKeyAutoMixPlaylists), contextRow(@"Albums", SGKeyAutoMixAlbums),
-                contextRow(@"Liked Songs", SGKeyAutoMixLikedSongs), contextRow(@"Artists and radio", SGKeyAutoMixRadio),
-                contextRow(@"Queued songs", SGKeyAutoMixQueue), contextRow(@"Autoplay", SGKeyAutoMixAutoplay),
-            ], @"Other playback keeps Spotify's own settings. Podcasts, audiobooks, local files and ads are left alone."),
-            SGSection(@"Try it", @[apply, preview]),
-            SGSection(@"Status", @[status, last, details, config]),
-        ] footer:@"Spotify supplies beat-matched transitions for supported songs and contexts. The selected crossfade fills gaps where no transition plan is available. Bluetooth works as local playback; a separate Spotify Connect device controls its own playback capabilities."];
+                                      intro:@"Restart Spotify after enabling AutoMix, then start playback from a playlist or album. Start playback again after changing the context options."
+                                   sections:@[
+        SGSection(nil, @[enabled, style, length]),
+        SGNotedSection(@"Apply to", @[
+            contextRow(@"Playlists", SGKeyAutoMixPlaylists), contextRow(@"Albums", SGKeyAutoMixAlbums),
+            contextRow(@"Liked Songs", SGKeyAutoMixLikedSongs), contextRow(@"Artists and radio", SGKeyAutoMixRadio),
+            contextRow(@"Queued songs", SGKeyAutoMixQueue), contextRow(@"Autoplay", SGKeyAutoMixAutoplay),
+            contextRow(@"No repeat songs", SGKeyAutoMixAvoidRepeats),
+        ], @"Other playback keeps Spotify's own settings. Podcasts, audiobooks, local files and ads are left alone."),
+        SGSection(@"Try it", @[apply, preview]),
+        SGSection(@"Status", @[status, last, details, config]),
+    ] footer:@"Spotify supplies beat-matched transitions for supported songs and contexts. The selected crossfade fills gaps where no transition plan is available. Bluetooth works as local playback; a separate Spotify Connect device controls its own playback capabilities."];
 }

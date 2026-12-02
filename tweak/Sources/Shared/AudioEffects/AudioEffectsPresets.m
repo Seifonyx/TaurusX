@@ -46,7 +46,9 @@ static const SGDSPPresetName kBuiltIn[] = {
     {@"Bass boost", @"Bass boost at 8 dB"},
     {@"Vocal clarity", @"Equalizer on voices, a light compander"},
     {@"Late night", @"Quiet and loud evened out, less bass"},
+    {@"Concert", @"Live hall space and wider stereo stage"},
     {@"Concert hall", @"A large hall's reverb, a wider stage"},
+    {@"Loud music", @"Punchy dynamics and presence for high volume"},
     {@"Warm analog", @"Tube warmth, a warm equalizer"},
     {@"Headphone comfort", @"Crossfeed, a softer top"},
     {@"Wide stereo", @"Stereo widening"},
@@ -66,12 +68,19 @@ static NSDictionary<NSString *, id> *builtInValues(NSInteger index) {
                          SGKeyDSPCompanderTime: @0.3, SGKeyDSPEqualizer: @YES,
                          SGKeyDSPEqualizerGains: @[@-6, @-5, @-4, @-2, @-1, @0, @0, @0, @0, @0, @0, @0, @-1, @-2, @-2],
                          SGKeyDSPPostGain: @3, SGKeyDSPLimiterThreshold: @-3};
-        case 3: return @{SGKeyDSPReverb: @YES, SGKeyDSPReverbPreset: @7, SGKeyDSPReverbAmount: @40,
+        case 3: return @{SGKeyDSPReverb: @YES, SGKeyDSPReverbPreset: @7, SGKeyDSPReverbAmount: @45,
+                         SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @70,
+                         SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: @[@3, @2, @1, @0, @0, @-1, @0, @1, @2, @2, @2, @2, @2, @1, @1]};
+        case 4: return @{SGKeyDSPReverb: @YES, SGKeyDSPReverbPreset: @7, SGKeyDSPReverbAmount: @40,
                          SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @65};
-        case 4: return @{SGKeyDSPTube: @YES, SGKeyDSPTubeDrive: @6, SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: equalizer(@"Warm")};
-        case 5: return @{SGKeyDSPCrossfeed: @YES, SGKeyDSPCrossfeedMode: @2, SGKeyDSPEqualizer: @YES,
+        case 5: return @{SGKeyDSPCompander: @YES, SGKeyDSPCompanderGains: @[@0.4, @0.5, @0.5, @0.4, @0.4, @0.3, @0.2],
+                         SGKeyDSPCompanderTime: @0.15, SGKeyDSPEqualizer: @YES,
+                         SGKeyDSPEqualizerGains: @[@4, @3, @2, @0, @0, @1, @2, @2, @2, @1, @2, @3, @2, @1, @0],
+                         SGKeyDSPPostGain: @2.0, SGKeyDSPLimiterThreshold: @-1.5};
+        case 6: return @{SGKeyDSPTube: @YES, SGKeyDSPTubeDrive: @6, SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: equalizer(@"Warm")};
+        case 7: return @{SGKeyDSPCrossfeed: @YES, SGKeyDSPCrossfeedMode: @2, SGKeyDSPEqualizer: @YES,
                          SGKeyDSPEqualizerGains: @[@0, @0, @0, @0, @0, @0, @0, @0, @0, @0, @-1, @-2, @-2, @-3, @-3]};
-        case 6: return @{SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @75};
+        case 8: return @{SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @75};
     }
     return nil;
 }

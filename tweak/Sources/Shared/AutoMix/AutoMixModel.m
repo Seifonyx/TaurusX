@@ -13,12 +13,31 @@ BOOL SGAutoMixEnabled(void) {
     return SGFlag(SGKeyAutoMix, NO);
 }
 
+BOOL SGAutoMixAvoidRepeatsEnabled(void) {
+    return SGFlag(SGKeyAutoMixAvoidRepeats, YES);
+}
+
 BOOL SGAutoMixUsesBeatMatching(void) {
     return SGInt(SGKeyAutoMixStyle, 0) == 0;
 }
 
 NSInteger SGAutoMixBlendSeconds(void) {
     return MAX(1, MIN(12, SGInt(SGKeyAutoMixLength, 5)));
+}
+
+static BOOL mixOrRecommendationContextAllowed(NSString *kind, NSArray<NSString *> *parts) {
+    if ([kind isEqualToString:@"station"] || [kind isEqualToString:@"radio"] || [kind isEqualToString:@"artist"]) {
+        return SGFlag(SGKeyAutoMixRadio, YES);
+    }
+    if ([kind isEqualToString:@"mix"] || [kind isEqualToString:@"discover"] ||
+        [kind isEqualToString:@"blend"] || [kind isEqualToString:@"daily-mix"] ||
+        [kind isEqualToString:@"seed"] || [kind isEqualToString:@"recommendations"]) {
+        return SGFlag(SGKeyAutoMixRadio, YES) || SGFlag(SGKeyAutoMixAutoplay, YES) || SGFlag(SGKeyAutoMixPlaylists, YES);
+    }
+    if ([parts containsObject:@"mix"] || [parts containsObject:@"discover"] || [parts containsObject:@"radio"]) {
+        return SGFlag(SGKeyAutoMixRadio, YES) || SGFlag(SGKeyAutoMixAutoplay, YES);
+    }
+    return NO;
 }
 
 BOOL SGAutoMixContextAllowed(NSString *uri) {
@@ -31,20 +50,24 @@ BOOL SGAutoMixContextAllowed(NSString *uri) {
         if ([parts.lastObject isEqualToString:@"tracks"])
             return SGFlag(SGKeyAutoMixLikedSongs, YES);
         if ([parts containsObject:@"playlist"]) return SGFlag(SGKeyAutoMixPlaylists, YES);
+        if ([parts containsObject:@"mix"] || [parts containsObject:@"discover"] || [parts containsObject:@"station"]) {
+            return SGFlag(SGKeyAutoMixRadio, YES) || SGFlag(SGKeyAutoMixAutoplay, YES);
+        }
         return NO;
     }
     if ([kind isEqualToString:@"playlist"]) return SGFlag(SGKeyAutoMixPlaylists, YES);
     if ([kind isEqualToString:@"album"]) return SGFlag(SGKeyAutoMixAlbums, YES);
-    if ([kind isEqualToString:@"station"] || [kind isEqualToString:@"radio"] || [kind isEqualToString:@"artist"])
-        return SGFlag(SGKeyAutoMixRadio, YES);
+    if (mixOrRecommendationContextAllowed(kind, parts)) return YES;
     return NO;
 }
 
 BOOL SGAutoMixTrackAllowed(NSString *uri, NSString *provider) {
     if (![uri isKindOfClass:NSString.class] || ![uri hasPrefix:@"spotify:track:"]) return NO;
     if ([provider isEqualToString:@"queue"] && !SGFlag(SGKeyAutoMixQueue, YES)) return NO;
-    if (([provider isEqualToString:@"autoplay"] || [provider isEqualToString:@"autoplay-resolver"])
-        && !SGFlag(SGKeyAutoMixAutoplay, YES)) return NO;
+    if (([provider isEqualToString:@"autoplay"] || [provider isEqualToString:@"autoplay-resolver"] ||
+         [provider isEqualToString:@"recommendations"] || [provider isEqualToString:@"discover"] ||
+         [provider isEqualToString:@"radio"] || [provider isEqualToString:@"mix"])
+        && !SGFlag(SGKeyAutoMixAutoplay, YES) && !SGFlag(SGKeyAutoMixRadio, YES)) return NO;
     return YES;
 }
 
@@ -128,7 +151,7 @@ NSData *SGAutoMixConfiguration(NSData *configuration) {
         NSString *property = [key substringFromIndex:separator.location + 1];
         NSData *identifier = SGPBSerialize(@[SGPBString(1, component), SGPBString(2, property)]);
         [fields addObject:SGPBBytes(3, SGPBSerialize(@[SGPBBytes(1, identifier),
-            SGPBBytes(3, SGPBSerialize(@[SGPBVarint(1, required[key].boolValue)]))]))];
+                                                       SGPBBytes(3, SGPBSerialize(@[SGPBVarint(1, required[key].boolValue)]))]))];
     }
     return SGPBSerialize(fields);
 }

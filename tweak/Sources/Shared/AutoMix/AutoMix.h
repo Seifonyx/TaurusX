@@ -11,10 +11,12 @@
 #define SGKeyAutoMixRadio @"spotifyglass.automix.radio"
 #define SGKeyAutoMixQueue @"spotifyglass.automix.queue"
 #define SGKeyAutoMixAutoplay @"spotifyglass.automix.autoplay"
+#define SGKeyAutoMixAvoidRepeats @"spotifyglass.automix.avoidRepeats"
 
 extern NSNotificationName const SGAutoMixStatusDidChangeNotification;
 
 BOOL SGAutoMixEnabled(void);
+BOOL SGAutoMixAvoidRepeatsEnabled(void);
 BOOL SGAutoMixSupportedVersion(NSString *version);
 BOOL SGAutoMixContextAllowed(NSString *uri);
 NSInteger SGAutoMixBlendSeconds(void);
@@ -36,9 +38,7 @@ BOOL SGAutoMixPreviewTransition(void);
 void SGAutoMixSettingsChanged(void);
 void SGAutoMixRestorePreferences(void);
 NSString *SGAutoMixStatus(void);
-NSString *SGAutoMixLastTransition(void);   // "time · outgoing selection · song" for an observed track change
+NSString *SGAutoMixLastTransition(void);
 NSString *SGAutoMixTransitionDetails(void);
-// The fade window this playback carries the song into the next one with, in seconds of the song:
-// YES while a window exists, start/end in *outStart/*outEnd and the incoming song's title in *outNext.
 BOOL SGAutoMixMixWindow(double *outStart, double *outEnd, NSString **outNext);
 UIViewController *SGAutoMixSettingsPage(void);

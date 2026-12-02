@@ -1,4 +1,7 @@
 // PlayerState.h names the hooks and why they are the ones.
+
+#import <objc/runtime.h>
+#import <objc/message.h>
 #import "Core/SGCore.h"
 #import "PlayerState.h"
 
@@ -12,8 +15,26 @@ static NSHashTable<id<SGPlayerStateObserver>> *sg_stateObservers;
 static SPTPlayerState *sg_playerState;
 static __weak id<SPTPlayer> sg_playbackPlayer;
 static NSString *sg_stateKey;
-// Set once the now playing platform has reported; the mod's own observer on the player stands down.
+static __weak id sg_activePlayer;
+
+// Keep platform as primary, but allow player fallback if platform hasn't updated yet or reports nil.
 static BOOL sg_platformReported = NO;
+
+static void capturePlayer(id candidate) {
+    if (!candidate || candidate == NSNull.null) return;
+    if ([candidate respondsToSelector:@selector(pause:)] ||
+        [candidate respondsToSelector:@selector(resume:)] ||
+        [candidate respondsToSelector:@selector(skipToNextTrack)] ||
+        [candidate respondsToSelector:@selector(skipToNextTrackWithOptions:)] ||
+        [candidate respondsToSelector:@selector(skipToPreviousTrackWithOptions:)] ||
+        [candidate respondsToSelector:@selector(addPlayerObserver:)]) {
+        sg_activePlayer = candidate;
+    }
+}
+
+id SGLandscapeRegisteredPlayer(void) {
+    return sg_playbackPlayer ?: sg_activePlayer;
+}
 
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     if (!observer) return;
@@ -60,11 +81,17 @@ static NSString *keyOf(SPTPlayerState *state) {
 }
 
 static void publish(SPTPlayerState *state) {
-    sg_playerState = state;
+    if (!state) return;
     NSString *key = keyOf(state);
-    if ([key isEqualToString:sg_stateKey]) return;
+    BOOL changed = ![key isEqualToString:sg_stateKey];
+    sg_playerState = state;
+    if (!changed) return;
     sg_stateKey = key;
-    for (id<SGPlayerStateObserver> observer in sg_stateObservers.allObjects) [observer playerStateDidChange:state];
+    for (id<SGPlayerStateObserver> observer in sg_stateObservers.allObjects) {
+        if ([observer respondsToSelector:@selector(playerStateDidChange:)]) {
+            [observer playerStateDidChange:state];
+        }
+    }
 }
 
 static void report(id player, id state, BOOL platform) {
@@ -105,6 +132,7 @@ static SGPlayerObserver *sg_ownObserver;
 - (void)addPlayerObserver:(id)observer {
     %orig;
     id player = self;
+    capturePlayer(player);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{

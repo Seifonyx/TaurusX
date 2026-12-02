@@ -18,6 +18,8 @@
 #import "Shared/Flags/Flags.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
 #import "Shared/Ambient/Ambient.h"
+#import "Shared/Flashlight/Flashlight.h"
+#import "Shared/Themes3D/SGThemes3DPage.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Jam/WebJam.h"
@@ -201,7 +203,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 
 - (instancetype)initWithSections:(NSArray<SGModSection *> *)sections quick:(NSArray<SGModRow *> *)quick {
     if (!(self = [super initWithTitle:@"TaurusX" intro:nil sections:sections
-                               footer:@"TaurusX, built on Taurus by samj, natasha and arnaupq.\nContributor: @Pulse-Ice (EeveeImmersive) · Bug fixes: @darkit"])) return nil;
+                               footer:@"TaurusX, built on Taurus by samj, natasha and arnaupq.\nContributor: @Pulse-Ice (EeveeImmersive) · Bug fixes: @darkit\nLocal Canvas, 8D audio, Flashlight sync & 3D Themes: Taurus 2 by useriscoolb"])) return nil;
     _allSections = [sections copy];
     _quickRows = [quick copy];
     return self;
@@ -466,11 +468,16 @@ static UIViewController *modSettingsPage(void) {
         [listening addObject:karaoke];
     }
     if (hears) [listening addObject:audioEffects];
-    [listening addObjectsFromArray:@[autoMix, ambient]];
+    // Flashlight sync and 3D Themes come from the Taurus 2 fork (gitlab.com/useriscoolb/taurus-3).
+    SGModRow *flashlight = pageRow(@"Flashlight sync", @"flashlight.on.fill", ^UIViewController *{ return SGFlashlightSettingsPage(); });
+    flashlight.value = ^NSString *{ return SGFlashlightEnabled() ? SGFlashlightStatus() ?: @"On" : @"Off"; };
+    flashlight.refreshOn = SGFlashlightStatusDidChangeNotification;
+    [listening addObjectsFromArray:@[autoMix, ambient, flashlight]];
 
     NSMutableArray<SGModRow *> *look = [NSMutableArray arrayWithArray:@[
         pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
         pageRow(@"Navbar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
+        pageRow(@"3D Themes", @"snowflake", ^UIViewController *{ return [SGThemes3DMenu makePageViewController]; }),
     ]];
     if (SGRedesignedUIStored()) {
         [look addObject:pageRow(@"Home", @"house", ^UIViewController *{ return SGRHomeSettingsPage(); })];

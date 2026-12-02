@@ -3,13 +3,14 @@
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import "AudioEffectsPage.h"
+#import "AudioEffectsPresets.h"
 #import "SGDSPCurveView.h"
 
 typedef NS_ENUM(NSInteger, SGDSPRowKind) {
-    SGDSPRowSlider,   // a number, stored as the slider moves
-    SGDSPRowChoice,   // one of a list of names, stored as its index
-    SGDSPRowPage,     // a page of its own, its value beside the chevron
-    SGDSPRowCurve,    // the equalizer's or the compressor's gains
+    SGDSPRowSlider,  // a number, stored as the slider moves
+    SGDSPRowChoice,  // one of a list of names, stored as its index
+    SGDSPRowPage,    // a page of its own, its value beside the chevron
+    SGDSPRowCurve,   // the equalizer's or the compressor's gains
 };
 
 @interface SGDSPRow : NSObject
@@ -17,26 +18,22 @@ typedef NS_ENUM(NSInteger, SGDSPRowKind) {
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *unit;
-@property (nonatomic, copy) NSArray<NSString *> *names;   // a choice's, or what a slider's steps read as
-@property (nonatomic) double scale;                        // what a slider's stored number is shown times
+@property (nonatomic, copy) NSArray<NSString *> *names; // a choice's, or what a slider's steps read as
+@property (nonatomic) double scale; // what a slider's stored number is shown times
 @property (nonatomic, copy) NSString *(^value)(void);
 @property (nonatomic, copy) UIViewController *(^page)(void);
 @end
-
-@implementation SGDSPRow
-@end
+@implementation SGDSPRow @end
 
 // An effect's card: the switch at its head and the rows it opens out into while the switch is on.
 @interface SGDSPEffect : NSObject
-@property (nonatomic, copy) NSString *key;   // the switch; nil for output control, which is always on
+@property (nonatomic, copy) NSString *key; // the switch; nil for output control, which is always on
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic, copy) NSArray<SGDSPRow *> *rows;
 @end
-
-@implementation SGDSPEffect
-@end
+@implementation SGDSPEffect @end
 
 #pragma mark - the effects
 
@@ -105,7 +102,19 @@ static NSArray<SGDSPEffect *> *effects(void) {
     // Stored as 0 to 100 around 50, shown as the side's level, 100% leaving it as it is.
     SGDSPRow *width = slider(@"Width", SGKeyDSPStereoWideLevel, @"%");
     width.scale = 2;
+
+    SGDSPRow *eightDSpeed = slider(@"Rotation speed", SGKeyDSP8DSpeed, @" Hz");
+    SGDSPRow *eightDDepth = slider(@"Spatial depth", SGKeyDSP8DDepth, @"%");
+    eightDDepth.scale = 100;
+
     return @[
+        effect(nil, @"Presets & headphones", @"Built-in presets, saved presets, and AutoEq", @"slider.horizontal.3", @[
+            pageRow(@"Presets", ^NSString *{
+                NSUInteger count = SGDSPBuiltInPresetNames().count + SGDSPUserPresetNames().count;
+                return [NSString stringWithFormat:@"%lu", (unsigned long)count];
+            }, ^UIViewController *{ return SGDSPPresetsPage(); }),
+            pageRow(@"Headphones", ^NSString *{ return SGDSPHeadphoneSummary(); }, ^UIViewController *{ return SGDSPHeadphonesPage(); }),
+        ]),
         effect(nil, @"Output control", @"Gain and limiter, always on", @"speaker.wave.2", @[
             slider(@"Post gain", SGKeyDSPPostGain, @" dB"),
             slider(@"Limiter threshold", SGKeyDSPLimiterThreshold, @" dB"),
@@ -140,6 +149,11 @@ static NSArray<SGDSPEffect *> *effects(void) {
         ]),
         effect(SGKeyDSPStereoWide, @"Stereo widening", @"A wider or narrower stereo image", @"arrow.left.and.right", @[
             width,
+        ]),
+        effect(SGKeyDSP8D, @"8D audio", @"Moving spatial stereo around your head", @"arrow.triangle.2.circlepath", @[
+            eightDSpeed,
+            eightDDepth,
+            choice(@"Motion pattern", SGKeyDSP8DPattern, @[@"Circular orbit", @"Pendulum sweep", @"Wide stage"]),
         ]),
         effect(SGKeyDSPCrossfeed, @"Crossfeed", @"Softer stereo on headphones", @"ear", @[
             choice(@"Preset", SGKeyDSPCrossfeedMode, SGDSPCrossfeedModeNames()),
@@ -190,8 +204,7 @@ static NSString *numberText(SGDSPRow *row, double value) {
 // Figures that do not shift sideways as they change, in whatever face the titles are in.
 static UIFont *tabular(UIFont *font) {
     UIFontDescriptor *descriptor = [font.fontDescriptor fontDescriptorByAddingAttributes:@{
-        UIFontDescriptorFeatureSettingsAttribute: @[@{UIFontFeatureTypeIdentifierKey: @(kNumberSpacingType),
-                                                     UIFontFeatureSelectorIdentifierKey: @(kMonospacedNumbersSelector)}],
+        UIFontDescriptorFeatureSettingsAttribute: @[@{UIFontFeatureTypeIdentifierKey: @(kNumberSpacingType), UIFontFeatureSelectorIdentifierKey: @(kMonospacedNumbersSelector)}],
     }];
     return [UIFont fontWithDescriptor:descriptor size:font.pointSize];
 }
@@ -202,32 +215,21 @@ static UIFont *tabular(UIFont *font) {
 @interface SGDSPSlider : UISlider
 @property (nonatomic) float spokenStep;
 @end
-
 @implementation SGDSPSlider
-
-- (void)accessibilityIncrement {
-    self.value += self.spokenStep;
-    [self sendActionsForControlEvents:UIControlEventValueChanged];
-}
-
-- (void)accessibilityDecrement {
-    self.value -= self.spokenStep;
-    [self sendActionsForControlEvents:UIControlEventValueChanged];
-}
-
+- (void)accessibilityIncrement { self.value += self.spokenStep; [self sendActionsForControlEvents:UIControlEventValueChanged]; }
+- (void)accessibilityDecrement { self.value -= self.spokenStep; [self sendActionsForControlEvents:UIControlEventValueChanged]; }
 @end
 
 // The title and the value over a slider in the accent colour, storing each step as the thumb reaches it.
 @interface SGDSPSliderCell : UITableViewCell
 - (void)showRow:(SGDSPRow *)row;
 @end
-
 @implementation SGDSPSliderCell {
     SGDSPRow *_row;
     UILabel *_title, *_value;
     SGDSPSlider *_slider;
     double _shown;
-    BOOL _detents;   // few enough steps that the thumb jumps between them as it is dragged
+    BOOL _detents; // few enough steps that the thumb jumps between them as it is dragged
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
@@ -294,7 +296,6 @@ static UIFont *tabular(UIFont *font) {
 - (void)released {
     [_slider setValue:(float)_shown animated:YES];
 }
-
 @end
 
 #pragma mark - the curve row
@@ -302,7 +303,6 @@ static UIFont *tabular(UIFont *font) {
 @interface SGDSPCurveCell : UITableViewCell
 @property (nonatomic, strong) SGDSPCurveView *curve;
 @end
-
 @implementation SGDSPCurveCell
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -336,21 +336,10 @@ static UIFont *tabular(UIFont *font) {
     return (NSInteger)_row.names.count;
 }
 
-- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    return nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return SGSectionGap;
-}
-
-- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
-    return nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
-    return CGFLOAT_MIN;
-}
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section { return nil; }
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section { return SGSectionGap; }
+- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section { return nil; }
+- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section { return CGFLOAT_MIN; }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = SGDequeueCell(table, @"choice");
@@ -371,7 +360,6 @@ static UIFont *tabular(UIFont *font) {
     SGDSPSetNumber(_row.key, path.row);
     [table reloadRowsAtIndexPaths:table.indexPathsForVisibleRows withRowAnimation:UITableViewRowAnimationNone];
 }
-
 @end
 
 #pragma mark - the page
@@ -398,8 +386,8 @@ static UIView *valueAndChevron(NSString *text) {
 
 @implementation SGDSPPage {
     NSArray<SGDSPEffect *> *_effects;
-    NSMutableSet<NSString *> *_open;                          // the effects showing their rows
-    NSMutableDictionary<NSString *, NSString *> *_errors;     // the errors showing, by switch key
+    NSMutableSet<NSString *> *_open; // the effects showing their rows
+    NSMutableDictionary<NSString *, NSString *> *_errors; // the errors showing, by switch key
     UIView *_intro;
     UIView *_credits;
     UITextView *_creditsText;
@@ -428,8 +416,10 @@ static UIView *valueAndChevron(NSString *text) {
     NSDictionary *grey = @{NSFontAttributeName: SGSubtitleFont(), NSForegroundColorAttributeName: SGGrey()};
     NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:@"Crossfeed is " attributes:grey];
     NSArray<NSArray<NSString *> *> *parts = @[
-        @[@"libbs2b", @"https://github.com/alexmarsev/libbs2b"], @[@" by Boris Mikhaylov. Liveprog runs on ", @""],
-        @[@"EEL2", @"https://github.com/justinfrankel/WDL"], @[@", from Cockos' WDL.", @""],
+        @[@"libbs2b", @"https://github.com/alexmarsev/libbs2b"],
+        @[@" by Boris Mikhaylov. Liveprog runs on ", @""],
+        @[@"EEL2", @"https://github.com/justinfrankel/WDL"],
+        @[@", from Cockos' WDL.", @""],
     ];
     for (NSArray<NSString *> *part in parts) {
         NSMutableDictionary *attributes = [grey mutableCopy];
@@ -518,21 +508,10 @@ static UIView *valueAndChevron(NSString *text) {
 }
 
 // No views, but asked for all the same: without them the table keeps its own spacing, not the heights below.
-- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    return nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return SGSectionGap;
-}
-
-- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
-    return nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
-    return CGFLOAT_MIN;
-}
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section { return nil; }
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section { return SGSectionGap; }
+- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section { return nil; }
+- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section { return CGFLOAT_MIN; }
 
 - (SGDSPRow *)rowAt:(NSIndexPath *)path {
     SGDSPEffect *e = [self effectIn:path.section];
@@ -728,9 +707,7 @@ static UIView *valueAndChevron(NSString *text) {
 }
 
 - (void)confirmReset {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset all effects?"
-        message:@"Every effect goes off, and every value, curve and file choice back to its default. The Effects switch and your imported files stay."
-        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset all effects?" message:@"Every effect goes off, and every value, curve and file choice back to its default. The Effects switch and your imported files stay." preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         SGDSPResetAll();
         [self readState];
