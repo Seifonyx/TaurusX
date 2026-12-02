@@ -903,12 +903,30 @@ NSString *SGRNowPlayingBarNow(void) {
         [texts addObject:[NSString stringWithFormat:@"\"%@\"@%.0f,%.0f%@", text, f.origin.x, f.origin.y,
                           moving ? [NSString stringWithFormat:@"(set %.0f,%.0f)", set.origin.x, set.origin.y] : @""]];
     }
-    // The title list's scroll: as set, and as drawn when an animation is between.
+    // The title list's scroll, as set and as drawn when they differ, and the song of the cell at each: the bar is a cell
+    // per song, and in a test of 2 December the list jumped to 0 and back to 174 at every change of song, with the bar
+    // minimized so its labels were not drawn. Read off the cells, it shows in either look.
     if (titleList) {
         CALayer *drawn = titleList.layer.presentationLayer ?: titleList.layer;
-        CGFloat set = titleList.contentOffset.x, shown = drawn.bounds.origin.x;
-        [texts addObject:fabs(set - shown) > 1 ? [NSString stringWithFormat:@"[list %.0f drawn %.0f]", set, shown]
-                                               : [NSString stringWithFormat:@"[list %.0f]", set]];
+        CGFloat set = titleList.contentOffset.x, shown = drawn.bounds.origin.x, width = titleList.bounds.size.width;
+        NSString *(^songAt)(CGFloat) = ^NSString *(CGFloat offset) {
+            CGFloat middle = offset + width / 2;
+            for (UIView *cell in titleList.subviews) {
+                if (![cell isKindOfClass:UICollectionViewCell.class] || cell.hidden) continue;
+                CALayer *cellLayer = cell.layer.presentationLayer ?: cell.layer;
+                if (middle < CGRectGetMinX(cellLayer.frame) || middle >= CGRectGetMaxX(cellLayer.frame)) continue;
+                __block NSString *title = nil;
+                SGForEachView(cell, ^(UIView *part) {
+                    if (!title && [part isKindOfClass:UILabel.class] && ((UILabel *)part).text.length) title = ((UILabel *)part).text;
+                });
+                if (!title) return @"(no title)";
+                return title.length > 20 ? [title substringToIndex:20] : title;
+            }
+            return @"(no cell)";
+        };
+        [texts addObject:fabs(set - shown) > 1
+            ? [NSString stringWithFormat:@"[list %.0f \"%@\" drawn %.0f \"%@\"]", set, songAt(set), shown, songAt(shown)]
+            : [NSString stringWithFormat:@"[list %.0f \"%@\"]", set, songAt(set)]];
     }
     NSString *art = modCover ? @"mod cover"
         : (picture.image && frameShown(picture) ? (SGIsMarkedCover(picture.image) ? @"mod picture" : @"spotify picture") : @"placeholder");
