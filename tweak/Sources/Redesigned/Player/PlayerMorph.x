@@ -130,11 +130,16 @@ static CGFloat screenRadius(void) {
 
     UIImage *artwork = SGRNowPlayingArtwork(NULL, NULL);
     if (artwork && !CGRectIsNull(_barArtwork)) {
-        _cover = [[UIImageView alloc] initWithImage:artwork];
+        // Made at the bar's artwork, not the picture's own size: -initWithImage: sizes the view to the image, and until the
+        // first step of the transition moved it, the cover was drawn at 1200x1200 for a frame (a local file's cover of the
+        // mod's; "a large photo of the cover flashes" on opening the player, 2 December).
+        _cover = [[UIImageView alloc] initWithFrame:_barArtwork];
+        _cover.image = artwork;
         _cover.userInteractionEnabled = NO;
         _cover.contentMode = UIViewContentModeScaleAspectFill;
         _cover.clipsToBounds = YES;
         _cover.layer.cornerCurve = kCACornerCurveContinuous;
+        _cover.layer.cornerRadius = _barArtwork.size.width / 2;
         [container addSubview:_cover];
     }
 
