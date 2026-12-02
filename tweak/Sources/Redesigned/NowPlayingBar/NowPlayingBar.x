@@ -249,6 +249,8 @@ static void restyleCardContent(UIView *card) {
     // mod's has the last one's taken off wherever it was put, and Spotify's own shows.
     NSUInteger removed = 0;
     NSUInteger shown = SGShowCoverInBar(card, customCover, &removed);
+    // A song with no cover of the mod's whose picture Spotify is still fetching: the row just tapped stands in.
+    BOOL standIn = !customCover && SGShowInterimBarCover(card, track.trackTitle);
     NSString *trackURI = SGURIString(track.URI) ?: @"";
     static NSString *sg_loggedCoverTrack;
     static NSUInteger sg_loggedShown;
@@ -261,6 +263,11 @@ static void restyleCardContent(UIView *card) {
     // The cover is wanted and the artwork's picture is not there yet (a first play: Spotify makes it a moment later,
     // and the bar was not laid out again until the list was scrolled, so it showed grey). Tried again shortly, once
     // per song.
+    if (standIn) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (sg_cardContent && SGIsInside(sg_cardContent, sgr_nowPlayingRoot)) restyleCardContent(sg_cardContent);
+        });
+    }
     static NSString *sg_retriedTrack;
     if (customCover && !shown && ![trackURI isEqualToString:sg_retriedTrack ?: @""]) {
         sg_retriedTrack = [trackURI copy];

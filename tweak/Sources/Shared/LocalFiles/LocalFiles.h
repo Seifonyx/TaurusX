@@ -81,6 +81,9 @@ void SGShowMarkedCover(UIImageView *image, UIView *root);
 // bar's); with no cover, taken off every picture it was put on. Returns how many pictures show it; `removed` is set to
 // how many it came off. Main thread.
 NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed);
+// While the bar's artwork has no picture of Spotify's yet, the picture of the row on the screen titled `title` stands in
+// over it (taken away as Spotify's comes); YES when one does. Main thread.
+BOOL SGShowInterimBarCover(UIView *root, NSString *title);
 NSString *SGLocalFileCoverInURL(NSString *url);
 // Posted on the main thread after an edit is stored or forgotten, object the URI.
 extern NSNotificationName const SGLocalFileEditsDidChangeNotification;

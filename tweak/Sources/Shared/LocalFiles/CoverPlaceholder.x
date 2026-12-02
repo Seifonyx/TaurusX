@@ -1,6 +1,7 @@
 // Covers the mod puts in an image view itself, and Spotify's placeholder drawn over them (LocalFiles.h, SGMarkedCover).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import "Core/SGCore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 
 static char kMarkedKey;
@@ -249,6 +250,86 @@ NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed) {
 }
 %end
 
+#pragma mark - a stand-in while Spotify loads the bar's picture
+
+// Started from a list, a Spotify song's bar showed the placeholder for 0.4-0.8 s while Spotify fetched its picture (a
+// recording of 2 December), with the song's cover on the screen all along in the row just tapped. That row's picture is
+// put over the bar's artwork meanwhile, and taken away as Spotify's own comes.
+@interface SGInterimCover : UIImageView
+@end
+@implementation SGInterimCover
+@end
+
+static void removeInterim(UIView *holder) {
+    for (UIView *sub in holder.subviews.copy)
+        if ([sub isKindOfClass:SGInterimCover.class]) [sub removeFromSuperview];
+}
+
+// The picture of a row on the screen whose labels hold `title` (a list row's small cover), nil when there is none.
+static UIImage *rowPictureFor(NSString *title, UIView *except) {
+    if (!title.length) return nil;
+    __block UIImage *found = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || found) continue;
+            SGForEachView(window, ^(UIView *view) {
+                // A row of a list, not one of the bar's own (its title list's cells hold the same title).
+                if (found || ![view isKindOfClass:UICollectionViewCell.class] || view.hidden || [view isDescendantOfView:except]
+                    || [except isDescendantOfView:view]) return;
+                __block BOOL titled = NO;
+                __block UIImage *picture = nil;
+                SGForEachView(view, ^(UIView *part) {
+                    if ([part isKindOfClass:UILabel.class] && [((UILabel *)part).text isEqualToString:title]) titled = YES;
+                    if (!picture && [part isKindOfClass:UIImageView.class] && ![part isKindOfClass:SGInterimCover.class]) {
+                        UIImage *image = ((UIImageView *)part).image;
+                        CGSize size = part.bounds.size;
+                        if (image && !image.isSymbolImage && size.width >= 32 && size.width <= 96 && fabs(size.width - size.height) < 1) picture = image;
+                    }
+                });
+                if (titled && picture) found = picture;
+            });
+        }
+    }
+    return found;
+}
+
+BOOL SGShowInterimBarCover(UIView *root, NSString *title) {
+    UIImageView *artwork = nil;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root ?: [UIView new]];
+    while (queue.count && !artwork) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if ([view isKindOfClass:UIImageView.class] && ![view isKindOfClass:SGInterimCover.class] && ![view isKindOfClass:SGCoverOverlay.class]
+            && isBarArtwork((UIImageView *)view, root)) artwork = (UIImageView *)view;
+        [queue addObjectsFromArray:view.subviews];
+    }
+    if (!artwork) return NO;
+    UIView *holder = overlayBoxOf(artwork);
+    BOOL spotifys = artwork.image && artwork.alpha > 0.01 && !artwork.hidden && !SGIsMarkedCover(artwork.image);
+    UIImage *stand = spotifys ? nil : rowPictureFor(title, root);
+    if (!stand) {
+        removeInterim(holder);
+        return NO;
+    }
+    SGInterimCover *interim = nil;
+    for (UIView *sub in holder.subviews)
+        if ([sub isKindOfClass:SGInterimCover.class]) interim = (SGInterimCover *)sub;
+    if (!interim) {
+        interim = [[SGInterimCover alloc] initWithFrame:holder.bounds];
+        interim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        interim.contentMode = UIViewContentModeScaleAspectFill;
+        interim.clipsToBounds = YES;
+        interim.userInteractionEnabled = NO;
+        [holder addSubview:interim];
+        static NSUInteger logged;
+        if (logged++ < 6) SGLog(@"now playing bar: \"%@\" has no picture of Spotify's yet; the row's stands in", title);
+    }
+    if (interim.image != stand) interim.image = stand;
+    if (holder.subviews.lastObject != interim) [holder bringSubviewToFront:interim];
+    return YES;
+}
+
 %hook UIImageView
 - (void)setImage:(UIImage *)image {
     %orig;
@@ -256,7 +337,11 @@ NSUInteger SGShowCoverInBar(UIView *root, UIImage *cover, NSUInteger *removed) {
     static Class encore;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ encore = NSClassFromString(@"_TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView"); });
-    if (encore && [holder isKindOfClass:encore]) placeholdersFor(holder);
+    if (encore && [holder isKindOfClass:encore]) {
+        placeholdersFor(holder);
+        // Spotify's own picture came: the stand-in goes.
+        if (image && !SGIsMarkedCover(image) && ![self isKindOfClass:SGInterimCover.class]) removeInterim(holder);
+    }
 }
 %end
 
