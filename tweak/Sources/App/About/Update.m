@@ -310,10 +310,13 @@ NSAttributedString *SGUpdateNotesText(NSArray<NSDictionary *> *history, UIColor 
             NSString *title = section[@"title"];
             if (title.length) {
                 NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-                style.paragraphSpacingBefore = 12;
-                style.paragraphSpacing = 4;
-                [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{NSParagraphStyleAttributeName: style}]];
-                [text appendAttributedString:symbolText(sectionSymbol(title), sectionFont, accent)];
+                style.paragraphSpacingBefore = 16;
+                style.paragraphSpacing = 2;
+                [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
+                // A paragraph takes its style from its first character, here the symbol.
+                NSMutableAttributedString *symbol = [symbolText(sectionSymbol(title), sectionFont, accent) mutableCopy];
+                [symbol addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, symbol.length)];
+                [text appendAttributedString:symbol];
                 [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:title]
                     attributes:@{NSFontAttributeName: sectionFont, NSForegroundColorAttributeName: UIColor.whiteColor, NSParagraphStyleAttributeName: style}]];
             }

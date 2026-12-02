@@ -5,7 +5,7 @@
 //   hidden   the handle tapped: the card shrinks to a pill at the right edge, clear of the screen's top middle; the
 //            pill tapped brings the card back; hidden again; nothing starts meanwhile
 //   running  Start tapped: the card goes, the run is taken, the banner shows its name, "n/36 · s" and a filling ring
-//   ended    a short run started: the banner shows "Finished in" with a check
+//   ended    a short run started: the banner shows "Test finished in" with a check
 // Each logs "teststrip checks: n of m right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
@@ -154,11 +154,14 @@ static NSString *runFile(void) {
     check(card && !card.hidden && card.frame.size.width >= 300 && card.frame.origin.y < 120 && fabs(card.frame.size.height - 82) < 1,
           [NSString stringWithFormat:@"a card at the top: %@", card ? NSStringFromCGRect(card.frame) : @"none"]);
     NSArray *shown = texts(card);
+    // The ended scenario's run is a short one, of 3 steps.
+    NSString *steps = [self.scenario isEqualToString:@"ended"] ? @"3 steps" : @"36 steps";
     BOOL named = [shown containsObject:@"bar-tap-many"], about = NO;
-    for (NSString *text in shown) if ([text containsString:@"36 steps"]) about = YES;
+    for (NSString *text in shown) if ([text containsString:steps]) about = YES;
     check(named && about && button(card, @"Start test") && button(card, @"Hide test") && !hasCloseButton(card),
-          [NSString stringWithFormat:@"its name %d, \"36 steps\" %d, Start %d, handle %d, a close button %d (0): %@", named, about,
-           button(card, @"Start test") != nil, button(card, @"Hide test") != nil, hasCloseButton(card), shown]);
+          [NSString stringWithFormat:@"its name %d, \"%@\" %d, Start %d, handle %d, a close button %d (0): %@", named, steps, about,
+           button(card, @"Start test") != nil, button(card, @"Hide test") != nil, hasCloseButton(card),
+           [shown componentsJoinedByString:@" | "]]);
 
     if ([self.scenario isEqualToString:@"ready"]) {
         check([NSFileManager.defaultManager fileExistsAtPath:runFile()], @"nothing started: the run is still there");
@@ -204,21 +207,25 @@ static NSString *runFile(void) {
         BOOL count = NO;
         for (NSString *text in shown)
             if ([text rangeOfString:@"^[0-9]+/36 · [0-9]+ s$" options:NSRegularExpressionSearch].location != NSNotFound) count = YES;
+        // The ring is the shape that is partly drawn; the faint track under it is always whole.
         __block CGFloat fill = 0;
         if (bar) eachView(bar, ^(UIView *view) {
-            for (CALayer *layer in view.layer.sublayers)
-                if ([layer isKindOfClass:CAShapeLayer.class] && !layer.hidden) fill = MAX(fill, ((CAShapeLayer *)layer).strokeEnd);
+            for (CALayer *layer in view.layer.sublayers) {
+                if (![layer isKindOfClass:CAShapeLayer.class] || layer.hidden) continue;
+                CGFloat end = ((CAShapeLayer *)layer).strokeEnd;
+                if (end < 1) fill = MAX(fill, end);
+            }
         });
         check([shown containsObject:@"bar-tap-many"] && count && fill > 0.02 && fill < 1,
-              [NSString stringWithFormat:@"running: %@, the ring %.2f full", shown, fill]);
+              [NSString stringWithFormat:@"running: %@, the ring %.2f full", [shown componentsJoinedByString:@" | "], fill]);
     } else {
         BOOL finished = NO;
-        for (NSString *text in shown) if ([text hasPrefix:@"Finished in"]) finished = YES;
+        for (NSString *text in shown) if ([text hasPrefix:@"Test finished in"]) finished = YES;
         __block BOOL mark = NO;
         if (bar) eachView(bar, ^(UIView *view) {
             if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image && !view.hidden) mark = YES;
         });
-        check(finished && mark, [NSString stringWithFormat:@"ended: %@, a mark %d", shown, mark]);
+        check(finished && mark, [NSString stringWithFormat:@"ended: %@, a mark %d", [shown componentsJoinedByString:@" | "], mark]);
     }
     [self finish];
 }

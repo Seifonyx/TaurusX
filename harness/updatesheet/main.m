@@ -23,6 +23,11 @@ static void eachView(UIView *view, void (^fn)(UIView *)) {
     for (UIView *sub in view.subviews) eachView(sub, fn);
 }
 
+// One line in the log: test.sh keeps only the lines that say [harness].
+static NSString *oneLine(id value) {
+    return [[value description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+}
+
 static NSString *const kNewest = @"### New\n- A redesigned update screen.\n### Improved\n- Settings live in one place.\n### Fixed\n- Results always arrive.";
 static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top.";
 
@@ -36,9 +41,9 @@ static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top."
 
     NSArray *sections = SGUpdateNoteSections(kNewest);
     check(sections.count == 3 && [sections[0][@"title"] isEqualToString:@"New"] && [sections[0][@"items"] count] == 1,
-          [NSString stringWithFormat:@"notes in sections: %@", sections]);
+          [NSString stringWithFormat:@"notes in sections: %@", oneLine(sections)]);
     NSArray *plain = SGUpdateNoteSections(@"Test build: not released.\n\nfix stuff in the bar");
-    check(plain.count == 1, [NSString stringWithFormat:@"unstructured notes, one plain section: %@", plain]);
+    check(plain.count == 1, [NSString stringWithFormat:@"unstructured notes, one plain section: %@", oneLine(plain)]);
 
     [NSUserDefaults.standardUserDefaults setObject:@{
         @"version": @"0.60.6.62", @"url": @"https://example.invalid", @"notes": kNewest, @"test": @YES, @"size": @4512000,
@@ -71,12 +76,12 @@ static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top."
     BOOL meta = NO;
     for (NSString *text in shown) if ([text containsString:@"MB"] && [text containsString:@"You have 0.60.6.60"]) meta = YES;
     check([shown containsObject:@"TaurusX 0.60.6.62"] && [shown containsObject:@"Test build"] && meta,
-          [NSString stringWithFormat:@"name, Test build badge, size and the version in use: %@", shown]);
+          [NSString stringWithFormat:@"name, Test build badge, size and the version in use: %@", oneLine(shown)]);
     check([shown containsObject:@"What's New"] && [notes containsString:@"0.60.6.62"] && [notes containsString:@"Improved"] &&
           [notes containsString:@"A redesigned update screen."] && [notes containsString:@"Tests wait in a card"] &&
           ![notes containsString:@"old"],
-          [NSString stringWithFormat:@"What's New, both newer versions with their sections: %@", notes]);
-    check([buttons containsObject:@"Update"] && [buttons containsObject:@"Not Now"], [NSString stringWithFormat:@"buttons: %@", buttons]);
+          [NSString stringWithFormat:@"What's New, both newer versions with their sections: %@", oneLine(notes)]);
+    check([buttons containsObject:@"Update"] && [buttons containsObject:@"Not Now"], [NSString stringWithFormat:@"buttons: %@", oneLine(buttons)]);
     NSLog(@"[harness] keep the screenshot");
     NSLog(@"[harness] updatesheet checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
