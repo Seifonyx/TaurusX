@@ -298,9 +298,21 @@ void SGSpotifyStyleCell(UITableViewCell *cell) {
     cell.backgroundColor = UIColor.clearColor;
 }
 
+// Drawn centred in a 24pt box, as Spotify's are: a wide symbol (forward's two arrows) would otherwise push its
+// row's text past where every other row's starts (52 against 48 in harness/spotifyrows, 2 December).
 UIImage *SGSpotifyIcon(NSString *symbol) {
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular];
-    return [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithTintColor:UIColor.blackColor
+                                                                                       renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!glyph) return nil;
+    CGRect box = CGRectMake(0, 0, 24, 24);
+    UIImage *centred = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGSize size = glyph.size;
+        CGFloat scale = MIN(1, MIN(box.size.width / size.width, box.size.height / size.height));
+        size = CGSizeMake(size.width * scale, size.height * scale);
+        [glyph drawInRect:CGRectMake((box.size.width - size.width) / 2, (box.size.height - size.height) / 2, size.width, size.height)];
+    }];
+    return [centred imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
 UIView *SGSpotifySectionHeader(UITableView *table, NSString *title) {
