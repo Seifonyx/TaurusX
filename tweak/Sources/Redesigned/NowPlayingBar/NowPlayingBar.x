@@ -895,3 +895,21 @@ NSString *SGRNowPlayingBarNow(void) {
         : (picture.image && frameShown(picture) ? (SGIsMarkedCover(picture.image) ? @"mod picture" : @"spotify picture") : @"placeholder");
     return [NSString stringWithFormat:@"%@ | %@", [texts componentsJoinedByString:@" "], art];
 }
+
+// The minimized pill, for the frame log: its title and its cover (none, or the picture's size, marked when a cover of the
+// mod's). "" when it is not on the screen.
+NSString *SGRNowPlayingPillNow(void) {
+    SGRMiniPlayer *mini = sg_mini;
+    if (!mini.window || mini.hidden || mini.alpha < 0.01) return @"";
+    for (UIView *v = mini; v; v = v.superview)
+        if (v.hidden || v.alpha < 0.01) return @"";
+    UIImage *cover = mini.cover.image;
+    NSString *art = cover ? [NSString stringWithFormat:@"%.0fx%.0f%@", cover.size.width, cover.size.height, SGIsMarkedCover(cover) ? @" mod" : @""]
+                          : @"no cover";
+    return [NSString stringWithFormat:@" || pill: \"%@\" %@", mini.title.text ?: @"", art];
+}
+
+// The player opened as the pill's tap opens it, whichever way the bar is (whole or minimized), for the test runner.
+void SGRNowPlayingOpenPlayer(void) {
+    openPlayer();
+}

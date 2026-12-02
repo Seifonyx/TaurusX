@@ -13,7 +13,7 @@
 // "== done" (or "== failed at step n: why").
 //
 // Steps: wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
-// next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
+// open (the player, as the pill's tap opens it); next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
 // run began that hold filter, the last n.
 //
 // Touches are made as Diagnostics/Driver.m makes them (a UITouch with the IOHIDEvent UIKit's recognizers read, sent
@@ -31,6 +31,7 @@
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Player/Player.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/LocalFiles/LocalFiles.h"
 
 #ifndef SG_VERSION
 #define SG_VERSION "?"
@@ -276,12 +277,37 @@ static CGPoint pointFor(NSDictionary *step, NSString *atKey) {
 
 #pragma mark - the frame log
 
-// What the screen shows: the bar, the player's cover cells, the background's picture.
+// Any picture on the screen wider than the player's cover box (342) that is a cover of the mod's, the overlay that holds
+// one, or the published artwork: a cover drawn large for a moment (asked about on 2 December: "a large photo of the
+// cover flashes when opening the player"). "" when there is none.
+static NSString *bigCoversNow(void) {
+    UIImage *published = SGRNowPlayingArtwork(NULL, NULL);
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (UIWindow *window in windows()) {
+        SGForEachView(window, ^(UIView *view) {
+            if (found.count >= 4 || ![view isKindOfClass:UIImageView.class]) return;
+            UIImage *image = ((UIImageView *)view).image;
+            BOOL overlay = [NSStringFromClass(view.class) isEqualToString:@"SGCoverOverlay"];
+            if (!image || !(overlay || SGIsMarkedCover(image) || image == published)) return;
+            if (view.hidden || view.alpha < 0.01) return;
+            for (UIView *v = view.superview; v; v = v.superview)
+                if (v.hidden || v.alpha < 0.01) return;
+            CGRect f = [view convertRect:view.bounds toView:nil];
+            if (f.size.width <= 360 || !CGRectIntersectsRect(f, window.bounds)) return;
+            [found addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f at %.0f,%.0f a%.2f", overlay ? @"overlay" : (image == published ? @"published" : @"mod picture"),
+                              f.size.width, f.size.height, f.origin.x, f.origin.y, view.alpha]];
+        });
+    }
+    return found.count ? [@" || BIG: " stringByAppendingString:[found componentsJoinedByString:@", "]] : @"";
+}
+
+// What the screen shows: the bar, the pill, the player's cover cells, the background's picture, any big cover.
 static NSString *screenNow(void) {
     NSString *identity = nil;
     SGRNowPlayingArtwork(NULL, &identity);
     NSString *background = identity.length > 48 ? [@"…" stringByAppendingString:[identity substringFromIndex:identity.length - 48]] : identity;
-    return [NSString stringWithFormat:@"bar: %@ || player: %@ || background: %@", SGRNowPlayingBarNow(), SGRPlayerCoversNow(), background ?: @"none"];
+    return [NSString stringWithFormat:@"bar: %@%@ || player: %@ || background: %@%@", SGRNowPlayingBarNow(), SGRNowPlayingPillNow(),
+            SGRPlayerCoversNow(), background ?: @"none", bigCoversNow()];
 }
 
 @interface SGFrameRecorder : NSObject
@@ -365,6 +391,10 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
         CGPoint to = CGPointMake(from.x + by[0].doubleValue, from.y + by[1].doubleValue);
         NSString *hit = finger(from, to, step[@"duration"] ? [step[@"duration"] doubleValue] : 0.25);
         return @[[NSString stringWithFormat:@"  swiped %.0f,%.0f to %.0f,%.0f on %@", from.x, from.y, to.x, to.y, hit]];
+    }
+    if ([what isEqualToString:@"open"]) {
+        onMain(^id { SGRNowPlayingOpenPlayer(); return nil; });
+        return @[];
     }
     if ([what isEqualToString:@"next"]) {
         onMain(^id { [player() skipToNextTrackWithOptions:nil]; return nil; });

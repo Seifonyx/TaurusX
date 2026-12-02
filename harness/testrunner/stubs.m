@@ -23,3 +23,7 @@ void SGForEachView(UIView *view, void (^fn)(UIView *)) {
     fn(view);
     for (UIView *sub in view.subviews) SGForEachView(sub, fn);
 }
+
+NSString *SGRNowPlayingPillNow(void) { return @""; }
+void SGRNowPlayingOpenPlayer(void) {}
+BOOL SGIsMarkedCover(UIImage *image) { return NO; }

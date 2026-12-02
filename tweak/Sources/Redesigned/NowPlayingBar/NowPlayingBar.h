@@ -28,3 +28,5 @@ BOOL SGRNowPlayingAvailable(void);
 // What the bar shows this frame, for the test runner's frame log (Diagnostics/TestRunner.m): its shown labels by line
 // and the artwork (a cover of the mod's over it, Spotify's own picture, or none). "-" without a bar.
 NSString *SGRNowPlayingBarNow(void);
+NSString *SGRNowPlayingPillNow(void);
+void SGRNowPlayingOpenPlayer(void);
