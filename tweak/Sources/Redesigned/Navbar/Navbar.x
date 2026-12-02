@@ -4,6 +4,7 @@
 #import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Shared/Listen/VSListenPages.h"
+#import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import <objc/message.h>
 
