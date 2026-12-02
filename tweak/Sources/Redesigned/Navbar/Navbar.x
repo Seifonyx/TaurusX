@@ -114,7 +114,7 @@ static UIView *iconView(NSDictionary *entry) {
         UIViewController *top = SGTopController();
         if (!top || top.presentedViewController) return;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Can't open that tab"
-            message:@"Spotify could not open this destination. Edit its link in Mod Settings → Navbar."
+            message:@"Spotify could not open this destination. Edit its link in Vesper's settings → Tab bar."
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:alert animated:YES completion:nil];

@@ -423,7 +423,7 @@ static UIViewController *miscSettingsPage(void) {
         SGWithSymbol(hideSigning, @"lock.slash"),
         SGWithSymbol(hideDiscord, @"bubble.left.and.bubble.right"),
     ]);
-    return [[SGModPage alloc] initWithTitle:@"Misc" intro:SGRestartNote sections:@[banners] footer:nil];
+    return [[SGModPage alloc] initWithTitle:@"More" intro:SGRestartNote sections:@[banners] footer:nil];
 }
 
 static UIViewController *modSettingsPage(void) {
@@ -435,7 +435,7 @@ static UIViewController *modSettingsPage(void) {
         signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
         [sections addObject:SGSection(nil, @[signing])];
     }
-    SGModRow *audioEffects = pageRow(@"Audio effects", @"slider.horizontal.3", ^UIViewController *{ return SGDSPSettingsPage(); });
+    SGModRow *audioEffects = pageRow(@"Audio Lab", @"slider.horizontal.3", ^UIViewController *{ return SGDSPSettingsPage(); });
     // Where Spotify's sound cannot be reached (LiveContainer, some injectors), what needs it is left out.
     BOOL hears = SGAudioPipelineReachable();
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
@@ -455,30 +455,54 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *lockScreen = pageRow(@"Lock Screen", @"lock.iphone", ^UIViewController *{ return SGLockScreenSettingsPage(); });
     lockScreen.value = ^NSString *{ return SGLockScreenLyricsViewEnabled() ? @"Lyrics" : @"Artwork"; };
 
-    NSMutableArray<SGModRow *> *listening = [NSMutableArray arrayWithArray:@[
-        pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
-        pageRow(@"Lyrics", @"text.quote", ^UIViewController *{ return SGLyricsSettingsPage(); }),
-        lockScreen,
-    ]];
+    // Vesper's settings, grouped by what people come to change (3 December): the sound, the player and what plays
+    // around it, music beyond Spotify's, the look, then the rest. Names are plain words; Audio effects is Audio Lab.
+    NSMutableArray<SGModRow *> *sound = [NSMutableArray array];
+    if (hears) [sound addObject:audioEffects];
+    [sound addObject:autoMix];
     SGModRow *karaoke = nil;
     // Sing's microphone is the redesigned player's, so Karaoke is the redesign's; its row follows a download.
     if (SGRedesignedUIStored() && hears) {
         karaoke = pageRow(@"Karaoke", @"music.mic", ^UIViewController *{ return SGRKaraokeSettingsPage(); });
         karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
         karaoke.refreshOn = SGSingModelDidChangeNotification;
-        [listening addObject:karaoke];
+        [sound addObject:karaoke];
     }
-    if (hears) [listening addObject:audioEffects];
+    [sound addObject:ambient];
+
+    NSMutableArray<SGModRow *> *player = [NSMutableArray arrayWithArray:@[
+        pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
+        pageRow(@"Lyrics", @"text.quote", ^UIViewController *{ return SGLyricsSettingsPage(); }),
+        lockScreen,
+    ]];
+    if (@available(iOS 17.0, *)) {
+        SGModRow *liveActivity = pageRow(@"Live Activity", @"platter.filled.top.iphone", ^UIViewController *{ return SGLiveActivitySettingsPage(); });
+        liveActivity.value = ^NSString *{ return SGLiveActivitySummary(); };
+        [player addObject:liveActivity];
+    }
     // Flashlight sync and 3D Themes come from the Taurus 2 fork (gitlab.com/useriscoolb/taurus-3).
     SGModRow *flashlight = pageRow(@"Flashlight sync", @"flashlight.on.fill", ^UIViewController *{ return SGFlashlightSettingsPage(); });
     flashlight.value = ^NSString *{ return SGFlashlightEnabled() ? SGFlashlightStatus() ?: @"On" : @"Off"; };
     flashlight.refreshOn = SGFlashlightStatusDidChangeNotification;
-    [listening addObjectsFromArray:@[autoMix, ambient, flashlight]];
+    [player addObjectsFromArray:@[
+        pageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", ^UIViewController *{ return SGVibrationsSettingsPage(); }),
+        pageRow(@"AirPods gestures", @"airpods", ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
+        flashlight,
+    ]];
+
+    SGModRow *radio = pageRow(@"Radio", @"dot.radiowaves.left.and.right", ^UIViewController *{ return VSRadioPage(); });
+    NSArray<SGModRow *> *listen = @[
+        radio,
+        pageRow(@"Podcasts", @"mic", ^UIViewController *{ return VSPodcastsPage(); }),
+        pageRow(@"Your files", @"folder", ^UIViewController *{ return SGLocalFilesSettingsPage(); }),
+        downloads,
+        webJam,
+        pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
+    ];
 
     NSMutableArray<SGModRow *> *look = [NSMutableArray arrayWithArray:@[
         pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
-        pageRow(@"Navbar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
-        pageRow(@"3D Themes", @"snowflake", ^UIViewController *{ return [SGThemes3DMenu makePageViewController]; }),
+        pageRow(@"Tab bar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
     ]];
     if (SGRedesignedUIStored()) {
         [look addObject:pageRow(@"Home", @"house", ^UIViewController *{ return SGRHomeSettingsPage(); })];
@@ -489,30 +513,12 @@ static UIViewController *modSettingsPage(void) {
         [look addObject:pageRow(@"Artists", @"person.2", ^UIViewController *{ return SGRArtistSettingsPage(); })];
     }
     else [look addObject:pageRow(@"Home & Library", @"house", ^UIViewController *{ return SGHomeSettingsPage(); })];
-
-    NSArray<SGModRow *> *music = @[
-        downloads,
-        pageRow(@"Your files", @"folder", ^UIViewController *{ return SGLocalFilesSettingsPage(); }),
-        pageRow(@"Radio", @"dot.radiowaves.left.and.right", ^UIViewController *{ return VSRadioPage(); }),
-        pageRow(@"Podcasts", @"mic", ^UIViewController *{ return VSPodcastsPage(); }),
-        pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
-    ];
-
-    NSMutableArray<SGModRow *> *connected = [NSMutableArray arrayWithObject:webJam];
-    if (@available(iOS 17.0, *)) {
-        SGModRow *liveActivity = pageRow(@"Live Activity", @"platter.filled.top.iphone", ^UIViewController *{ return SGLiveActivitySettingsPage(); });
-        liveActivity.value = ^NSString *{ return SGLiveActivitySummary(); };
-        [connected addObject:liveActivity];
-    }
-    [connected addObjectsFromArray:@[
-        pageRow(@"AirPods gestures", @"airpods", ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
-        pageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", ^UIViewController *{ return SGVibrationsSettingsPage(); }),
-    ]];
+    [look addObject:pageRow(@"3D Themes", @"snowflake", ^UIViewController *{ return [SGThemes3DMenu makePageViewController]; })];
 
     NSArray<SGModRow *> *advanced = @[
         pageRow(@"Premium, ads & privacy", @"crown", ^UIViewController *{ return SGAdsSettingsPage(); }),
         pageRow(@"Labs", @"testtube.2", ^UIViewController *{ return SGLabsPage(); }),
-        pageRow(@"Misc", @"ellipsis.circle", ^UIViewController *{ return miscSettingsPage(); }),
+        pageRow(@"More", @"ellipsis.circle", ^UIViewController *{ return miscSettingsPage(); }),
         pageRow(@"All flags", @"flag", ^UIViewController *{ return SGAllFlagsPage(); }),
     ];
 
@@ -523,17 +529,17 @@ static UIViewController *modSettingsPage(void) {
     discord.visible = ^BOOL { return !SGFlag(SGKeyHideDiscordBanner, NO); };
 
     [sections addObjectsFromArray:@[
-        SGSection(@"Listening", listening),
-        SGSection(@"Look and feel", look),
-        SGSection(@"Your music", music),
-        SGSection(@"Connected", connected),
+        SGSection(@"Sound", sound),
+        SGSection(@"Player", player),
+        SGSection(@"Listen", listen),
+        SGSection(@"Look", look),
         SGSection(@"Advanced", advanced),
         SGSection(@"About", @[mod, discord]),
     ]];
-    NSMutableArray<SGModRow *> *quick = [NSMutableArray arrayWithObject:lockScreen];
-    if (karaoke) [quick addObject:karaoke];
-    [quick addObject:autoMix];
+    // The four cards a tap away: Vesper's sound, its radio, the lock screen and AutoMix.
+    NSMutableArray<SGModRow *> *quick = [NSMutableArray array];
     if (hears) [quick addObject:audioEffects];
+    [quick addObjectsFromArray:@[radio, lockScreen, autoMix]];
     return [[SGTaurusSettingsPage alloc] initWithSections:sections quick:quick];
 }
 

@@ -158,7 +158,7 @@ static NSArray<NSString *> *userPresetNames(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    _footer = SGNote(@"Picking a preset turns Audio effects on and replaces the other effects' settings. A built-in "
+    _footer = SGNote(@"Picking a preset turns Audio Lab on and replaces the other effects' settings. A built-in "
                       "preset leaves the Graphic EQ, your headphones' correction, as it is; your own presets keep every "
                       "effect, the Graphic EQ too. What you had before the first pick is kept under Yours as Before presets. "
                       "Swipe left on one of yours to export or delete it, and import one someone shared from the row under "
@@ -389,7 +389,7 @@ typedef NS_ENUM(NSInteger, SGDSPHeadphoneSection) {
         [_search.topAnchor constraintEqualToAnchor:_searchHeader.topAnchor constant:kSearchTop],
         [_search.heightAnchor constraintEqualToConstant:44],
     ]];
-    _header = SGNote(@"Corrections that make your headphones sound neutral, measured by AutoEq. Picking one turns Audio effects and the Graphic EQ on with it.");
+    _header = SGNote(@"Corrections that make your headphones sound neutral, measured by AutoEq. Picking one turns Audio Lab and the Graphic EQ on with it.");
     table.tableHeaderView = _header;
     _footer = SGNote(@"From AutoEq by Jaakko Pasanen, MIT License. Pull down to fetch the list again.");
     table.tableFooterView = _footer;
