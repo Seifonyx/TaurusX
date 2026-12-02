@@ -195,10 +195,12 @@ process() { # sha branch
 }
 
 # Pushes that are the keeper's: the workflow's run of a branch's current head, done, with its Mac job left out.
+# Done is read from each run's own status: GitHub's status=completed filter lagged by over half an hour on 2 December,
+# and two pushes waited that long, one of them for 2 h 20 min.
 scan() {
     heads=$1
-    gh api "repos/$R/actions/workflows/build-tweak.yml/runs?per_page=15&status=completed" \
-        --jq '.workflow_runs[] | select((now - (.created_at | fromdateiso8601)) < 21600) | "\(.id) \(.head_sha) \(.head_branch)"' 2>/dev/null |
+    gh api "repos/$R/actions/workflows/build-tweak.yml/runs?per_page=15" \
+        --jq '.workflow_runs[] | select(.status == "completed" and (now - (.created_at | fromdateiso8601)) < 21600) | "\(.id) \(.head_sha) \(.head_branch)"' 2>/dev/null |
     while read -r id sha branch; do
         grep -qx "$id" "$SEEN" && continue
         printf '%s\n' "$heads" | awk -v s="$sha" -v r="refs/heads/$branch" '$1 == s && $2 == r { f = 1 } END { exit !f }' || continue
