@@ -10,8 +10,9 @@ static const uint32_t kGreens[] = {0x1ED760, 0x1DB954};
 static NSInteger sg_accent = -1;     // 0xRRGGBB once chosen, read at launch
 static NSInteger sg_autoAccent = -1; // 0xRRGGBB when Automatic accent colour reads a field or cover colour
 
-// The redesign's own green until another is picked; Spotify's is a pick of its own, stored as -1.
-static const NSInteger kDefaultAccent = 0x37F200;
+// Vesper's navy until another is picked (graphite and navy, no loud colour); Spotify's green is a pick of its own,
+// stored as -1.
+static const NSInteger kDefaultAccent = 0x3A5DB8;
 
 static NSInteger chosen(void) {
     if (SGHidden(SGRKeyAccentAuto) && sg_autoAccent >= 0) return sg_autoAccent;

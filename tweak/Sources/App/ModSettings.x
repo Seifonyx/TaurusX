@@ -129,7 +129,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     _name = [UILabel new];
     _name.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     _name.textColor = UIColor.whiteColor;
-    _name.text = [@"TaurusX " stringByAppendingString:@(SG_VERSION)];
+    _name.text = [@"Vesper " stringByAppendingString:@(SG_VERSION)];
     _status = [UILabel new];
     _status.font = SGSubtitleFont();
     _button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -151,7 +151,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     ((UIImageView *)[_mark viewWithTag:1]).tintColor = SGOnAccent();
     NSString *newer = SGUpdateVersion();
     if (newer) {
-        _status.text = [NSString stringWithFormat:@"TaurusX %@ is available", newer];
+        _status.text = [NSString stringWithFormat:@"Vesper %@ is available", newer];
         _status.textColor = accent;
         [_button setTitle:@"Install" forState:UIControlStateNormal];
         [_button setTitleColor:SGOnAccent() forState:UIControlStateNormal];
@@ -200,8 +200,8 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 }
 
 - (instancetype)initWithSections:(NSArray<SGModSection *> *)sections quick:(NSArray<SGModRow *> *)quick {
-    if (!(self = [super initWithTitle:@"TaurusX" intro:nil sections:sections
-                               footer:@"TaurusX, built on Taurus by samj, natasha and arnaupq.\nContributor: @Pulse-Ice (EeveeImmersive) · Bug fixes: @darkit\nLocal Canvas, 8D audio, Flashlight sync & 3D Themes: Taurus 2 by useriscoolb"])) return nil;
+    if (!(self = [super initWithTitle:@"Vesper" intro:nil sections:sections
+                               footer:@"Vesper, built on Taurus by samj, natasha and arnaupq.\nContributor: @Pulse-Ice (EeveeImmersive) · Bug fixes: @darkit\nLocal Canvas, 8D audio, Flashlight sync & 3D Themes: Taurus 2 by useriscoolb"])) return nil;
     _allSections = [sections copy];
     _quickRows = [quick copy];
     return self;
@@ -213,7 +213,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     _masthead.backgroundColor = UIColor.clearColor;
     _masthead.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _mastheadTitle = [UILabel new];
-    _mastheadTitle.text = @"TaurusX";
+    _mastheadTitle.text = @"Vesper";
     _mastheadTitle.font = [UIFont systemFontOfSize:34 weight:UIFontWeightHeavy];
     _mastheadTitle.textColor = UIColor.whiteColor;
     _mastheadTitle.accessibilityTraits = UIAccessibilityTraitHeader;
@@ -245,7 +245,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
         self.tableView.scrollsToTop = NO;
     }
     _compactTitle = [UILabel new];
-    _compactTitle.text = @"TaurusX";
+    _compactTitle.text = @"Vesper";
     _compactTitle.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     _compactTitle.textColor = UIColor.whiteColor;
     [_compactTitle sizeToFit];
@@ -417,7 +417,7 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
 
 static UIViewController *miscSettingsPage(void) {
     SGModRow *hideSigning = SGHideRow(@"Hide the lock screen alert", @"Hide the notice that this build cannot be opened from the lock screen", SGKeyHideSigningWarning);
-    SGModRow *hideDiscord = SGHideRow(@"Hide the Discord row", @"Hide the Discord row at the bottom of the TaurusX page", SGKeyHideDiscordBanner);
+    SGModRow *hideDiscord = SGHideRow(@"Hide the Discord row", @"Hide the Discord row at the bottom of the Vesper page", SGKeyHideDiscordBanner);
     SGModSection *banners = SGSection(nil, @[
         SGWithSymbol(hideSigning, @"lock.slash"),
         SGWithSymbol(hideDiscord, @"bubble.left.and.bubble.right"),
@@ -513,7 +513,7 @@ static UIViewController *modSettingsPage(void) {
         pageRow(@"All flags", @"flag", ^UIViewController *{ return SGAllFlagsPage(); }),
     ];
 
-    SGModRow *mod = pageRow(@"About TaurusX", @"info.circle", ^UIViewController *{ return SGAboutPage(); });
+    SGModRow *mod = pageRow(@"About Vesper", @"info.circle", ^UIViewController *{ return SGAboutPage(); });
     mod.value = ^NSString *{ return @(SG_VERSION); };
     SGModRow *discord = SGLinkRow(@"Taurus Discord", @"Release pings, help and previews", SGDiscordURL);
     discord.image = SGDiscordIcon();
@@ -696,12 +696,13 @@ static char kPlanBadgeLabelKey;
 
 static NSString *sidebarBadgeText(void) {
     NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:SGKeySidebarBadgeText];
-    return text.length ? text : @"Taurus";
+    return text.length ? text : @"Vesper";
 }
 
 static BOOL isSidebarBadgeText(NSString *text) {
     return [text isEqualToString:@"Spotify Free"] || [text isEqualToString:@"Taurine"]
-        || [text isEqualToString:@"Taurus"] || [text isEqualToString:sidebarBadgeText()];
+        || [text isEqualToString:@"Taurus"] || [text isEqualToString:@"Vesper"]
+        || [text isEqualToString:sidebarBadgeText()];
 }
 
 static BOOL isDrawerBadgeLabel(UILabel *label) {
@@ -756,7 +757,7 @@ static void updatePlanBadge(UIView *root) {
     %orig(text);
     if (![text isKindOfClass:NSString.class]) return;
     if (![text isEqualToString:@"Spotify Free"] && ![text isEqualToString:@"Taurine"] &&
-        ![text isEqualToString:@"Taurus"]) return;
+        ![text isEqualToString:@"Taurus"] && ![text isEqualToString:@"Vesper"]) return;
     if (!isDrawerBadgeLabel(self)) return;
     stylePlanBadgeLabel(self);
 }

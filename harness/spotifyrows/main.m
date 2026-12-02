@@ -86,7 +86,7 @@ static UILabel *labelIn(UIView *root, NSString *text) {
     SGModRow *flash = SGWithSymbol(SGPageRow(@"Flashlight sync", ^UIViewController *{ return [UIViewController new]; }), @"flashlight.on.fill");
     flash.value = ^NSString *{ return @"Off"; };
     SGModRow *gapless = SGWithSymbol(SGSwitchRow(@"Smooth skips", @"Fades one song into the next", @"harness.smoothSkips"), @"forward");
-    self.page = [[SGModPage alloc] initWithTitle:@"TaurusX" intro:nil
+    self.page = [[SGModPage alloc] initWithTitle:@"Vesper" intro:nil
                                         sections:@[SGSection(@"Player", @[lyrics, flash, gapless])] footer:nil];
     self.page.spotifyStyle = YES;
     [root addChildViewController:self.page];

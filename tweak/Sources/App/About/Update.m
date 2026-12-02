@@ -403,7 +403,7 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _name.numberOfLines = 1;
     _name.adjustsFontSizeToFitWidth = YES;
     _name.minimumScaleFactor = 0.8;
-    _name.text = [@"TaurusX " stringByAppendingString:_release.version ?: @""];
+    _name.text = [@"Vesper " stringByAppendingString:_release.version ?: @""];
     _badge = sheetLabel([UIFont systemFontOfSize:11 weight:UIFontWeightBold], accent);
     _badge.numberOfLines = 1;
     _badge.text = @"Test build";
@@ -561,7 +561,7 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
             NSString *failed = replaceFile(own, dylib);
             if (failed) {
                 SGLog(@"update: could not replace %@: %@", own, failed);
-                [sheet fail:[NSString stringWithFormat:@"TaurusX could not be put in place: %@.", failed]];
+                [sheet fail:[NSString stringWithFormat:@"Vesper could not be put in place: %@.", failed]];
                 return;
             }
             NSString *fixesFailed = fixes && fixesPath ? replaceFile(fixesPath, fixes) : nil;

@@ -624,7 +624,7 @@ static NSString *lengthText(NSInteger seconds) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return @"Saved by Taurus for this song. Spotify's original file or catalog entry is not changed.";
+    if (section == 0) return @"Saved by Vesper for this song. Spotify's original file or catalog entry is not changed.";
     if (section == 1 || section == 2) return @"Each switch controls whether the next custom upload applies to this song or every song on its Spotify album.";
     return nil;
 }

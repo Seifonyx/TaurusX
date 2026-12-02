@@ -1,12 +1,15 @@
-# What's New in TaurusX
+# What's New in Vesper
 
 Each release's notes, newest first, as people read them in the update screen and on GitHub. A release takes the
 section under its version (harness/publish.sh); a version with none says "Performance and stability improvements."
-Written for the people who use TaurusX: what they will see or can now do, in a line each, under New, Improved or Fixed.
+Written for the people who use Vesper: what they will see or can now do, in a line each, under New, Improved or Fixed.
 
 ## 0.60.6.62
+### New
+- TaurusX is now Vesper: the same app and settings under its new name, still built on Taurus.
+- The redesign's colour is Vesper's navy instead of bright green. A colour you picked yourself stays as it is.
 ### Improved
-- TaurusX's settings now look like Spotify's own: the same type, sizes, greys and icons, in one list with Spotify's settings.
+- Vesper's settings now look like Spotify's own: the same type, sizes, greys and icons, in one list with Spotify's settings.
 
 ## 0.60.6.61
 ### New

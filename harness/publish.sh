@@ -19,7 +19,7 @@ notes=$(awk -v v="## $v" '$0 == v {on = 1; next} on && /^## / {exit} on {print}'
 # Two runs of one version can publish at once (a push never cancels a run that is publishing); the one that finds the
 # release made by the other in the meantime is done, not failed.
 if ! gh release create "v$v" spotifyglass.dylib TaurusX.dylib spotifyglass-placeholder.dylib TaurusFixes.dylib -R "$GITHUB_REPOSITORY" \
-    --prerelease --target "$SHA" --title "TaurusX $v" \
+    --prerelease --target "$SHA" --title "Vesper $v" \
     --notes "$notes"; then
     gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || exit 1
     echo "v$v was published by another run meanwhile"

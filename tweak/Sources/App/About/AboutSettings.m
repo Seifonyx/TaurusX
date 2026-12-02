@@ -151,7 +151,7 @@ UIViewController *SGAboutPage(void) {
     // In LiveContainer: the folder's libraries signed again here, as its list does, for a library left unsigned.
     if (SGCanRelaunch() && SGTweakLibraries(NO).count) {
         SGModRow *sign = withSymbol(SGActionRow(@"Sign tweaks and restart",
-            @"Signs TaurusX and TaurusFixes with LiveContainer's certificate, then opens Spotify again", ^{
+            @"Signs Vesper's files with LiveContainer's certificate, then opens Spotify again", ^{
                 SGSignTweaksAndRestart(SGTweakLibraries(NO));
             }), @"signature");
         [sections insertObject:SGSection(nil, @[sign]) atIndex:sections.count - 1];
