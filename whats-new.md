@@ -1,0 +1,39 @@
+# What's New in TaurusX
+
+Each release's notes, newest first, as people read them in the update screen and on GitHub. A release takes the
+section under its version (harness/publish.sh); a version with none says "Performance and stability improvements."
+Written for the people who use TaurusX: what they will see or can now do, in a line each, under New, Improved or Fixed.
+
+## 0.60.6.61
+### New
+- A redesigned update screen, with What's New for every version since yours, the download size and the version you have.
+### Improved
+- TaurusX settings live in one place, Settings. The extra entry in the side menu is gone.
+
+## 0.60.6.60
+### New
+- Tests wait in a card at the top of the screen. Start one when you're ready, or swipe the card up to tuck it into a small pill you can move and bring back any time.
+### Improved
+- A running test shows a progress ring and the time left, then a clear finished or stopped state.
+
+## 0.60.6.59
+### Fixed
+- Test results now always arrive, even when Spotify closes during a test.
+
+## 0.60.6.58
+### New
+- Local Canvas: pick a video from the player's menu to play over a local song's cover.
+- 8D audio.
+- Flashlight sync: your flashlight pulses along with the music.
+- 3D Themes.
+### Improved
+- The player's lyrics button sits clear of the card below it, and the meanings sheet has a Close button.
+- Leaving the lyrics page leaves nothing behind on the player.
+- Library filter pills follow your accent colour.
+- Animated album covers stop cleanly when you leave the page.
+### Fixed
+- Tapping Play no longer seeks within the song.
+- Speed and pitch reset correctly when playback restarts.
+- Duplicate rows no longer appear in the long-press menu.
+- A stray "Playing Song" label no longer shows on the player.
+- DJ sessions are recognised more reliably.

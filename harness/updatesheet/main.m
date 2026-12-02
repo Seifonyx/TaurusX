@@ -1,0 +1,90 @@
+// The update sheet (App/About/Update.m) as people see it: a release newer than this build (0.60.6.60) stored as the
+// update check stores one, with an earlier one between, and the sheet opened. Its screenshot is kept ("keep the
+// screenshot"). Checks: the notes parsed into sections, an unstructured note given the plain line, the sheet's name,
+// Test build badge, size and "You have", What's New with both versions and their sections, Update and Not Now.
+// Logs "updatesheet checks: n of m right -- PASS".
+#import <UIKit/UIKit.h>
+#import "About.h"
+
+@interface HarnessDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+static NSUInteger checks, failures;
+
+static void check(BOOL right, NSString *what) {
+    checks++;
+    if (!right) failures++;
+    NSLog(@"[harness] check %lu %@ -- %@", (unsigned long)checks, what, right ? @"ok" : @"WRONG");
+}
+
+static void eachView(UIView *view, void (^fn)(UIView *)) {
+    fn(view);
+    for (UIView *sub in view.subviews) eachView(sub, fn);
+}
+
+static NSString *const kNewest = @"### New\n- A redesigned update screen.\n### Improved\n- Settings live in one place.\n### Fixed\n- Results always arrive.";
+static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top.";
+
+@implementation HarnessDelegate
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    UIViewController *root = [UIViewController new];
+    root.view.backgroundColor = UIColor.blackColor;
+    self.window.rootViewController = root;
+    [self.window makeKeyAndVisible];
+
+    NSArray *sections = SGUpdateNoteSections(kNewest);
+    check(sections.count == 3 && [sections[0][@"title"] isEqualToString:@"New"] && [sections[0][@"items"] count] == 1,
+          [NSString stringWithFormat:@"notes in sections: %@", sections]);
+    NSArray *plain = SGUpdateNoteSections(@"Test build: not released.\n\nfix stuff in the bar");
+    check(plain.count == 1, [NSString stringWithFormat:@"unstructured notes, one plain section: %@", plain]);
+
+    [NSUserDefaults.standardUserDefaults setObject:@{
+        @"version": @"0.60.6.62", @"url": @"https://example.invalid", @"notes": kNewest, @"test": @YES, @"size": @4512000,
+        @"date": @"2026-12-02T10:00:00Z",
+        @"history": @[@{@"version": @"0.60.6.62", @"date": @"2026-12-02T10:00:00Z", @"notes": kNewest, @"test": @YES},
+                      @{@"version": @"0.60.6.61", @"date": @"2026-12-01T10:00:00Z", @"notes": kEarlier, @"test": @YES},
+                      @{@"version": @"0.60.6.60", @"date": @"2026-11-30T10:00:00Z", @"notes": @"old", @"test": @YES}]}
+        forKey:@"spotifyglass.update.taurus.latest"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SGUpdateInstall();
+        [self performSelector:@selector(look) withObject:nil afterDelay:2];
+    });
+    return YES;
+}
+
+- (void)look {
+    UIViewController *sheet = self.window.rootViewController.presentedViewController;
+    check([NSStringFromClass(sheet.class) isEqualToString:@"SGUpdateSheet"], [NSString stringWithFormat:@"the sheet shown: %@", sheet]);
+    NSMutableArray<NSString *> *shown = [NSMutableArray array];
+    NSMutableArray<NSString *> *buttons = [NSMutableArray array];
+    __block NSString *notes = @"";
+    if (sheet) eachView(sheet.view, ^(UIView *view) {
+        if ([view isKindOfClass:UILabel.class] && !view.hidden && ((UILabel *)view).text.length) {
+            NSString *text = ((UILabel *)view).attributedText.string ?: ((UILabel *)view).text;
+            [shown addObject:text];
+            if ([text containsString:@"0.60.6.61"] && text.length > notes.length) notes = text;
+        }
+        if ([view isKindOfClass:UIButton.class]) [buttons addObject:[(UIButton *)view titleForState:UIControlStateNormal] ?: @""];
+    });
+    BOOL meta = NO;
+    for (NSString *text in shown) if ([text containsString:@"MB"] && [text containsString:@"You have 0.60.6.60"]) meta = YES;
+    check([shown containsObject:@"TaurusX 0.60.6.62"] && [shown containsObject:@"Test build"] && meta,
+          [NSString stringWithFormat:@"name, Test build badge, size and the version in use: %@", shown]);
+    check([shown containsObject:@"What's New"] && [notes containsString:@"0.60.6.62"] && [notes containsString:@"Improved"] &&
+          [notes containsString:@"A redesigned update screen."] && [notes containsString:@"Tests wait in a card"] &&
+          ![notes containsString:@"old"],
+          [NSString stringWithFormat:@"What's New, both newer versions with their sections: %@", notes]);
+    check([buttons containsObject:@"Update"] && [buttons containsObject:@"Not Now"], [NSString stringWithFormat:@"buttons: %@", buttons]);
+    NSLog(@"[harness] keep the screenshot");
+    NSLog(@"[harness] updatesheet checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
+          failures ? @"FAIL" : @"PASS");
+}
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(HarnessDelegate.class));
+    }
+}

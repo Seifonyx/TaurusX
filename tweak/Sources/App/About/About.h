@@ -15,10 +15,19 @@ extern NSString *const SGUpdateCheckedNotification;   // on the main thread, aft
 @property (nonatomic, copy) NSString *dylibURL;  // spotifyglass.dylib
 @property (nonatomic, copy) NSString *fixesURL;  // TaurusFixes.dylib
 @property (nonatomic, copy) NSString *tweakURL;  // TaurusX.dylib, the same library for the Tweaks folder
-@property (nonatomic, copy) NSString *notes;     // the release's notes, plain text
+@property (nonatomic, copy) NSString *notes;     // the release's notes, Markdown (whats-new.md's section for it)
+@property (nonatomic) BOOL testBuild;            // a pre-release, found only with Test builds on
+@property (nonatomic) long long size;            // the library's download size in bytes; 0 when unknown
+@property (nonatomic, copy) NSString *date;      // when it was published, ISO 8601
+// Every release newer than this build, newest first, this one among them: {version, date, notes, test}, up to 10.
+@property (nonatomic, copy) NSArray<NSDictionary *> *history;
 @end
 
 SGUpdateRelease *SGUpdateNewestRelease(void);
+// A release's notes as sections, [{title, items}] ("### New" and "- " items, as whats-new.md writes them), and every
+// version in `history` (newest first) as What's New text for the update sheet.
+NSArray<NSDictionary *> *SGUpdateNoteSections(NSString *markdown);
+NSAttributedString *SGUpdateNotesText(NSArray<NSDictionary *> *history, UIColor *accent);
 NSString *SGUpdateVersion(void);  // nil unless GitHub has a release newer than this build
 void SGCheckForUpdate(void);
 // TaurusX: a sheet with the newest release and its notes; its Install downloads the release's files and puts them in

@@ -48,6 +48,16 @@ SGUpdateRelease *SGUpdateNewestRelease(void) {
     release.fixesURL = stringOr(stored[@"fixes"], nil);
     release.tweakURL = stringOr(stored[@"tweak"], nil);
     release.notes = stringOr(stored[@"notes"], nil);
+    release.testBuild = [stored[@"test"] boolValue];
+    release.size = [stored[@"size"] longLongValue];
+    release.date = stringOr(stored[@"date"], nil);
+    NSMutableArray<NSDictionary *> *history = [NSMutableArray array];
+    for (id entry in [stored[@"history"] isKindOfClass:NSArray.class] ? stored[@"history"] : @[])
+        if ([entry isKindOfClass:NSDictionary.class] && isNewer(stringOr(entry[@"version"], @"0"), @(SG_VERSION))) [history addObject:entry];
+    // Stored by a build before this one: the newest alone.
+    if (!history.count) [history addObject:@{@"version": version, @"date": release.date ?: @"", @"notes": release.notes ?: @"",
+                                             @"test": @(release.testBuild)}];
+    release.history = history;
     return release;
 }
 
@@ -66,6 +76,7 @@ static NSDictionary *latestReleaseFrom(NSData *data) {
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
     if (![json isKindOfClass:NSArray.class]) return nil;
     NSDictionary *latest = nil;
+    NSMutableArray<NSDictionary *> *history = [NSMutableArray array];
     for (id item in (NSArray *)json) {
         if (![item isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *release = item;
@@ -73,21 +84,34 @@ static NSDictionary *latestReleaseFrom(NSData *data) {
         NSString *tag = stringOr(release[@"tag_name"], nil);
         if (!tag.length) continue;
         NSString *version = [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag;
+        NSString *date = stringOr(release[@"published_at"], @""), *notes = stringOr(release[@"body"], @"");
+        BOOL test = [release[@"prerelease"] boolValue];
+        if (isNewer(version, @(SG_VERSION)))
+            [history addObject:@{@"version": version, @"date": date, @"notes": notes, @"test": @(test)}];
         if (!latest || isNewer(version, latest[@"version"])) {
             NSMutableDictionary *found = [@{@"version": version, @"url": stringOr(release[@"html_url"], @""),
-                                            @"notes": stringOr(release[@"body"], @"")} mutableCopy];
+                                            @"notes": notes, @"date": date, @"test": @(test)} mutableCopy];
             for (NSDictionary *asset in [release[@"assets"] isKindOfClass:NSArray.class] ? release[@"assets"] : @[]) {
                 if (![asset isKindOfClass:NSDictionary.class]) continue;
                 NSString *name = stringOr(asset[@"name"], @""), *link = stringOr(asset[@"browser_download_url"], nil);
                 if (!link.length) continue;
-                if ([name isEqualToString:@"spotifyglass.dylib"]) found[@"dylib"] = link;
+                if ([name isEqualToString:@"spotifyglass.dylib"]) {
+                    found[@"dylib"] = link;
+                    if ([asset[@"size"] isKindOfClass:NSNumber.class]) found[@"size"] = asset[@"size"];
+                }
                 else if ([name isEqualToString:@"TaurusX.dylib"]) found[@"tweak"] = link;
                 else if ([name isEqualToString:@"TaurusFixes.dylib"]) found[@"fixes"] = link;
             }
             latest = found;
         }
     }
-    return latest ?: @{};
+    if (!latest) return @{};
+    [history sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return isNewer(a[@"version"], b[@"version"]) ? NSOrderedAscending : isNewer(b[@"version"], a[@"version"]) ? NSOrderedDescending : NSOrderedSame;
+    }];
+    NSMutableDictionary *withHistory = [latest mutableCopy];
+    withHistory[@"history"] = history.count > 10 ? [history subarrayWithRange:NSMakeRange(0, 10)] : history;
+    return withHistory;
 }
 
 static void ask(NSString *url, void (^done)(NSDictionary *release, NSInteger status, NSError *error)) {
@@ -194,32 +218,141 @@ static NSURLSessionDataTask *download(NSString *link, void (^done)(NSData *data,
     return task;
 }
 
-// The release notes as plain lines: Markdown's headings, list marks and emphasis dropped, list items as bullets.
-static NSString *plainNotes(NSString *markdown) {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    for (NSString *raw in [markdown componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+#pragma mark - the notes
+
+// A release's notes as sections, the way whats-new.md writes them ("### New", "### Improved", "### Fixed", each with
+// "- " items): [{title, items}]. Notes with neither headings nor items (an old build's commit message, written for
+// the developer) read as "Performance and stability improvements." The test build line is shown as a badge instead.
+NSArray<NSDictionary *> *SGUpdateNoteSections(NSString *markdown) {
+    NSMutableArray<NSDictionary *> *sections = [NSMutableArray array];
+    NSMutableArray<NSString *> *items = nil;
+    BOOL structured = NO;
+    for (NSString *raw in [markdown ?: @"" componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
         NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if (!line.length) {
-            if (lines.count && [lines.lastObject length]) [lines addObject:@""];
+        if (!line.length || [line hasPrefix:@"Test build:"] || [line hasPrefix:@"# "]) continue;
+        line = [[line stringByReplacingOccurrencesOfString:@"**" withString:@""] stringByReplacingOccurrencesOfString:@"`" withString:@""];
+        if ([line hasPrefix:@"##"]) {
+            NSString *title = [[line stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"# "]] copy];
+            items = [NSMutableArray array];
+            [sections addObject:@{@"title": title, @"items": items}];
+            structured = YES;
             continue;
         }
-        while ([line hasPrefix:@"#"]) line = [[line substringFromIndex:1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if ([line hasPrefix:@"- "] || [line hasPrefix:@"* "]) line = [@"• " stringByAppendingString:[line substringFromIndex:2]];
-        line = [[line stringByReplacingOccurrencesOfString:@"**" withString:@""] stringByReplacingOccurrencesOfString:@"`" withString:@""];
-        [lines addObject:line];
+        BOOL bullet = [line hasPrefix:@"- "] || [line hasPrefix:@"* "] || [line hasPrefix:@"• "];
+        if (bullet) {
+            line = [[line substringFromIndex:2] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            structured = YES;
+        }
+        if (!items) {
+            items = [NSMutableArray array];
+            [sections addObject:@{@"title": @"", @"items": items}];
+        }
+        [items addObject:line];
     }
-    while (lines.count && ![lines.lastObject length]) [lines removeLastObject];
-    return [lines componentsJoinedByString:@"\n"];
+    if (!structured) return @[@{@"title": @"Improved", @"items": @[@"Performance and stability improvements."]}];
+    NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
+    for (NSDictionary *section in sections) if ([section[@"items"] count]) [kept addObject:section];
+    return kept;
 }
 
+// "Today", "Yesterday", "2 Dec", or "2 Dec 2025" in another year; "" when unknown.
+static NSString *releaseDay(NSString *iso) {
+    NSDate *date = iso.length ? [[NSISO8601DateFormatter new] dateFromString:iso] : nil;
+    if (!date) return @"";
+    NSCalendar *calendar = NSCalendar.currentCalendar;
+    if ([calendar isDateInToday:date]) return @"Today";
+    if ([calendar isDateInYesterday:date]) return @"Yesterday";
+    NSDateFormatter *format = [NSDateFormatter new];
+    BOOL thisYear = [calendar component:NSCalendarUnitYear fromDate:date] == [calendar component:NSCalendarUnitYear fromDate:NSDate.date];
+    format.dateFormat = [NSDateFormatter dateFormatFromTemplate:thisYear ? @"dMMM" : @"dMMMyyyy" options:0 locale:NSLocale.currentLocale];
+    return [format stringFromDate:date];
+}
+
+static NSString *sectionSymbol(NSString *title) {
+    NSString *plain = title.lowercaseString;
+    if ([plain hasPrefix:@"new"]) return @"sparkles";
+    if ([plain hasPrefix:@"improve"] || [plain hasPrefix:@"better"]) return @"wand.and.stars";
+    if ([plain hasPrefix:@"fix"]) return @"checkmark.seal";
+    return @"circle.fill";
+}
+
+static NSAttributedString *symbolText(NSString *name, UIFont *font, UIColor *color) {
+    UIImage *image = [[UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font]]
+        imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!image) return [NSAttributedString new];
+    NSTextAttachment *attachment = [NSTextAttachment new];
+    attachment.image = image;
+    attachment.bounds = CGRectMake(0, (font.capHeight - image.size.height) / 2, image.size.width, image.size.height);
+    return [NSAttributedString attributedStringWithAttachment:attachment];
+}
+
+// Every version since this build's, newest first, the way an app store's What's New reads: the version and its day,
+// then each section's mark and name and its items as bullets that wrap under their own text.
+NSAttributedString *SGUpdateNotesText(NSArray<NSDictionary *> *history, UIColor *accent) {
+    NSMutableAttributedString *text = [NSMutableAttributedString new];
+    UIFont *versionFont = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold], *dayFont = [UIFont systemFontOfSize:14];
+    UIFont *sectionFont = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold], *itemFont = [UIFont systemFontOfSize:15];
+    UIColor *itemColor = [UIColor colorWithWhite:1 alpha:0.86];
+    NSUInteger shown = MIN(history.count, (NSUInteger)4);
+    for (NSUInteger v = 0; v < shown; v++) {
+        NSDictionary *release = history[v];
+        NSMutableParagraphStyle *head = [NSMutableParagraphStyle new];
+        head.paragraphSpacingBefore = v ? 22 : 0;
+        head.paragraphSpacing = 2;
+        if (text.length) [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"Version " stringByAppendingString:release[@"version"] ?: @"?"]
+            attributes:@{NSFontAttributeName: versionFont, NSForegroundColorAttributeName: UIColor.whiteColor, NSParagraphStyleAttributeName: head}]];
+        NSString *day = releaseDay(release[@"date"]);
+        if (day.length)
+            [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  ·  " stringByAppendingString:day]
+                attributes:@{NSFontAttributeName: dayFont, NSForegroundColorAttributeName: SGGrey(), NSParagraphStyleAttributeName: head}]];
+        for (NSDictionary *section in SGUpdateNoteSections(release[@"notes"])) {
+            NSString *title = section[@"title"];
+            if (title.length) {
+                NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+                style.paragraphSpacingBefore = 12;
+                style.paragraphSpacing = 4;
+                [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{NSParagraphStyleAttributeName: style}]];
+                [text appendAttributedString:symbolText(sectionSymbol(title), sectionFont, accent)];
+                [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:title]
+                    attributes:@{NSFontAttributeName: sectionFont, NSForegroundColorAttributeName: UIColor.whiteColor, NSParagraphStyleAttributeName: style}]];
+            }
+            for (NSString *item in section[@"items"]) {
+                NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+                style.headIndent = 18;
+                style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft location:18 options:@{}]];
+                style.paragraphSpacingBefore = 6;
+                style.lineSpacing = 2;
+                [text appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"\n•\t%@", item]
+                    attributes:@{NSFontAttributeName: itemFont, NSForegroundColorAttributeName: itemColor, NSParagraphStyleAttributeName: style}]];
+            }
+        }
+    }
+    if (history.count > shown) {
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.paragraphSpacingBefore = 18;
+        [text appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[NSString stringWithFormat:@"\nAnd %lu earlier update%@.", (unsigned long)(history.count - shown), history.count - shown == 1 ? @"" : @"s"]
+                attributes:@{NSFontAttributeName: dayFont, NSForegroundColorAttributeName: SGGrey(), NSParagraphStyleAttributeName: style}]];
+    }
+    return text;
+}
+
+#pragma mark - the sheet
+
+// An update the way the best apps show one (asked on 2 December: "make the update log professional like top apps"):
+// the app's mark, its name and the new version with a Test build badge, its size and the version in use; then What's
+// New, every version since that one; Update and Not Now held at the bottom while the notes scroll.
 @interface SGUpdateSheet : UIViewController
 @end
 
 @implementation SGUpdateSheet {
     SGUpdateRelease *_release;
     UIScrollView *_scroll;
-    UIView *_mark;
-    UILabel *_kicker, *_name, *_current, *_whatsNew, *_notes, *_status, *_footnote;
+    UIView *_mark, *_rule;
+    UILabel *_kicker, *_name, *_badge, *_meta, *_whatsNew, *_notes, *_status, *_footnote;
+    UIVisualEffectView *_dock;
+    UIView *_dockRule;
     UIProgressView *_bar;
     UIButton *_install, *_later;
     NSTimer *_poll;
@@ -250,27 +383,54 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _scroll = [UIScrollView new];
     _scroll.alwaysBounceVertical = YES;
     [self.view addSubview:_scroll];
+
     _mark = [UIView new];
     _mark.backgroundColor = accent;
-    _mark.layer.cornerRadius = 15;
+    _mark.layer.cornerRadius = 16;
     _mark.layer.cornerCurve = kCACornerCurveContinuous;
     UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.quarternote.3"
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold]]];
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28 weight:UIImageSymbolWeightBold]]];
     glyph.tintColor = SGOnAccent();
     glyph.contentMode = UIViewContentModeCenter;
     glyph.tag = 1;
     [_mark addSubview:glyph];
     _kicker = sheetLabel([UIFont systemFontOfSize:13 weight:UIFontWeightSemibold], accent);
     _kicker.text = @"Update available";
-    _name = sheetLabel([UIFont systemFontOfSize:22 weight:UIFontWeightHeavy], UIColor.whiteColor);
+    _name = sheetLabel([UIFont systemFontOfSize:22 weight:UIFontWeightBold], UIColor.whiteColor);
+    _name.numberOfLines = 1;
+    _name.adjustsFontSizeToFitWidth = YES;
+    _name.minimumScaleFactor = 0.8;
     _name.text = [@"TaurusX " stringByAppendingString:_release.version ?: @""];
-    _current = sheetLabel(SGSubtitleFont(), SGGrey());
-    _current.text = [@"You have " stringByAppendingString:@(SG_VERSION)];
-    _whatsNew = sheetLabel([UIFont systemFontOfSize:15 weight:UIFontWeightBold], UIColor.whiteColor);
-    _whatsNew.text = @"What's new";
-    _notes = sheetLabel([UIFont systemFontOfSize:14], [UIColor colorWithWhite:0.82 alpha:1]);
-    NSString *notes = plainNotes(_release.notes ?: @"");
-    _notes.text = notes.length ? notes : @"No notes came with this release.";
+    _badge = sheetLabel([UIFont systemFontOfSize:11 weight:UIFontWeightBold], accent);
+    _badge.numberOfLines = 1;
+    _badge.text = @"Test build";
+    _badge.textAlignment = NSTextAlignmentCenter;
+    _badge.backgroundColor = [accent colorWithAlphaComponent:0.16];
+    _badge.layer.cornerRadius = 10;
+    _badge.clipsToBounds = YES;
+    _badge.hidden = !_release.testBuild;
+    _meta = sheetLabel([UIFont systemFontOfSize:13], SGGrey());
+    NSMutableArray<NSString *> *meta = [NSMutableArray array];
+    if (_release.size > 0) [meta addObject:[NSByteCountFormatter stringFromByteCount:_release.size countStyle:NSByteCountFormatterCountStyleFile]];
+    [meta addObject:[@"You have " stringByAppendingString:@(SG_VERSION)]];
+    _meta.text = [meta componentsJoinedByString:@"  ·  "];
+    _rule = [UIView new];
+    _rule.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    _whatsNew = sheetLabel([UIFont systemFontOfSize:20 weight:UIFontWeightBold], UIColor.whiteColor);
+    _whatsNew.text = @"What's New";
+    _whatsNew.accessibilityTraits = UIAccessibilityTraitHeader;
+    _notes = sheetLabel([UIFont systemFontOfSize:15], UIColor.whiteColor);
+    _notes.attributedText = SGUpdateNotesText(_release.history.count ? _release.history
+                                                  : @[@{@"version": _release.version ?: @"", @"notes": _release.notes ?: @""}], accent);
+    _footnote = sheetLabel([UIFont systemFontOfSize:12], SGGrey());
+    _footnote.textAlignment = NSTextAlignmentCenter;
+    _footnote.text = @"The version you have now is kept as a backup.";
+    for (UIView *view in @[_mark, _kicker, _name, _badge, _meta, _rule, _whatsNew, _notes, _footnote]) [_scroll addSubview:view];
+
+    // The buttons stay at the bottom, over the notes as they scroll by.
+    _dock = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    _dockRule = [UIView new];
+    _dockRule.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     _status = sheetLabel([UIFont systemFontOfSize:12], SGGrey());
     _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _bar.progressTintColor = accent;
@@ -279,54 +439,65 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _status.hidden = YES;
     _install = [UIButton buttonWithType:UIButtonTypeSystem];
     _install.backgroundColor = accent;
-    _install.layer.cornerRadius = 16;
+    _install.layer.cornerRadius = 14;
     _install.layer.cornerCurve = kCACornerCurveContinuous;
-    _install.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    _install.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     [_install setTitleColor:SGOnAccent() forState:UIControlStateNormal];
-    [_install setTitle:@"Install" forState:UIControlStateNormal];
+    [_install setTitle:@"Update" forState:UIControlStateNormal];
     [_install addTarget:self action:@selector(installTapped) forControlEvents:UIControlEventTouchUpInside];
     _later = [UIButton buttonWithType:UIButtonTypeSystem];
-    _later.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-    [_later setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [_later setTitle:@"Later" forState:UIControlStateNormal];
+    _later.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    [_later setTitleColor:[UIColor colorWithWhite:1 alpha:0.9] forState:UIControlStateNormal];
+    [_later setTitle:@"Not Now" forState:UIControlStateNormal];
     [_later addTarget:self action:@selector(laterTapped) forControlEvents:UIControlEventTouchUpInside];
-    _footnote = sheetLabel([UIFont systemFontOfSize:12], SGGrey());
-    _footnote.textAlignment = NSTextAlignmentCenter;
-    _footnote.text = @"Your current version is kept as a backup beside the new one.";
-    for (UIView *view in @[_mark, _kicker, _name, _current, _whatsNew, _notes, _status, _bar, _install, _later, _footnote])
-        [_scroll addSubview:view];
+    [self.view addSubview:_dock];
+    for (UIView *view in @[_dockRule, _status, _bar, _install, _later]) [_dock.contentView addSubview:view];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGFloat width = self.view.bounds.size.width, side = 20, inner = width - 2 * side;
+    CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height, side = 20, inner = width - 2 * side;
+
+    // The dock: status and progress while installing, Update, Not Now.
+    CGFloat dockY = 12;
+    if (!_bar.hidden) {
+        _status.frame = CGRectMake(side, dockY, inner, 16);
+        _bar.frame = CGRectMake(side, dockY + 22, inner, 6);
+        dockY += 22 + 6 + 14;
+    }
+    _install.frame = CGRectMake(side, dockY, inner, 52);
+    dockY += 52 + 4;
+    _later.frame = CGRectMake(side, dockY, inner, 44);
+    dockY += 44 + MAX(self.view.safeAreaInsets.bottom, 8);
+    _dock.frame = CGRectMake(0, height - dockY, width, dockY);
+    _dockRule.frame = CGRectMake(0, 0, width, 1 / UIScreen.mainScreen.scale);
+
     _scroll.frame = self.view.bounds;
-    CGFloat y = 28;
-    _mark.frame = CGRectMake(side, y, 60, 60);
+    CGFloat y = 30;
+    _mark.frame = CGRectMake(side, y, 72, 72);
     [_mark viewWithTag:1].frame = _mark.bounds;
-    CGFloat textX = side + 74, textWidth = width - side - textX;
+    CGFloat textX = side + 72 + 16, textWidth = width - side - textX;
     _kicker.frame = CGRectMake(textX, y + 4, textWidth, 16);
-    _name.frame = CGRectMake(textX, y + 20, textWidth, 28);
-    _current.frame = CGRectMake(textX, y + 46, textWidth, 16);
-    y += 60 + 24;
-    _whatsNew.frame = CGRectMake(side, y, inner, 20);
-    y += 20 + 8;
+    CGFloat badgeWidth = _badge.hidden ? 0 : ceil([_badge sizeThatFits:CGSizeMake(200, 20)].width) + 16;
+    CGFloat nameWidth = MIN(ceil([_name sizeThatFits:CGSizeMake(CGFLOAT_MAX, 28)].width), textWidth - (badgeWidth ? badgeWidth + 8 : 0));
+    _name.frame = CGRectMake(textX, y + 22, nameWidth, 28);
+    _badge.frame = CGRectMake(CGRectGetMaxX(_name.frame) + 8, y + 26, badgeWidth, 20);
+    _meta.frame = CGRectMake(textX, y + 52, textWidth, 16);
+    y += 72 + 24;
+    _rule.frame = CGRectMake(side, y, inner, 1 / UIScreen.mainScreen.scale);
+    y += 22;
+    _whatsNew.frame = CGRectMake(side, y, inner, 26);
+    y += 26 + 12;
     CGFloat notesHeight = ceil([_notes sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
     _notes.frame = CGRectMake(side, y, inner, notesHeight);
-    y += notesHeight + 22;
-    if (!_bar.hidden) {
-        _status.frame = CGRectMake(side, y, inner, 16);
-        _bar.frame = CGRectMake(side, y + 22, inner, 6);
-        y += 22 + 6 + 20;
-    }
-    _install.frame = CGRectMake(side, y, inner, 52);
-    y += 52 + 8;
-    _later.frame = CGRectMake(side, y, inner, 44);
-    y += 44 + 8;
+    y += notesHeight + 26;
     CGFloat footHeight = ceil([_footnote sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
     _footnote.frame = CGRectMake(side, y, inner, footHeight);
-    y += footHeight + 24;
+    y += footHeight + 20;
     _scroll.contentSize = CGSizeMake(width, y);
+    UIEdgeInsets inset = UIEdgeInsetsMake(0, 0, dockY - self.view.safeAreaInsets.bottom, 0);
+    _scroll.contentInset = inset;
+    _scroll.verticalScrollIndicatorInsets = inset;
 }
 
 - (void)laterTapped {
@@ -425,6 +596,7 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _installed = YES;
     [_poll invalidate];
     _kicker.text = @"Installed";
+    _badge.hidden = YES;
     // From the Tweaks folder the new libraries are signed here, with LiveContainer's own signer, and Spotify is opened
     // again straight away. LiveContainer's restart goes straight into the app without the signing its list does, and
     // a library left unsigned was refused ("Failed to load tweaks ... code signature invalid"). Where it cannot be

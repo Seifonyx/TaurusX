@@ -12,11 +12,15 @@ SHA=$1
 v=$(tr -d '\r\n ' < version.txt)
 if gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
 cp tweak/.theos/obj/spotifyglass.dylib taurus-fixes/.theos/obj/TaurusFixes.dylib .
+# The notes people read, in the update screen and on GitHub: whats-new.md's section for this version, written for them;
+# without one, a line that says as much as an app store's would. A pre-release is marked as one by GitHub and the app.
+notes=$(awk -v v="## $v" '$0 == v {on = 1; next} on && /^## / {exit} on {print}' whats-new.md 2>/dev/null | sed '/./,$!d')
+[ -n "$notes" ] || notes=$(printf '### Improved\n- Performance and stability improvements.')
 # Two runs of one version can publish at once (a push never cancels a run that is publishing); the one that finds the
 # release made by the other in the meantime is done, not failed.
 if ! gh release create "v$v" spotifyglass.dylib TaurusX.dylib spotifyglass-placeholder.dylib TaurusFixes.dylib -R "$GITHUB_REPOSITORY" \
     --prerelease --target "$SHA" --title "TaurusX $v" \
-    --notes "$(printf 'Test build: not released to everyone until it is confirmed on a device.\n\n'; git log -1 --format=%B "$SHA" | grep -v '^Co-Authored-By')"; then
+    --notes "$notes"; then
     gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || exit 1
     echo "v$v was published by another run meanwhile"
 fi
