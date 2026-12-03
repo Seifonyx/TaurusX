@@ -10,6 +10,8 @@
 //   - the black box (Diagnostics/SGBlackBox.m): how the last session ended, put in words, and its own log lines;
 //   - the stutter log (Diagnostics/SGStutterLog.m), run for real: a view whose layout holds the screen 300 ms is
 //     logged by name;
+//   - Home's listening card (Redesigned/Home/HomeListening.m): a week added up by day against last week by the same
+//     moment, and the card drawn from it, today's bar in the accent;
 //   - pictures decoded at the size shown (Shared/Images/SGImageSize.m): a large cover read at 64 points, a small one
 //     kept as it is.
 // The log ends with "borrowed checks: n of n right -- PASS".
@@ -26,6 +28,8 @@
 #import "Diagnostics/SGBlackBox.h"
 #import "Diagnostics/SGStutterLog.h"
 #import "Shared/Images/SGImageSize.h"
+#import "Shared/ListeningStats/SGPlayLog.h"
+#import "Redesigned/Home/HomeListening.h"
 
 extern double HarnessSpeed, HarnessReverb;
 extern float HarnessPitch;
@@ -91,6 +95,7 @@ static CGFloat alphaOf(UIColor *color) {
     UIView *_page, *_panel, *_card;
     UILabel *_artist;
     SGRLyricsShiftPanel *_shift;
+    SGRListeningCard *_listening;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -115,6 +120,10 @@ static CGFloat alphaOf(UIColor *color) {
     _shift.frame = CGRectMake(0, CGRectGetMaxY(_panel.frame) + 12, width, SGRLyricsShiftPanelHeight());
     _shift.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
     [_page addSubview:_shift];
+
+    // Home's listening card, as it sits at the top of Home.
+    _listening = [[SGRListeningCard alloc] initWithFrame:CGRectMake(16, CGRectGetMaxY(_shift.frame) + 12, width - 32, SGRListeningCardHeight)];
+    [_page addSubview:_listening];
 
     // The playing bar's card: cover, title and artist in a row, as Spotify's labels are found by their identifiers.
     _card = [[UIView alloc] initWithFrame:CGRectMake(12, _page.bounds.size.height - 150, width - 24, 64)];
@@ -432,6 +441,55 @@ Spotify 0x1234
            bar.size.width, keptPixels, filePixels, nothing ? @"read" : @"nil"]);
 }
 
+#pragma mark Home's listening card
+
+static SGPlay *played(int64_t end, int64_t minutes) {
+    SGPlay *play = [SGPlay new];
+    play.end = end;
+    play.ms = minutes * 60000;
+    play.uri = @"spotify:track:1";
+    play.title = @"Song";
+    play.artist = @"Band";
+    play.album = @"";
+    return play;
+}
+
+- (void)checkListening {
+    NSCalendar *calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    calendar.firstWeekday = 2;   // Monday
+    calendar.locale = [NSLocale localeWithLocaleIdentifier:@"en_GB"];
+    NSDate *now = [NSDate dateWithTimeIntervalSince1970:1796310000];   // Thursday 3 December 2026, 15:00
+    NSArray *plays = @[played(1796032800, 30),   // Monday
+                       played(1796241600, 60),   // Wednesday
+                       played(1796288400, 15),   // Thursday morning
+                       played(1796320800, 40),   // Thursday evening, not yet
+                       played(1795521600, 50),   // last Tuesday
+                       played(1795780800, 25),   // last Friday, past the same moment
+                       played(1794916800, 90)];  // two weeks ago
+    SGRListeningWeek week = SGRListeningWeekFrom(plays, now, calendar);
+    BOOL rightWeek = week.today == 3 && week.minutes[0] == 30 && week.minutes[1] == 0 && week.minutes[2] == 60 && week.minutes[3] == 15 &&
+                     week.minutes[4] == 0 && week.weekMs == 105 * 60000 && week.lastWeekMs == 50 * 60000;
+    NSString *total = SGRListeningDuration(week.weekMs), *compared = SGRListeningCompared(week.weekMs, week.lastWeekMs);
+    BOOL rightWords = [total isEqualToString:@"1 h 45 min"] && [compared isEqualToString:@"110% more than last week by now"] &&
+                      [SGRListeningDuration(38 * 60000 + 5000) isEqualToString:@"38 min"] && [SGRListeningCompared(100, 0) length] == 0 &&
+                      [SGRListeningCompared(1000000, 980000) isEqualToString:@"About the same as last week"];
+    check(@"this week added up by day", rightWeek && rightWords,
+          [NSString stringWithFormat:@"today %ld, Mon %.0f Wed %.0f Thu %.0f min, %@, %@", (long)week.today, week.minutes[0], week.minutes[2],
+           week.minutes[3], total, compared]);
+
+    [_listening showWeek:week calendar:calendar];
+    [_listening layoutIfNeeded];
+    CGFloat monday = _listening.bars[0].frame.size.height, wednesday = _listening.bars[2].frame.size.height,
+            thursday = _listening.bars[3].frame.size.height, sunday = _listening.bars[6].frame.size.height;
+    BOOL todayLit = [_listening.bars[3].backgroundColor isEqual:SGRAccent()] && ![_listening.bars[2].backgroundColor isEqual:SGRAccent()];
+    BOOL sameFoot = fabs(CGRectGetMaxY(_listening.bars[0].frame) - CGRectGetMaxY(_listening.bars[6].frame)) < 0.5;
+    check(@"the listening card", [_listening.total.text isEqualToString:@"1 h 45 min"] && wednesday == 64 && monday == 32 && thursday == 16 &&
+              sunday == 3 && todayLit && sameFoot && [_listening.days[0].text isEqualToString:@"M"] && [_listening.days[6].text isEqualToString:@"S"],
+          [NSString stringWithFormat:@"bars Mon %.0f Wed %.0f Thu %.0f Sun %.0f pt, today lit %d, days %@ to %@", monday, wednesday, thursday, sunday,
+           todayLit, _listening.days[0].text, _listening.days[6].text]);
+}
+
 - (void)runChecks {
     [self checkPresets];
     [self checkShiftStore];
@@ -441,6 +499,7 @@ Spotify 0x1234
     [self checkLastFM];
     [self checkBlackBox];
     [self checkImageSize];
+    [self checkListening];
     NSLog(@"[harness] keep the screenshot");
     [self checkStutterThen:^{
         NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,

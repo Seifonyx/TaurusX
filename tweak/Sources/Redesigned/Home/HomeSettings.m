@@ -1,11 +1,13 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Home.h"
+#import "HomeListening.h"
 
 UIViewController *SGRHomeSettingsPage(void) {
     SGModRow *topPicks = SGOptionRow(@"Top picks", @"Draw Home's first shelf large", SGRKeyHomeTopPicks);
     SGModRow *topPicksColor = SGSwitchRow(@"Colour behind Top picks", @"A glow from the leading card's cover", SGRKeyHomeTopPicksColor);
     NSArray<SGModRow *> *onHome = @[
+        SGSwitchRow(@"Listening this week", @"Your listening time this week, day by day, at the top of Home. From Listening stats", SGRKeyHomeListening),
         SGHideRow(@"Shortcuts", @"The two-column grid at the top of Home", SGRKeyHomeHideShortcuts),
         SGHideRow(@"DJ", nil, SGRKeyHomeHideDJ),
         SGOptionRow(@"Song suggestions", @"Songs you might like carousel", SGRKeyHomeShowSuggestions),

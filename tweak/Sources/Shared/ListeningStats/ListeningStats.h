@@ -16,4 +16,6 @@
 #define SGKeyListeningStats @"spotifyglass.stats.record"
 
 SGPlayLog *SGListeningLog(void);
+// The log's file, for reading it apart from the main thread with an SGPlayLog of one's own (Home's listening card).
+NSString *SGListeningLogPath(void);
 UIViewController *SGListeningStatsPage(void);

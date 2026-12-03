@@ -9,12 +9,14 @@
 #import "ListeningStats.h"
 #import "SGPlayLog.h"
 
+NSString *SGListeningLogPath(void) {
+    NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+    return [support stringByAppendingPathComponent:@"spoti.pw/Listening.tsv"];
+}
+
 SGPlayLog *SGListeningLog(void) {
     static SGPlayLog *log;
-    if (!log) {
-        NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-        log = [[SGPlayLog alloc] initWithPath:[support stringByAppendingPathComponent:@"spoti.pw/Listening.tsv"]];
-    }
+    if (!log) log = [[SGPlayLog alloc] initWithPath:SGListeningLogPath()];
     return log;
 }
 
