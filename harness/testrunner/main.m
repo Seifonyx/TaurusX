@@ -4,7 +4,7 @@
 //   2 with it on, the run is taken (the file goes) and its tap reaches the button by its title, as a finger's
 //   3 the results file has each step, the tap, a recorded frame log in which the bar's change shows, and "== done"
 //   4 a step it does not know ends the run with "== failed at step n"
-// The log ends with "testrunner checks: n of 4 right -- PASS".
+// A shot step saves a JPEG picture of the screen beside the results. The log ends with "testrunner checks: n of 5 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
@@ -83,6 +83,21 @@ static void check(BOOL right, NSString *what) {
 - (void)third {
     NSString *out = [self results:@"bad-1.txt"] ?: @"";
     check([out containsString:@"== failed at step 2: unknown step \"fly\""], @"an unknown step ends the run as failed at it");
+    [self put:@{@"id": @"shot-1", @"steps": @[@{@"do": @"shot"}]}];
+    [self performSelector:@selector(fourth) withObject:nil afterDelay:3];
+}
+
+- (void)fourth {
+    NSString *out = [self results:@"shot-1.txt"] ?: @"";
+    NSString *file = [[SGTestRunFolder() stringByAppendingPathComponent:@"test-results"] stringByAppendingPathComponent:@"shot-1-shot-1.jpg"];
+    NSData *jpeg = [NSData dataWithContentsOfFile:file];
+    UIImage *picture = jpeg ? [UIImage imageWithData:jpeg] : nil;
+    const unsigned char *bytes = jpeg.bytes;
+    BOOL isJPEG = jpeg.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    check([out containsString:@"shot 1: shot-1-shot-1.jpg"] && [out containsString:@"== done"] && isJPEG &&
+          picture.size.width * picture.scale >= self.window.bounds.size.width,
+          [NSString stringWithFormat:@"a shot step saves a picture of the screen beside the results: %@ %lu bytes, %.0fx%.0f px", isJPEG ? @"JPEG" : @"no JPEG",
+           (unsigned long)jpeg.length, picture.size.width * picture.scale, picture.size.height * picture.scale]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }
