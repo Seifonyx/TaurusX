@@ -26,6 +26,8 @@
 #import "PlayerLyricsPeek.h"
 #import "BarLyricLine.h"
 #import "LyricsFill.h"
+#import "LyricsLook.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "Shared/LastFM/LastFM.h"
 #import "Diagnostics/SGBlackBox.h"
 #import "Diagnostics/SGStutterLog.h"
