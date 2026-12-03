@@ -4,7 +4,10 @@
 //   2 with it on, the run is taken (the file goes) and its tap reaches the button by its title, as a finger's
 //   3 the results file has each step, the tap, a recorded frame log in which the bar's change shows, and "== done"
 //   4 a step it does not know ends the run with "== failed at step n"
-// A shot step saves a JPEG picture of the screen beside the results. The log ends with "testrunner checks: n of 5 right -- PASS".
+//   5 a shot step saves a JPEG picture of the screen beside the results
+//   6 an ask step says on the banner what to do, and the run goes on once that is on the screen; asked for something
+//     never done, the run stops saying so
+// The log ends with "testrunner checks: n of 6 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
@@ -13,6 +16,8 @@ extern NSString *const SGKeyUpdateTestBuilds;
 @interface HarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic) NSUInteger taps;
+@property (nonatomic) BOOL askShown, askWent;
+@property (nonatomic, strong) NSTimer *watch;
 @end
 
 static NSUInteger checks, failures;
@@ -98,6 +103,58 @@ static void check(BOOL right, NSString *what) {
           picture.size.width * picture.scale >= self.window.bounds.size.width,
           [NSString stringWithFormat:@"a shot step saves a picture of the screen beside the results: %@ %lu bytes, %.0fx%.0f px", isJPEG ? @"JPEG" : @"no JPEG",
            (unsigned long)jpeg.length, picture.size.width * picture.scale, picture.size.height * picture.scale]);
+    // An ask: when the banner says it, the box is opened (shown) a little later, as a person would.
+    [self put:@{@"id": @"ask-1", @"steps": @[@{@"do": @"ask", @"text": @"Open the box", @"until": @{@"id": @"harness.box"}, @"s": @20},
+                                             @{@"do": @"wait", @"s": @0.1}]}];
+    __weak HarnessDelegate *weakSelf = self;
+    self.watch = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+        HarnessDelegate *me = weakSelf;
+        if (!me || me.askShown) return;
+        NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+            if ([scene isKindOfClass:UIWindowScene.class]) [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+        for (UIWindow *window in windows) {
+            if (window == me.window) continue;
+            NSMutableArray<UIView *> *views = [NSMutableArray arrayWithObject:window];
+            while (views.count) {
+                UIView *view = views.lastObject;
+                [views removeLastObject];
+                if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:@"Open the box"] && view.window) me.askShown = YES;
+                [views addObjectsFromArray:view.subviews];
+            }
+        }
+        if (me.askShown) {
+            [timer invalidate];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIView *box = [[UIView alloc] initWithFrame:CGRectMake(40, 500, 120, 80)];
+                box.backgroundColor = UIColor.grayColor;
+                box.accessibilityIdentifier = @"harness.box";
+                [me.window.rootViewController.view addSubview:box];
+            });
+        }
+    }];
+    [self performSelector:@selector(fifth) withObject:nil afterDelay:9];
+}
+
+- (void)fifth {
+    [self.watch invalidate];
+    NSString *out = [self results:@"ask-1.txt"] ?: @"";
+    NSRange done = [out rangeOfString:@"  done after "];
+    double after = done.location != NSNotFound ? [[out substringFromIndex:NSMaxRange(done)] doubleValue] : -1;
+    BOOL went = done.location != NSNotFound && after >= 0.5 && after < 8 && [out containsString:@"step 2: wait"] && [out containsString:@"== done"];
+    [self put:@{@"id": @"ask-2", @"steps": @[@{@"do": @"ask", @"text": @"Open nothing", @"until": @{@"id": @"harness.never"}, @"s": @1}]}];
+    self.askWent = went;
+    NSLog(@"[harness] ask-1 results:
+%@", out);
+    [self performSelector:@selector(sixth) withObject:nil afterDelay:4];
+}
+
+- (void)sixth {
+    NSString *out = [self results:@"ask-2.txt"] ?: @"";
+    BOOL stopped = [out containsString:@"== failed at step 1: \"Open nothing\" was not done in 1 s"];
+    check(self.askShown && self.askWent && stopped,
+          [NSString stringWithFormat:@"an ask: the banner said it %d, the run went on once it was done %d, never done it stopped %d",
+           self.askShown, self.askWent, stopped]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

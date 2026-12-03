@@ -12,7 +12,8 @@
 // for each frame in which what the bar, the player's cover cells or the background show changed. The file ends with
 // "== done" (or "== failed at step n: why").
 //
-// Steps: wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
+// Steps: ask {text, until {text|id|label|class}, s}: the banner tells the phone's owner what to do ("Open Settings")
+// and the run goes on once what until names is on the screen (or fails after s, 60 by default); wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
 // open (the player, as the pill's tap opens it); next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
 // run began that hold filter, the last n; shot {label}: a picture of the screen, saved beside the results as
 // <id>-shot-<n>.jpg and sent with them (3 December: to see Vesper's own screens, and as proof of a fix).
@@ -413,8 +414,47 @@ static NSArray<NSString *> *shot(void) {
     return @[[NSString stringWithFormat:@"  shot %lu: %@ (%lu KB)", (unsigned long)sg_shots, file, (unsigned long)(jpeg.length / 1024)]];
 }
 
+static void askBanner(NSString *text, NSTimeInterval limit);
+
+// The phone's owner asked to do something only a person does (open Settings): the banner says it, with the seconds
+// left, and the run goes on as soon as what `until` names is on the screen (3 December: a run waited 15 s for Settings
+// with only the run's name showing, so it was never opened). Without `until` it waits the s given.
+static NSArray<NSString *> *ask(NSDictionary *step) {
+    NSString *text = [step[@"text"] isKindOfClass:NSString.class] ? step[@"text"] : nil;
+    if (!text.length) fail(@"ask takes text: what to do");
+    NSDictionary *until = [step[@"until"] isKindOfClass:NSDictionary.class] ? step[@"until"] : nil;
+    if (until && !until[@"text"] && !until[@"id"] && !until[@"label"] && !until[@"class"]) fail(@"until takes text, id, label or class");
+    NSTimeInterval limit = step[@"s"] ? MAX([step[@"s"] doubleValue], 1) : 60;
+    CFTimeInterval start = CACurrentMediaTime();
+    askBanner(text, limit);
+    while (CACurrentMediaTime() - start < limit) {
+        if (until) {
+            NSNumber *seen = onMain(^id {
+                __block BOOL found = NO;
+                for (UIWindow *window in windows()) {
+                    SGForEachView(window, ^(UIView *view) {
+                        if (!found && matches(view, until) && isShown(view)) found = YES;
+                    });
+                    if (found) break;
+                }
+                return @(found);
+            });
+            if (seen.boolValue) {
+                askBanner(nil, 0);
+                usleep(600000);   // what was opened settles
+                return @[[NSString stringWithFormat:@"  done after %.1f s", CACurrentMediaTime() - start]];
+            }
+        }
+        usleep(250000);
+    }
+    askBanner(nil, 0);
+    if (until) fail(@"\"%@\" was not done in %.0f s", text, limit);
+    return @[];
+}
+
 static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
+    if ([what isEqualToString:@"ask"]) return ask(step);
     if ([what isEqualToString:@"wait"]) {
         usleep((useconds_t)([step[@"s"] doubleValue] * 1e6));
         return @[];
@@ -572,10 +612,14 @@ static NSTimer *sg_bannerTimer;
 static CFTimeInterval sg_runStarted, sg_runEstimate;
 static NSUInteger sg_runStep, sg_runSteps;
 static NSString *sg_runName;
+// While an ask step waits: what to do, and when it gives up (main queue only).
+static NSString *sg_askText;
+static CFTimeInterval sg_askEnds;
 
 // How long a step should take, for the countdown.
 static NSTimeInterval estimateOf(NSDictionary *step) {
     NSString *what = step[@"do"];
+    if ([what isEqualToString:@"ask"]) return 5;
     if ([what isEqualToString:@"wait"] || [what isEqualToString:@"record"]) return [step[@"s"] doubleValue];
     if ([what isEqualToString:@"swipe"]) return (step[@"duration"] ? [step[@"duration"] doubleValue] : 0.25) + 0.05;
     if ([what isEqualToString:@"log"]) return 0.35;
@@ -664,12 +708,30 @@ static void updateBanner(void) {
     [CATransaction setAnimationDuration:0.25];
     sg_bannerRing.strokeEnd = fill;
     [CATransaction commit];
-    sg_bannerTrack.hidden = sg_bannerRing.hidden = NO;
-    sg_bannerMark.image = nil;
-    sg_bannerTitle.text = sg_runName;
-    sg_bannerCount.text = [NSString stringWithFormat:@"%lu/%lu · %.0f s", (unsigned long)sg_runStep, (unsigned long)sg_runSteps, ceil(left)];
+    if (sg_askText) {
+        // Asking: a hand where the ring was, what to do as the title, the seconds left to do it.
+        sg_bannerTrack.hidden = sg_bannerRing.hidden = YES;
+        sg_bannerMark.image = runnerSymbol(@"hand.point.up.left.fill", 17, UIFontWeightSemibold);
+        sg_bannerMark.tintColor = runnerAccent();
+        sg_bannerTitle.text = sg_askText;
+        sg_bannerCount.text = [NSString stringWithFormat:@"%.0f s", ceil(MAX(0, sg_askEnds - CACurrentMediaTime()))];
+    } else {
+        sg_bannerTrack.hidden = sg_bannerRing.hidden = NO;
+        sg_bannerMark.image = nil;
+        sg_bannerTitle.text = sg_runName;
+        sg_bannerCount.text = [NSString stringWithFormat:@"%lu/%lu · %.0f s", (unsigned long)sg_runStep, (unsigned long)sg_runSteps, ceil(left)];
+    }
     layoutBanner();
     slideBanner(YES);
+}
+
+static void askBanner(NSString *text, NSTimeInterval limit) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sg_askText = text;
+        sg_askEnds = CACurrentMediaTime() + limit;
+        if (text) [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning];
+        if (sg_bannerTimer) updateBanner();
+    });
 }
 
 static void startBanner(NSString *name, NSArray *steps) {
