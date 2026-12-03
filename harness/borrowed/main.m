@@ -368,23 +368,16 @@ static CGFloat alphaOf(UIColor *color) {
               [thrown containsString:@"NSRangeException"],
           [NSString stringWithFormat:@"%@ | %@ | %@", front, memory, thrown]);
 
-    NSString *log = @"2026-12-03 10:00:00.000 [spotifyglass] before
-"
-                    @"2026-12-03 10:00:05.000 [spotifyglass] hang 1/1
-Spotify 0x1234
-"
-                    @"2026-12-03 10:00:06.500 [spotifyglass] one
-2026-12-03 10:00:07.000 [spotifyglass] two
-";
-    NSString *tail = SGBlackBoxTail(log, @"2026-12-03 10:00:05.000", 300);
-    NSString *lastTwo = SGBlackBoxTail(log, @"2026-12-03 10:00:05.000", 2);
+    NSString *written = @"2026-12-03 10:00:00.000 [spotifyglass] before\n"
+                    @"2026-12-03 10:00:05.000 [spotifyglass] hang 1/1\nSpotify 0x1234\n"
+                    @"2026-12-03 10:00:06.500 [spotifyglass] one\n2026-12-03 10:00:07.000 [spotifyglass] two\n";
+    NSString *tail = SGBlackBoxTail(written, @"2026-12-03 10:00:05.000", 300);
+    NSString *lastTwo = SGBlackBoxTail(written, @"2026-12-03 10:00:05.000", 2);
     BOOL rightTail = ![tail containsString:@"before"] && [tail containsString:@"Spotify 0x1234"] && [tail hasSuffix:@"two"] &&
-                     [tail componentsSeparatedByString:@"
-"].count == 4 && [lastTwo hasPrefix:@"2026-12-03 10:00:06.500"];
+                     [tail componentsSeparatedByString:@"\n"].count == 4 && [lastTwo hasPrefix:@"2026-12-03 10:00:06.500"];
     NSString *stamp = SGBlackBoxStamp([NSDate dateWithTimeIntervalSince1970:0]);
     check(@"the last session's own lines", rightTail && stamp.length == 23,
-          [NSString stringWithFormat:@"%lu lines kept, the last two from %@", (unsigned long)[tail componentsSeparatedByString:@"
-"].count,
+          [NSString stringWithFormat:@"%lu lines kept, the last two from %@", (unsigned long)[tail componentsSeparatedByString:@"\n"].count,
            [lastTwo substringToIndex:MIN(lastTwo.length, (NSUInteger)23)]]);
 
     NSString *line = SGStutterDescribe(0.24, @"SGRKaraokeView", 180, @"UILabel"), *bare = SGStutterDescribe(0.15, nil, -1, nil);

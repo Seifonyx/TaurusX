@@ -12,3 +12,14 @@ BOOL SGHeadGesturesAvailable(void) { return NO; }
 void SGHeadMotionAskPermission(void) {}
 void SGHeadMotionListen(NSString *name, void (^handler)(CMDeviceMotion *motion)) {}
 NSString *const SGSingModelDidChangeChoiceKey = @"choiceChanged";
+
+// The source as Vesper's Sing reads it: the test's own original samples, all sounding.
+#import "Shared/Audio/SGAudioPipeline.h"
+OSStatus SGAudioPipelinePullOriginalAvailable(UInt32 frames, AudioBufferList *data, const AudioTimeStamp *time, UInt32 *sounding) {
+    OSStatus status = SGAudioPipelinePullOriginal(frames, data, time);
+    if (sounding) *sounding = frames;
+    return status;
+}
+
+// Sing's timeline has a reverb for the voice; none here (Taurus's own stub).
+#include "../sing/reverb_stub.c"

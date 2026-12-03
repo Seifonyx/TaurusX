@@ -95,6 +95,8 @@ NSArray<NSDictionary<NSString *, id> *> *SGLocalFileRankMatches(NSArray<NSDictio
             @"title": name, @"artist": by, @"album": album, @"seconds": @(length), @"score": @(score),
             @"titleScore": @(titleScore), @"artistScore": @(artistScore), @"delta": @(delta),
         } mutableCopy];
+        // A catalog's own address for the song, kept for a caller that ranks another catalog's results (a playlist import).
+        if ([result[@"uri"] isKindOfClass:NSString.class]) match[@"uri"] = result[@"uri"];
         NSString *art = [result[@"artworkUrl100"] isKindOfClass:NSString.class] ? result[@"artworkUrl100"] : nil;
         if (art.length) match[@"artwork"] = [art stringByReplacingOccurrencesOfString:@"100x100bb" withString:@"1200x1200bb"];
         [ranked addObject:match];

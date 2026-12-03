@@ -84,7 +84,7 @@ NSDictionary<NSString *, NSString *> *SGLastFMScrobbleParameters(NSArray<SGLastF
 
 @implementation SGLastFMScrobbler {
     SGLastFMPlay *_play;
-    BOOL _counted;
+    BOOL _hasCounted;
     double _lastPosition;
     NSTimeInterval _lastNoted;
     BOOL _wasPlaying;
@@ -104,7 +104,7 @@ NSDictionary<NSString *, NSString *> *SGLastFMScrobbleParameters(NSArray<SGLastF
     _play.album = album;
     _play.duration = duration;
     _play.startedAt = now - MAX(0, position);
-    _counted = NO;
+    _hasCounted = NO;
     _playedSeconds = 0;
     if (SGLastFMTakesURI(uri) && SGLastFMNeeded(duration) > 0 && self.started) self.started([_play copy]);
 }
@@ -117,7 +117,7 @@ NSDictionary<NSString *, NSString *> *SGLastFMScrobbleParameters(NSArray<SGLastF
     }
     BOOL newSong = ![uri isEqualToString:_play.uri];
     // The same song again from its start, after it had counted or been heard well past it.
-    BOOL again = !newSong && position < kRestartedWithin && _lastPosition > position + 10 && (_counted || _playedSeconds > 10);
+    BOOL again = !newSong && position < kRestartedWithin && _lastPosition > position + 10 && (_hasCounted || _playedSeconds > 10);
     if (newSong || again) {
         if (!playing) {
             // A song loaded paused is not a play yet.
@@ -138,8 +138,8 @@ NSDictionary<NSString *, NSString *> *SGLastFMScrobbleParameters(NSArray<SGLastF
     _wasPlaying = playing;
     _lastPosition = position;
     _lastNoted = now;
-    if (_play && !_counted && SGLastFMTakesURI(_play.uri) && SGLastFMCounts(_play.duration, _playedSeconds)) {
-        _counted = YES;
+    if (_play && !_hasCounted && SGLastFMTakesURI(_play.uri) && SGLastFMCounts(_play.duration, _playedSeconds)) {
+        _hasCounted = YES;
         if (self.counted) self.counted([_play copy]);
     }
 }
