@@ -79,8 +79,8 @@ Nothing reaches the app untested. For every change, feature or fix:
    measures time or speed (those run after the build, on a Mac that is not compiling). Check what the user
    sees (geometry, colour, visibility), not that code ran. Where you can, show it failing first: push
    the check without the fix to a `test/<name>` branch (the workflow runs there and releases nothing).
-2. **Pass.** Push the fix, with `version.txt` already bumped (the fourth number, e.g. 0.60.6.16 ->
-   0.60.6.17) and the commit message the release should carry, to the `test/<name>` branch, and read the
+2. **Pass.** Push the fix, with `version.txt` already bumped (the last number of a test build, e.g.
+   0.61.0.1 -> 0.61.0.2; see "Version numbers") and the commit message the release should carry, to the `test/<name>` branch, and read the
    run: every harness `-- PASS`, the tweak built, and the screenshots in the `harness-results` artifact
    looked at. Fix and repeat until it does; do not release on a red run.
 3. **Release.** Fast-forward `taurus-060` to that exact passing commit and push
@@ -99,6 +99,14 @@ the owner confirms a build on the device, make that same build the release for e
     gh release edit v<version> -R Seifonyx/TaurusX --prerelease=false --latest
 
 Never promote a build that is not confirmed. "Released" below means published as a test build.
+
+### Version numbers
+
+The owner asked (2026-12-03): the last two numbers are for test builds; a build confirmed on the phone becomes a
+release by bumping the second number. So after release 0.61 the test builds are 0.61.0.1, 0.61.0.2, ...; when one is
+confirmed, commit `version.txt` = 0.62 with a `## 0.62` section in whats-new.md covering everything since 0.61 (the
+notes everyone reads), push it through tests to `taurus-060`, and promote `v0.62` (the code is the confirmed build's).
+The next test build is then 0.62.0.1. Test pre-releases stay as they are.
 
 ### Small changes: release, then test
 
