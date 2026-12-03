@@ -2125,7 +2125,8 @@ static BOOL lyricsAreForeign(NSArray<SGKaraokeLine *> *lines, NSString *language
         _clock = _sampleBase + fmod((at - _sampleStart) * 1000, span);
         return _clock;
     }
-    NSInteger raw = SGKaraokePositionMs();
+    // The song's own nudge (Lyrics Timing in the player's ⋯) moves the clock the lines are found by.
+    NSInteger raw = SGLyricsShiftedPositionMs(SGKaraokePositionMs(), _track);
     CFTimeInterval shown = _link.targetTimestamp;
     BOOL running = raw != _reported;   // a paused player reports the same position every frame
     if (running) _stillSince = 0;

@@ -42,3 +42,9 @@ NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition
 NSNotificationName const SGLocalFileEditsDidChangeNotification = @"spotifyglass.localFiles.editsDidChange";
 BOOL SGIsMarkedCover(UIImage *image) { return NO; }
 UIImage *SGMarkedCover(UIImage *image) { return image; }
+
+// The bar's sung line (BarLyricLine.m): no song has lyrics here, so the artist always shows.
+NSString *SGKaraokePlayingTrack(void) { return nil; }
+NSArray *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
+NSInteger SGKaraokePositionMs(void) { return -1; }
+NSString *SGRLyricsPeekLine(NSArray *lines, NSInteger positionMs) { return nil; }

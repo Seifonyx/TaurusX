@@ -23,7 +23,7 @@ xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-ar
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \
     "$SRC"/Redesigned/Kit/SGRedesign.m \
     "$SRC"/Redesigned/Lyrics/SGRSingControl.m "$(dirname "$0")/sing_stubs.m" \
-    "$SRC"/Redesigned/Lyrics/SGRKaraokeView.m "$SRC"/Redesigned/Lyrics/LyricsText.m "$SRC"/Shared/Lyrics/KaraokeTiming.m "$SRC"/Redesigned/Player/PlayerLyricsPeek.m "$SRC"/Shared/AdBlock/Protobuf.m \
+    "$SRC"/Redesigned/Lyrics/SGRKaraokeView.m "$SRC"/Redesigned/Lyrics/LyricsText.m "$SRC"/Shared/Lyrics/KaraokeTiming.m "$SRC"/Shared/Lyrics/LyricsShift.m "$SRC"/Redesigned/Player/PlayerLyricsPeek.m "$SRC"/Shared/AdBlock/Protobuf.m \
     -framework AVFoundation -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols \
     -o "$OUT/PlayerHarness.app/PlayerHarness"
 

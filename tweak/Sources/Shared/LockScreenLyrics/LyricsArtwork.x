@@ -664,6 +664,7 @@ static void tick(void) {
         if (position < 0) return;
         // Where the song will be when an artwork offered now starts playing on the lock screen.
         position -= SGKaraokeDelayMs();
+        position = SGLyricsShiftedPositionMs(position, trackID);
         if (!state.isPaused) position += sg_leadMs;
         NSInteger index = SGKaraokeLeadLine(lines, position);
         BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > kBreakMs;

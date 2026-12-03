@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "NowPlayingBar.h"
+#import "BarLyricLine.h"
 #import "Redesigned/Player/Player.h"
 
 UIViewController *SGRNowPlayingBarSettingsPage(void) {
@@ -32,6 +33,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         },
         ^NSString *(double value) { return [NSString stringWithFormat:@"%.2g pt", value]; });
     return @[
+        SGSwitchRow(@"Sung line in the bar", @"The line being sung in place of the artist", SGRKeyBarLyricLine),
         roundedArtwork,
         progressThickness,
         SGFlagRow(@"Mini player transition animations", @"ios-feature-nowplaying.miniplayer_transition_animations"),

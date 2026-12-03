@@ -13,6 +13,7 @@
 #import "PlayerLocalCanvas.h"
 #import "Player.h"
 #import "SGRPlayerMenu.h"
+#import "PlayerLyricsShift.h"
 
 // A sheet this soon after the ⋯'s tap is the player's.
 static const NSTimeInterval kMenuAfterTap = 3;
@@ -650,6 +651,23 @@ static SGRPlayerMenuItem *backgroundStyleItem(SGRPlayerMenuTakeover *takeover) {
     return item;
 }
 
+// Lyrics Timing: Earlier and Later move this song's lyrics (PlayerLyricsShift.h), for lyrics that run off on it.
+static SGRPlayerMenuItem *lyricsTimingItem(SGRPlayerMenuTakeover *takeover) {
+    __weak SGRPlayerMenuTakeover *weak = takeover;
+    NSString *track = SGKaraokePlayingTrack();
+    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lyrics Timing" image:symbol(@"timer") action:nil];
+    item.key = @"spotifyglass.lyricsTiming";
+    item.subtitle = SGLyricsShiftText(SGLyricsSongShiftMs(track));
+    item.disabled = !track.length || !SGKaraokeLinesForTrack(track).count;
+    item.makeExpansion = ^UIView *{
+        SGRLyricsShiftPanel *panel = SGRLyricsShiftPanelMake(track);
+        panel.changed = ^(NSString *summary) { [weak.card setSubtitle:summary forKey:@"spotifyglass.lyricsTiming"]; };
+        return panel;
+    };
+    item.expansionHeight = SGRLyricsShiftPanelHeight();
+    return item;
+}
+
 static SGRPlayerMenuItem *lyricsBlurItem(SGRPlayerMenuTakeover *takeover) {
     __weak SGRPlayerMenuTakeover *weak = takeover;
     BOOL enabled = SGRPlayerMotionLyricsBlurEnabled();
@@ -835,6 +853,7 @@ static NSArray<SGRPlayerMenuSection *> *sectionsFor(SGRPlayerMenuTakeover *t, NS
     [main addObject:speedAndPitchItem()];
     [main addObject:lockScreenStyleItem(t)];
     [main addObject:backgroundStyleItem(t)];
+    [main addObject:lyricsTimingItem(t)];
     [main addObject:lyricsBlurItem(t)];
     [main addObject:lyricsSourceItem(t)];
     SGRPlayerMenuItem *localCanvas = localCanvasItem(t);

@@ -11,6 +11,7 @@
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "NowPlayingBar.h"
+#import "BarLyricLine.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -150,6 +151,21 @@ static void updateMiniProgress(void) {
     [(SGRMiniProgressView *)custom setProgress:progress thickness:progressThickness()];
 }
 
+// The line being sung over the artist's name (BarLyricLine.h); the artist while the card moves, is docked, or has no
+// line to show.
+static void updateBarLine(void) {
+    UIView *card = sg_cardContent;
+    if (!card) return;
+    UILabel *artist = (UILabel *)SGRFindByIdentifier(card, @"now-playing-subtitle-label", &kNowPlayingBarArtistKey);
+    BOOL hold = !SGRBarLyricLineEnabled() || sg_docked || !SGIsInside(card, sgr_nowPlayingRoot) || SGPlayerTransitionEnds() > 0;
+    NSString *line = nil;
+    if (!hold) {
+        NSString *track = SGKaraokePlayingTrack();
+        line = track ? SGRBarLyricLineText(SGKaraokeLinesForTrack(track), SGLyricsShiftedPositionMs(SGKaraokePositionMs(), track)) : nil;
+    }
+    SGRBarLyricLineShow(card, (UILabel *)artist, line, hold);
+}
+
 static void ensureMiniProgress(UIView *card) {
     __block UIView *line = nil;
     SGForEachView(card, ^(UIView *view) {
@@ -179,6 +195,7 @@ static void ensureMiniProgress(UIView *card) {
     if (!sg_progressTimer) {
         sg_progressTimer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
             updateMiniProgress();
+            updateBarLine();
         }];
         [NSRunLoop.mainRunLoop addTimer:sg_progressTimer forMode:NSRunLoopCommonModes];
         // Nobody sees the line in the background: the timer rests there instead of waking the app ten times a

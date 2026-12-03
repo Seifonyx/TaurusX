@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "Shared/Lyrics/LyricsShift.h"
 
 @class SGModRow, SGModSection, SGKaraokeLine;
 SGModSection *SGLyricsSourcesSection(BOOL namingSource);

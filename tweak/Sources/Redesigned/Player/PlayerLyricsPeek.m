@@ -98,7 +98,7 @@ NSString *SGRLyricsPeekLine(NSArray *lines, NSInteger positionMs) {
 
 - (void)showLine {
     NSString *track = SGKaraokePlayingTrack();
-    NSString *line = track ? SGRLyricsPeekLine(SGKaraokeLinesForTrack(track), SGKaraokePositionMs()) : nil;
+    NSString *line = track ? SGRLyricsPeekLine(SGKaraokeLinesForTrack(track), SGLyricsShiftedPositionMs(SGKaraokePositionMs(), track)) : nil;
     line = line ?: @"";
     if (![_lineLabel.text isEqualToString:line]) {
         _lineLabel.text = line;

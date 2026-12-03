@@ -5,10 +5,11 @@
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/Haptics/Haptics.h"
 #import "SpeedPitch.h"
+#import "SpeedPitchPresets.h"
 
 // A menu this soon after the more button's tap is the player's.
 static const NSTimeInterval kMenuAfterTap = 3;
-static const CGFloat kRowHeight = 56, kSliderBlockHeight = 72, kFollowHeight = 44, kPanelBottom = 12;
+static const CGFloat kRowHeight = 56, kSliderBlockHeight = 72, kFollowHeight = 44, kPanelBottom = 12, kPresetHeight = 48;
 static const CGFloat kSideMargin = 16, kGrid = 8;
 static const NSTimeInterval kOpenDuration = 0.45;
 
@@ -81,6 +82,8 @@ NSNotificationName const SGSpeedPitchChangedNotification = @"SGSpeedPitchChanged
     UISlider *_speed, *_pitch, *_reverb;
     UISwitch *_follow, *_keepSong, *_fadePause;
     UIView *_accessoryView;
+    // Normal, Slowed + reverb, Nightcore (SpeedPitchPresets.h), above the sliders.
+    NSArray<UIButton *> *_presets;
     float _shownSpeed, _shownPitch, _shownReverb;
     NSTimeInterval _speedSentAt;
     BOOL _speedPending;
@@ -229,6 +232,24 @@ static void placeTick(UISlider *slider) {
     _fadePause.onTintColor = SGGreen();
     _fadePause.accessibilityLabel = @"Fade on pause";
     [_fadePause addTarget:self action:@selector(fadePauseChanged) forControlEvents:UIControlEventValueChanged];
+    NSMutableArray<UIButton *> *presets = [NSMutableArray array];
+    for (SGSoundPreset preset = SGSoundPresetNormal; preset <= SGSoundPresetNightcore; preset++) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.tag = preset;
+        button.titleLabel.font = font(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryExtraLarge);
+        button.titleLabel.adjustsFontSizeToFitWidth = YES;
+        button.titleLabel.minimumScaleFactor = 0.75;
+        button.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
+        [button setTitle:SGSoundPresetName(preset) forState:UIControlStateNormal];
+        [button setTitleColor:primary() forState:UIControlStateNormal];
+        [button setTitleColor:[primary() colorWithAlphaComponent:0.4] forState:UIControlStateHighlighted];
+        button.layer.cornerCurve = kCACornerCurveContinuous;
+        button.accessibilityLabel = SGSoundPresetName(preset);
+        [button addTarget:self action:@selector(presetTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [presets addObject:button];
+        [_panel addSubview:button];
+    }
+    _presets = presets;
     for (UIView *view in @[_speedName, _speedValue, _speed, _followName, _follow, _keepSongName, _keepSong, _fadePauseName, _fadePause,
                            _pitchName, _pitchValue, _pitch, _reverbName, _reverbValue, _reverb]) [_panel addSubview:view];
 
@@ -238,7 +259,7 @@ static void placeTick(UISlider *slider) {
 
 // The sliders' part: speed, the switches, and pitch unless it follows speed.
 static CGFloat panelHeight(void) {
-    return kSliderBlockHeight * 2 + kFollowHeight * 3 + (SGPlayerPitchFollowsSpeed() ? 0 : kSliderBlockHeight) + kPanelBottom;
+    return kPresetHeight + kSliderBlockHeight * 2 + kFollowHeight * 3 + (SGPlayerPitchFollowsSpeed() ? 0 : kSliderBlockHeight) + kPanelBottom;
 }
 
 + (CGFloat)heightOpen:(BOOL)open {
@@ -282,8 +303,14 @@ static CGFloat panelHeight(void) {
 
     _row.hidden = self.panelOnly;
     // Pitch stays laid out under the switch when it folds away, so it fades where it was rather than moving.
-    _panel.frame = CGRectMake(0, self.panelOnly ? 0 : kRowHeight, width, kSliderBlockHeight * 3 + kFollowHeight * 3 + kPanelBottom);
-    CGFloat y = 0;
+    _panel.frame = CGRectMake(0, self.panelOnly ? 0 : kRowHeight, width, kPresetHeight + kSliderBlockHeight * 3 + kFollowHeight * 3 + kPanelBottom);
+    // The presets share the width, each as wide as the room allows, capsules of 34 points.
+    CGFloat gap = kGrid, presetWidth = floor((width - 2 * side - gap * (_presets.count - 1)) / MAX(1, _presets.count));
+    for (NSUInteger i = 0; i < _presets.count; i++) {
+        _presets[i].frame = CGRectMake(side + i * (presetWidth + gap), 6, presetWidth, 34);
+        _presets[i].layer.cornerRadius = 17;
+    }
+    CGFloat y = kPresetHeight;
     for (NSArray<UIView *> *line in @[@[_speedName, _speedValue, _speed], @[_followName, _follow], @[_keepSongName, _keepSong],
                                       @[_fadePauseName, _fadePause], @[_reverbName, _reverbValue, _reverb], @[_pitchName, _pitchValue, _pitch]]) {
         if (line.count == 2) {
@@ -384,6 +411,15 @@ static NSString *summaryText(float speed, BOOL speedShown, float pitch, BOOL fol
     _speed.accessibilityValue = !speedAllowed ? @"Unavailable" : followed ? [NSString stringWithFormat:@"%@, pitch %@", speedText(_shownSpeed), followed] : speedText(_shownSpeed);
     _pitch.accessibilityValue = _shownPitch == 0 ? @"Original pitch" : [NSString stringWithFormat:@"%.0f semitones %@", fabsf(_shownPitch), _shownPitch > 0 ? @"up" : @"down"];
     _reverb.accessibilityValue = reverbText(_shownReverb);
+    SGSoundPreset current = SGCurrentSoundPreset();
+    for (UIButton *button in _presets) {
+        BOOL chosen = button.tag == current;
+        button.backgroundColor = [UIColor colorWithWhite:1 alpha:chosen ? 0.24 : 0.08];
+        button.selected = chosen;
+        button.enabled = speedAllowed;
+        button.alpha = speedAllowed ? 1 : 0.4;
+        button.accessibilityTraits = UIAccessibilityTraitButton | (chosen ? UIAccessibilityTraitSelected : 0);
+    }
 
     NSString *summary = summaryText(_shownSpeed, YES, _shownPitch, follows, _shownReverb, SGDSPSwitch(SGKeyDSPReverb));
     _summary.text = sg_open ? nil : summary;
@@ -451,6 +487,15 @@ static NSString *summaryText(float speed, BOOL speedShown, float pitch, BOOL fol
     [self resize];
     UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
     SGLog(@"speed and pitch: pitch %@ speed at %.2fx", SGPlayerPitchFollowsSpeed() ? @"follows" : @"no longer follows", _shownSpeed);
+}
+
+- (void)presetTapped:(UIButton *)button {
+    if (!SGApplySoundPreset((SGSoundPreset)button.tag)) return;
+    SGPlayFeedback(SGFeedbackDetent);
+    _speedPending = NO;
+    [self refresh];
+    // Pitch folds away or comes back with the switch, so the panel takes its new height.
+    [self resize];
 }
 
 - (void)keepSongChanged {
