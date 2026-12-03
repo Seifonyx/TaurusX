@@ -358,6 +358,33 @@ static void report(SGHarnessChrome *chrome, NSString *moment) {
           listEnd, CGRectGetMinY(card));
 }
 
+// Each glass tab is named after Spotify's tab under it, labels drawn or not: what VoiceOver reads and the phone's
+// test runner taps by.
+static void collectTabButtons(UIView *root, NSMutableArray<UIView *> *out) {
+    if ([NSStringFromClass(root.class) isEqualToString:@"_UITabButton"]) [out addObject:root];
+    for (UIView *sub in root.subviews) collectTabButtons(sub, out);
+}
+
+static void checkNames(SGHarnessChrome *chrome) {
+    UITabBar *system = systemBarIn(chrome.tabs.bar);
+    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+    if (system) collectTabButtons(system, buttons);
+    NSMutableArray<NSString *> *seen = [NSMutableArray array];
+    for (UIView *button in buttons) [seen addObject:button.accessibilityLabel ?: @"(none)"];
+    NSArray<NSString *> *names = @[ @"Home", @"Search", @"Your Library" ];
+    NSUInteger right = 0, total = 0;
+    total++; if (system.items.count == names.count) right++;
+    NSLog(@"[harness] tab items %lu, buttons read as: %@", (unsigned long)system.items.count, [seen componentsJoinedByString:@" | "]);
+    for (NSUInteger i = 0; i < names.count; i++) {
+        total++;
+        BOOL item = i < system.items.count && [system.items[i].accessibilityLabel isEqualToString:names[i]];
+        BOOL button = [seen containsObject:names[i]];
+        NSLog(@"[harness] tab %@: item named %d, a button reads it %d", names[i], item, button);
+        if (item && button) right++;
+    }
+    NSLog(@"[harness] tabbar checks: %lu of %lu right -- %@", (unsigned long)right, (unsigned long)total, right == total ? @"PASS" : @"FAIL");
+}
+
 #pragma mark - the app
 
 // Before every %ctor, so the redesign's gate reads on.
@@ -412,6 +439,7 @@ static void after(double seconds, dispatch_block_t block) {
         UITableView *list = (UITableView *)chrome.tabs.childViewControllers.firstObject.view;
         [list scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:29 inSection:0] atScrollPosition:UITableViewScrollPositionBottom animated:NO];
         report(chrome, mode);
+        checkNames(chrome);
     });
 }
 

@@ -741,6 +741,10 @@ static void syncBar(UIView *stockBar) {
         missing |= !item.image || !item.selectedImage;
         NSString *title = hideLabels ? nil : labelIn(sources[i]).text;
         if (hideLabels ? item.title != nil : title.length && ![title isEqualToString:item.title]) item.title = title;
+        // Named even when its label is not drawn, so VoiceOver (and the phone test runner) can tell the tabs apart
+        // (3 December: the three glass tabs read as "(null)").
+        NSString *name = labelIn(sources[i]).text;
+        if (name.length && ![name isEqualToString:item.accessibilityLabel]) item.accessibilityLabel = name;
         if (!selected && isActive(sources[i])) selected = item;
     }
     if (selected && bar.selectedItem != selected) bar.selectedItem = selected;
