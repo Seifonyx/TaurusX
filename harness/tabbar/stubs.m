@@ -30,3 +30,15 @@ BOOL SGShowInterimBarCover(UIView *root, NSString *title) { return NO; }
 NSString *SGTrackArtworkCoverPath(NSDictionary<NSString *, id> *edit) { return nil; }
 NSDictionary<NSString *, id> *SGTrackEditFor(NSString *uri, NSString *albumURI) { return nil; }
 NSString *SGURIString(id uri) { return nil; }
+@class SPTPlayerState;
+NSString *const SGRNavbarID = @"id";
+NSString *SGRNavbarDefaultIcon(NSString *stockID) { return nil; }
+BOOL SGRNavbarEntryHasCustomIcon(NSDictionary *entry) { return NO; }
+void SGAddPlayerStateObserver(id observer) {}
+SPTPlayerState *SGPlayerState(void) { return nil; }
+id SGKaraokePlayer(void) { return nil; }
+CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
+NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
+NSNotificationName const SGLocalFileEditsDidChangeNotification = @"spotifyglass.localFiles.editsDidChange";
+BOOL SGIsMarkedCover(UIImage *image) { return NO; }
+UIImage *SGMarkedCover(UIImage *image) { return image; }
