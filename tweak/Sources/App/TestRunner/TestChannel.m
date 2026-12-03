@@ -191,7 +191,23 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
     format.dateFormat = @"yyyyMMdd-HHmmss";
     format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     format.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
-    NSString *target = [NSString stringWithFormat:@"results/%@-%@.txt", name, [format stringFromDate:NSDate.date]];
+    NSString *stamp = [format stringFromDate:NSDate.date];
+    NSString *target = [NSString stringWithFormat:@"results/%@-%@.txt", name, stamp];
+    // The run's pictures (its shot steps) go beside its results, each as results/<name>-<time>-shot-<n>.jpg.
+    NSString *shotPrefix = [path.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@"-shot-"];
+    for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path.stringByDeletingLastPathComponent error:nil]) {
+        if (![file hasPrefix:shotPrefix] || ![file.pathExtension isEqualToString:@"jpg"]) continue;
+        NSString *shotPath = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:file];
+        NSData *picture = [NSData dataWithContentsOfFile:shotPath];
+        if (!picture.length) continue;
+        NSString *shotTarget = [NSString stringWithFormat:@"results/%@-%@-%@", name, stamp, [file substringFromIndex:shotPrefix.length - 5]];
+        send(requestFor(shotTarget, @"PUT", token), @{@"message": [@"picture of " stringByAppendingString:name],
+                                                      @"content": [picture base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
+            BOOL sent = status == 201 || status == 200;
+            SGLog(@"test channel: %@ %@ (HTTP %ld)", file, sent ? @"uploaded" : @"not uploaded", (long)status);
+            if (sent) [NSFileManager.defaultManager removeItemAtPath:shotPath error:nil];
+        });
+    }
     send(requestFor(target, @"PUT", token), @{@"message": [@"results of " stringByAppendingString:name],
                                               @"content": [data base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
         BOOL sent = status == 201 || status == 200;

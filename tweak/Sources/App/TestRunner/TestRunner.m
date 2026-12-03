@@ -14,7 +14,8 @@
 //
 // Steps: wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
 // open (the player, as the pill's tap opens it); next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
-// run began that hold filter, the last n.
+// run began that hold filter, the last n; shot {label}: a picture of the screen, saved beside the results as
+// <id>-shot-<n>.jpg and sent with them (3 December: to see Vesper's own screens, and as proof of a fix).
 //
 // Touches are made as Diagnostics/Driver.m makes them (a UITouch with the IOHIDEvent UIKit's recognizers read, sent
 // through -[UIApplication sendEvent:]); that file is compiled only with SG_DRIVER, so the part needed is here.
@@ -376,6 +377,42 @@ static NSArray<NSString *> *logLines(NSString *filter, NSUInteger n) {
 }
 
 // One step; its result is the lines written for it.
+static NSString *sg_resultPath;
+static NSUInteger sg_shots;
+
+// The app's windows as the screen shows them, bottom to top, at the screen's scale (at most 2x), as a JPEG.
+static NSArray<NSString *> *shot(void) {
+    NSData *jpeg = onMain(^id {
+        UIWindowScene *scene = nil;
+        for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
+            if ([candidate isKindOfClass:UIWindowScene.class] && candidate.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)candidate;
+        NSArray<UIWindow *> *windows = [(scene.windows ?: @[]) sortedArrayUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) {
+            return [@(a.windowLevel) compare:@(b.windowLevel)];
+        }];
+        CGRect screen = scene.screen.bounds;
+        if (CGRectIsEmpty(screen)) return nil;
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = MIN(scene.screen.scale, 2);
+        format.opaque = YES;
+        UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:screen.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.blackColor setFill];
+            UIRectFill(screen);
+            for (UIWindow *window in windows) {
+                if (window.hidden || window.alpha < 0.01) continue;
+                [window drawViewHierarchyInRect:window.frame afterScreenUpdates:NO];
+            }
+        }];
+        return UIImageJPEGRepresentation(image, 0.72);
+    });
+    if (!jpeg.length) fail(@"no screen to take a picture of");
+    if (!sg_resultPath) fail(@"no run to keep the picture with");
+    sg_shots++;
+    NSString *file = [NSString stringWithFormat:@"%@-shot-%lu.jpg", sg_resultPath.lastPathComponent.stringByDeletingPathExtension, (unsigned long)sg_shots];
+    NSString *path = [sg_resultPath.stringByDeletingLastPathComponent stringByAppendingPathComponent:file];
+    if (![jpeg writeToFile:path atomically:YES]) fail(@"the picture could not be saved");
+    return @[[NSString stringWithFormat:@"  shot %lu: %@ (%lu KB)", (unsigned long)sg_shots, file, (unsigned long)(jpeg.length / 1024)]];
+}
+
 static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
     if ([what isEqualToString:@"wait"]) {
@@ -423,6 +460,7 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
         NSString *filter = [step[@"filter"] isKindOfClass:NSString.class] ? step[@"filter"] : nil;
         return logLines(filter, step[@"n"] ? [step[@"n"] unsignedIntegerValue] : 40);
     }
+    if ([what isEqualToString:@"shot"]) return shot();
     if ([what isEqualToString:@"dump"]) {
         NSString *tree = onMain(^id { return SGScreenTree(); });
         return [@[@"  --- screen ---"] arrayByAddingObjectsFromArray:[tree componentsSeparatedByString:@"\n"]];
@@ -682,6 +720,8 @@ static void endBanner(NSString *text, BOOL ok) {
 void SGTestRun(NSDictionary *run, NSString *resultPath) {
     NSArray *steps = [run[@"steps"] isKindOfClass:NSArray.class] ? run[@"steps"] : @[];
     [NSFileManager.defaultManager createFileAtPath:resultPath contents:nil attributes:nil];
+    sg_resultPath = resultPath;
+    sg_shots = 0;
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
