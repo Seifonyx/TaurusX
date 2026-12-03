@@ -25,6 +25,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
+#import "PlayerLyricsPeek.h"
 
 static const CGFloat kLyricsGlyphSize = 20;
 // Filled and at full strength while the lyrics are up, the way the Music app marks the control that is on.
@@ -127,6 +128,7 @@ static CGFloat moveTo(UIView *arranged, UIView *view, CGPoint point, UIView *hos
 
 void SGRPlayerLyricsChanged(void) {
     SGRPlayerMotionLyricsChanged();
+    SGRLyricsPeekRefresh();
     SGRPlayerVisualiserUpdate();
     SGRGlyphButton *glyph = sg_lyricsGlyph;
     if (!glyph) return;
@@ -240,7 +242,7 @@ static CGFloat bottomCardTopIn(UIView *player, UIView *stack) {
     CGFloat lowestAllowed = height;
     CGFloat stackBottom = CGRectGetMaxY([stack convertRect:stack.bounds toView:player]);
     for (UIView *sub in player.subviews) {
-        if (sub == stack || [sub isKindOfClass:SGRFooterReach.class] || sub.hidden || sub.alpha < 0.01) continue;
+        if (sub == stack || [sub isKindOfClass:SGRFooterReach.class] || [sub isKindOfClass:SGRLyricsPeek.class] || sub.hidden || sub.alpha < 0.01) continue;
         CGRect f = sub.frame;
         if (f.size.width < player.bounds.size.width * 0.7 || f.size.height < 24 || f.size.height > 140) continue;
         if (CGRectGetMinY(f) >= stackBottom - 24 && CGRectGetMaxY(f) >= height - 20) {
@@ -258,6 +260,8 @@ static void lowerRow(UIView *row) {
     CGFloat middle = [stack convertPoint:row.center toView:player].y;
     CGFloat height = player.bounds.size.height;
     CGFloat bottomLimit = bottomCardTopIn(player, stack);
+    // Vesper's Lyrics card takes the bottom edge unless Spotify's own card is there; the row stands clear of either.
+    bottomLimit = MIN(bottomLimit, SGRLyricsPeekPlace(player, bottomLimit >= height));
     CGFloat target = MIN(height - MAX(window.safeAreaInsets.bottom + kRowAboveSafeArea, kRowMinBottom),
                          bottomLimit - row.bounds.size.height / 2 - 8);
     CGFloat move = MAX(0, round(target - middle));

@@ -14,3 +14,6 @@ void SGRShowGlass(UIView *shape, BOOL shown);
 UIVisualEffect *SGRGraphiteGlassEffect(BOOL interactive);
 // Gives a pane of the system's glass that tint, once; anything else (a blur before iOS 26) is left as it is.
 void SGRMakeGraphite(UIVisualEffectView *pane);
+// Gives that tint to every pane of the system's glass under `root` at least `minWidth` wide (the tab bar's capsule, not
+// the lens over the chosen tab). Answers how many panes of glass it found that wide, tinted now or before.
+NSUInteger SGRMakeGraphiteWithin(UIView *root, CGFloat minWidth);

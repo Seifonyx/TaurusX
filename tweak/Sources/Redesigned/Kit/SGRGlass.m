@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "SGRGlass.h"
 #import "SGRTokens.h"
+#import <objc/message.h>
 
 typedef NS_ENUM(NSInteger, SGRGlassMode) {
     SGRGlassModeGlass,
@@ -128,12 +129,40 @@ UIVisualEffect *SGRGraphiteGlassEffect(BOOL interactive) {
     return effect;
 }
 
-static char kGraphiteKey;
+static BOOL isGraphite(UIColor *tint) {
+    CGFloat r1, g1, b1, a1, r2, g2, b2, a2;
+    if (!tint || ![tint getRed:&r1 green:&g1 blue:&b1 alpha:&a1]) return NO;
+    [[SGRGraphite() colorWithAlphaComponent:0.72] getRed:&r2 green:&g2 blue:&b2 alpha:&a2];
+    return fabs(r1 - r2) < 0.01 && fabs(g1 - g2) < 0.01 && fabs(b1 - b2) < 0.01 && fabs(a1 - a2) < 0.01;
+}
 
+// Looked at again on every call, not once: UIKit gives its own panes (the tab bar's) a new effect when it pleases.
+// The pane's own effect is copied, so whatever it was made with (interactive, its style) stays.
 void SGRMakeGraphite(UIVisualEffectView *pane) {
-    if (!pane || objc_getAssociatedObject(pane, &kGraphiteKey)) return;
     Class glass = NSClassFromString(@"UIGlassEffect");
-    if (!glass || ![pane.effect isKindOfClass:glass]) return;
-    objc_setAssociatedObject(pane, &kGraphiteKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    pane.effect = SGRGraphiteGlassEffect(NO);
+    if (!pane || !glass || ![pane.effect isKindOfClass:glass] || ![pane.effect respondsToSelector:@selector(setTintColor:)]) return;
+    if (isGraphite([(id)pane.effect tintColor])) return;
+    UIVisualEffect *effect = [pane.effect copy];
+    [(id)effect setTintColor:[SGRGraphite() colorWithAlphaComponent:0.72]];
+    pane.effect = effect;
+}
+
+NSUInteger SGRMakeGraphiteWithin(UIView *root, CGFloat minWidth) {
+    Class glass = NSClassFromString(@"UIGlassEffect");
+    if (!root || !glass) return 0;
+    NSUInteger found = 0;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+    while (queue.count) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if ([view isKindOfClass:UIVisualEffectView.class] && view.bounds.size.width >= minWidth) {
+            UIVisualEffectView *pane = (UIVisualEffectView *)view;
+            if ([pane.effect isKindOfClass:glass]) {
+                SGRMakeGraphite(pane);
+                found++;
+            }
+        }
+        [queue addObjectsFromArray:view.subviews];
+    }
+    return found;
 }

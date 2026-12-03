@@ -7,6 +7,7 @@
 #import "Redesigned/Home/Home.h"
 #import "Shared/Player/PlayerState.h"
 #import "SGRSpectrum.h"
+#import "Shared/Lyrics/Lyrics.h"
 
 double HarnessPosition = 0, HarnessDuration = 200;
 float HarnessLevel = -30;
@@ -69,3 +70,27 @@ uint64_t SGRSpectrumRead(float levels[SGRSpectrumBands]) {
     return ++sg_generation;
 }
 void SGRSpectrumSetReading(id owner, BOOL reading) {}
+
+// The tree walk and the plain surface test (Core/SGViewTree.m), as small as the files under test use them.
+void SGForEachView(UIView *view, void (^fn)(UIView *)) { each(view, fn); }
+BOOL SGIsBaseSurface(CGColorRef color) {
+    if (!color) return NO;
+    const CGFloat *c = CGColorGetComponents(color);
+    size_t n = CGColorGetNumberOfComponents(color);
+    if (n < 3 || CGColorGetAlpha(color) < 0.99) return NO;
+    return fabs(c[0] - c[1]) < 0.02 && fabs(c[1] - c[2]) < 0.02 && c[0] < 0.2;
+}
+
+NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
+
+// The player's lyrics, as the lyrics card reads them: a song with three timed lines, closed until toggled.
+BOOL HarnessLyricsOpen = NO;
+NSInteger HarnessPositionMs = 0;
+NSArray<SGKaraokeLine *> *HarnessLines;
+BOOL SGRPlayerLyricsAvailable(void) { return HarnessLines != nil; }
+BOOL SGRPlayerLyricsOpen(void) { return HarnessLyricsOpen; }
+void SGRPlayerToggleLyrics(void) { HarnessLyricsOpen = !HarnessLyricsOpen; }
+BOOL SGRPlayerIsTransitioning(void) { return NO; }
+NSString *SGKaraokePlayingTrack(void) { return HarnessLines ? @"harness" : nil; }
+NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return HarnessLines; }
+NSInteger SGKaraokePositionMs(void) { return HarnessPositionMs; }

@@ -8,7 +8,9 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
 ## 0.61.0.1
 ### New
-- Vesper's own look: graphite instead of glass on Home's shortcuts and top picks (no more colours taken from the covers), a deep navy at the top of Home, and the playing bar and the tab bar's round buttons in graphite.
+- Vesper's own look: graphite instead of glass on Home's shortcuts and top picks (no more colours taken from the covers), a deep navy at the top of Home, Search and Your Library, and the tab bar, the playing bar and the round buttons beside them in graphite.
+- The Home shortcut that's playing has a navy outline and its name in navy.
+- A navy Lyrics card at the bottom of the player shows the line being sung; tap it for the lyrics. Turn it off under Player > Lyrics card.
 - Page titles and Home's headings, and the Vesper title in Settings, in Vesper's own typeface, Schibsted Grotesk.
 - The player's progress line draws the part you've heard as bars, as loud as it played; the rest is a dotted line. Hold it to scrub as before. Turn it off under Player > Loudness progress line.
 ### Improved

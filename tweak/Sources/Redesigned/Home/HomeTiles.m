@@ -9,7 +9,7 @@ static const CGFloat kInset = 4, kCoverRadius = 6, kTileRadius = 10;
 // The original look, when the Home page switch is off.
 static const CGFloat kPlainInset = 5, kPlainCoverRadius = 4;
 
-static char kSurfaceKey, kImageKey;
+static char kSurfaceKey, kImageKey, kPlayingKey;
 
 static UIColor *untinted(void) {
     static UIColor *color;
@@ -94,17 +94,82 @@ static void inset(UIView *square) {
     }
 }
 
+// Spotify marks the shortcut that is playing by colouring its name (its green, or the accent the redesign puts in its
+// place); every other name is white or grey. A name with a colour of its own is that mark.
+static BOOL isMarkInk(UIColor *color) {
+    CGFloat h, s, b, a;
+    if (![color getHue:&h saturation:&s brightness:&b alpha:&a]) return NO;
+    return a > 0.5 && s > 0.35 && b > 0.35;
+}
+
+static UILabel *markedName(UIView *tile, UIView *square) {
+    for (UIView *sub in tile.subviews) {
+        if (sub == square) continue;
+        __block UILabel *found = nil;
+        SGForEachView(sub, ^(UIView *view) {
+            if (found || ![view isKindOfClass:UILabel.class]) return;
+            // The lighter navy is this file's own repaint of that mark, which Spotify takes back when the song moves on.
+            UIColor *color = ((UILabel *)view).textColor;
+            if (isMarkInk(color) || [color isEqual:SGRChosenInk()]) found = (UILabel *)view;
+        });
+        if (found) return found;
+    }
+    return nil;
+}
+
+BOOL SGRHomeTilePlaying(UIView *tile) {
+    return objc_getAssociatedObject(tile, &kPlayingKey) != nil;
+}
+
+// The playing shortcut, Vesper's way: a navy edge round the tile, and its name in the lighter navy.
+static void markPlaying(UIView *tile, UIView *surface, UIView *square) {
+    if (!SGRHomeGlassStyle()) return;
+    UILabel *name = markedName(tile, square);
+    BOOL playing = name != nil;
+    objc_setAssociatedObject(tile, &kPlayingKey, playing ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CALayer *layer = surface.layer;
+    CGFloat width = playing ? 1.5 : 1;
+    CGColorRef edge = playing ? SGRAccent().CGColor : [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.16 : 0.075].CGColor;
+    if (layer.borderWidth != width) layer.borderWidth = width;
+    if (!CGColorEqualToColor(layer.borderColor, edge)) layer.borderColor = edge;
+    UIColor *ink = SGRChosenInk();
+    if (name && ![name.textColor isEqual:ink]) name.textColor = ink;
+}
+
+// Tiles styled so far, to look at again when the song changes: Spotify moves its mark without laying the tile out.
+static NSHashTable<UIView *> *styledTiles(void) {
+    static NSHashTable *tiles;
+    if (!tiles) tiles = [NSHashTable weakObjectsHashTable];
+    return tiles;
+}
+
 static void refresh(UIView *tile) {
     SGRTileParts *parts = partsOf(tile);
     UIImageView *cover = parts.cover;
     UIView *square = parts.square;
     if (!cover || !square || square.bounds.size.width < 20 || tile.bounds.size.width <= square.bounds.size.width) return;
-    surfaceIn(tile, parts.fill);
+    UIView *surface = surfaceIn(tile, parts.fill);
     inset(square);
+    markPlaying(tile, surface, square);
+    [styledTiles() addObject:tile];
+}
+
+static void watchSongs(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil
+                                                          queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            // After Spotify has moved its mark to the new song's shortcut.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                for (UIView *tile in styledTiles().allObjects) if (tile.window) refresh(tile);
+            });
+        }];
+    });
 }
 
 void SGRHomeStyleTile(UIView *tile) {
     CFTimeInterval began = SGRHomeProbeBegin();
+    watchSongs();
     UIImageView *cover = partsOf(tile).cover;
     if (!cover) return;
     __weak UIView *weakTile = tile;

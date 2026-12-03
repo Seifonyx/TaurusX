@@ -35,6 +35,7 @@
 #import "Shared/Player/SGLastTrack.h"
 #import "Player.h"
 #import "PlayerTrace.h"
+#import "PlayerLyricsPeek.h"
 #import "Shaders/SGRShaders.h"
 #import "Shaders/SGRShaderLibrary.h"
 
@@ -539,6 +540,8 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                    SGRKeyLyricsLandscapeAutoHide),
                        SGSwitchRow(@"Loudness progress line", @"What you've heard drawn as bars, as loud as it played",
                                    SGRKeyPlayerTrace),
+                       SGSwitchRow(@"Lyrics card", @"A navy card at the bottom with the line being sung; tap it for the lyrics",
+                                   SGRKeyPlayerLyricsPeek),
                        SGOptionRow(@"Lyrics line under the cover", @"One line of the song as it plays", SGRKeyPlayerLyricLine),
                        SGOptionRow(@"Music app top bar", @"Grabber at the top, ⋯ beside the title", SGRKeyPlayerMusicTop),
                        SGOptionRow(@"Music app icons", @"Shuffle, repeat, devices and queue", SGRKeyPlayerMusicIcons),

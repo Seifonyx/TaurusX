@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRDuskField.h"
 #import "Library.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -300,11 +301,36 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
     return placed;
 }
 
+// The page's list of items: its largest collection view outside the header (the filter pills are one too), looked
+// for a few levels down and never inside another collection view, so a layout pass does not walk the rows.
+static void collectLists(UIView *view, UIView *header, NSUInteger depth, UICollectionView **best, CGFloat *area) {
+    for (UIView *sub in view.subviews) {
+        if (sub == header) continue;
+        if ([sub isKindOfClass:UICollectionView.class]) {
+            CGFloat size = sub.bounds.size.width * sub.bounds.size.height;
+            if (size > *area) {
+                *area = size;
+                *best = (UICollectionView *)sub;
+            }
+            continue;
+        }
+        if (depth > 0) collectLists(sub, header, depth - 1, best, area);
+    }
+}
+
+static UICollectionView *listIn(UIView *page, UIView *header) {
+    UICollectionView *best = nil;
+    CGFloat area = 0;
+    collectLists(page, header, 4, &best, &area);
+    return best;
+}
+
 static void layoutRoot(UIView *page) {
     UIView *header = childNamed(page, @"YourLibraryHeaderView");
     if (!header) return;
     [header layoutIfNeeded];
     SGRLibraryClearScrim(header);
+    SGRPaintDusk(listIn(page, header));
     UIView *chips = childNamed(header, @"YourLibraryHeaderContentFiltersView");
     if (SGRLibraryHideChipsOn()) vanish(chips);
 
@@ -327,6 +353,7 @@ static void layoutFolder(UIView *page) {
     if (!header) return;
     [header layoutIfNeeded];
     SGRLibraryClearScrim(header);
+    SGRPaintDusk(listIn(page, header));
     UIView *chips = childNamed(header, @"YourLibraryHeaderContentFiltersView");
     if (SGRLibraryHideChipsOn()) vanish(chips);
 

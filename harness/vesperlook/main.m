@@ -1,15 +1,34 @@
 // Vesper's look harness: the real Kit tokens and glass (SGRTokens.m, SGRGlass.m), Home's tiles (HomeTiles.m) and the
 // player's trace (PlayerTrace.m) on stand-ins of Spotify's views, checked for what shows on screen.
-// The log ends with "vesperlook checks: n of 6 right -- PASS".
+// The log ends with "vesperlook checks: n of 11 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Home/Home.h"
 #import "PlayerTrace.h"
+#import "PlayerLyricsPeek.h"
+#import "Redesigned/Kit/SGRDuskField.h"
+#import "Shared/Lyrics/Lyrics.h"
 
 extern double HarnessPosition, HarnessDuration;
 extern float HarnessLevel;
 extern BOOL HarnessPlaying;
+extern BOOL HarnessLyricsOpen;
+extern NSInteger HarnessPositionMs;
+extern NSArray<SGKaraokeLine *> *HarnessLines;
+
+static SGKaraokeLine *timedLine(NSString *text, NSInteger start, NSInteger end) {
+    SGKaraokeWord *word = [SGKaraokeWord new];
+    word.text = text;
+    word.start = start;
+    word.end = end;
+    SGKaraokeLine *line = [SGKaraokeLine new];
+    line.words = @[word];
+    line.start = start;
+    line.end = end;
+    line.timing = SGKaraokeTimingLine;
+    return line;
+}
 
 static NSUInteger sg_checks, sg_failures;
 
@@ -77,6 +96,9 @@ static SGRTraceView *traceIn(UIView *slider) {
     UIView *_tileRed, *_tileGreen;
     UISlider *_slider;
     SGRTraceView *_lone;
+    UIView *_tilePlaying;
+    UIView *_player;
+    UITabBar *_tabBar;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -116,6 +138,25 @@ static SGRTraceView *traceIn(UIView *slider) {
 
     _lone = [[SGRTraceView alloc] initWithFrame:CGRectMake(24, 600, 342, 26)];
     [page addSubview:_lone];
+
+    // Spotify's mark on the shortcut that plays: its name in green.
+    _tilePlaying = makeTile(CGRectMake(16, 250, width, 56), [UIColor colorWithRed:0.3 green:0.2 blue:0.6 alpha:1], @"Melancholies");
+    for (UIView *sub in _tilePlaying.subviews) {
+        if ([sub isKindOfClass:UILabel.class]) ((UILabel *)sub).textColor = [UIColor colorWithRed:0x1E / 255.0 green:0xD7 / 255.0 blue:0x60 / 255.0 alpha:1];
+    }
+    [page addSubview:_tilePlaying];
+
+    // A player's view the size of the screen, for the Lyrics card along its bottom.
+    _player = [[UIView alloc] initWithFrame:page.bounds];
+    [page addSubview:_player];
+
+    _tabBar = [[UITabBar alloc] initWithFrame:CGRectMake(0, page.bounds.size.height - 340, page.bounds.size.width, 83)];
+    _tabBar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    _tabBar.items = @[[[UITabBarItem alloc] initWithTitle:@"Home" image:[UIImage systemImageNamed:@"house"] tag:0],
+                      [[UITabBarItem alloc] initWithTitle:@"Search" image:[UIImage systemImageNamed:@"magnifyingglass"] tag:1],
+                      [[UITabBarItem alloc] initWithTitle:@"Library" image:[UIImage systemImageNamed:@"books.vertical"] tag:2]];
+    _tabBar.selectedItem = _tabBar.items.firstObject;
+    [page addSubview:_tabBar];
 
     [self performSelector:@selector(runChecks) withObject:nil afterDelay:0.6];
     return YES;
@@ -220,6 +261,96 @@ static SGRTraceView *traceIn(UIView *slider) {
     [trace setLevels:levels count:240];
 }
 
+- (void)checkPlayingTile {
+    SGRHomeStyleTile(_tilePlaying);
+    UIView *surface = surfaceOf(_tilePlaying), *plain = surfaceOf(_tileRed);
+    UILabel *name = nil;
+    for (UIView *sub in _tilePlaying.subviews) if ([sub isKindOfClass:UILabel.class]) name = (UILabel *)sub;
+    BOOL edge = surface && CGColorEqualToColor(surface.layer.borderColor, SGRAccent().CGColor) && surface.layer.borderWidth == 1.5;
+    BOOL plainEdge = plain && plain.layer.borderWidth == 1 && !CGColorEqualToColor(plain.layer.borderColor, SGRAccent().CGColor);
+    BOOL ink = [name.textColor isEqual:SGRChosenInk()];
+    // Styled again (the next layout), the tile stays marked though its name is now Vesper's navy, not Spotify's green.
+    SGRHomeStyleTile(_tilePlaying);
+    BOOL kept = SGRHomeTilePlaying(_tilePlaying) && surface.layer.borderWidth == 1.5;
+    check(@"playing tile", edge && plainEdge && ink && kept && !SGRHomeTilePlaying(_tileRed),
+          [NSString stringWithFormat:@"edge %.1fpt accent %d, other tile %.1fpt, name in lighter navy %d, kept on the next pass %d",
+           surface.layer.borderWidth, edge, plain.layer.borderWidth, ink, kept]);
+}
+
+- (void)checkDusk {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 390, 700) collectionViewLayout:layout];
+    list.backgroundColor = UIColor.blackColor;
+    [self.window.rootViewController.view insertSubview:list atIndex:0];
+    SGRPaintDusk(list);
+    SGRPaintDusk(list);
+    CAGradientLayer *dusk = SGRDuskLayerOf(list);
+    NSUInteger count = 0;
+    for (CALayer *layer in list.layer.sublayers) if (layer == dusk) count++;
+    UIColor *top = dusk.colors.count ? [UIColor colorWithCGColor:(__bridge CGColorRef)dusk.colors.firstObject] : nil;
+    BOOL right = dusk && count == 1 && list.layer.sublayers.firstObject == dusk && CGRectGetMinY(dusk.frame) < 0 && CGRectGetMaxY(dusk.frame) > 300
+        && sameColor(top, SGRDusk()) && dusk.zPosition < 0;
+    check(@"dusk on a list", right, [NSString stringWithFormat:@"layer %@ (%lu in the list, first %d), frame %@, top %@",
+                                     dusk ? @"painted" : @"MISSING", (unsigned long)count, list.layer.sublayers.firstObject == dusk,
+                                     NSStringFromCGRect(dusk.frame), top]);
+    [list removeFromSuperview];
+}
+
+- (void)checkLyricsLine {
+    HarnessLines = @[timedLine(@"Keep it up, Sharkboy", 1000, 4000), timedLine(@"Second line", 4200, 7000), timedLine(@"Last line", 20000, 23000)];
+    NSString *note = @"\u266A";
+    NSString *before = SGRLyricsPeekLine(HarnessLines, 500), *first = SGRLyricsPeekLine(HarnessLines, 2000),
+             *second = SGRLyricsPeekLine(HarnessLines, 5000), *gap = SGRLyricsPeekLine(HarnessLines, 12000),
+             *none = SGRLyricsPeekLine(nil, 2000);
+    BOOL right = [before isEqualToString:note] && [first isEqualToString:@"Keep it up, Sharkboy"] && [second isEqualToString:@"Second line"]
+        && [gap isEqualToString:note] && none == nil;
+    check(@"lyrics card line", right, [NSString stringWithFormat:@"before %@, at 2 s \"%@\", at 5 s \"%@\", in the gap %@, no lyrics %@",
+                                       before, first, second, gap, none]);
+}
+
+- (void)checkLyricsCard {
+    HarnessLyricsOpen = NO;
+    HarnessPositionMs = 2000;
+    CGFloat height = _player.bounds.size.height;
+    CGFloat top = SGRLyricsPeekPlace(_player, YES);
+    SGRLyricsPeek *peek = SGRLyricsPeekIn(_player);
+    [peek layoutIfNeeded];
+    BOOL shown = peek && peek.superview == _player && peek.alpha == 1 && fabs(top - (height - 50)) < 0.5
+        && fabs(CGRectGetMaxY(peek.frame) - (height + 14)) < 0.5 && CGRectGetMaxY(peek.titleLabel.frame) <= 50;
+    [peek sendActionsForControlEvents:UIControlEventTouchUpInside];
+    BOOL opened = HarnessLyricsOpen;
+    SGRLyricsPeekRefresh();
+    BOOL hiddenOpen = peek.alpha == 0 && !peek.userInteractionEnabled;
+    HarnessLyricsOpen = NO;
+    CGFloat crowded = SGRLyricsPeekPlace(_player, NO);
+    BOOL hiddenCard = peek.alpha == 0 && crowded == height;
+    SGRLyricsPeekPlace(_player, YES);
+    check(@"lyrics card", shown && opened && hiddenOpen && hiddenCard && peek.alpha == 1,
+          [NSString stringWithFormat:@"top %.0f of %.0f, frame %@, \"%@\" / \"%@\"; tap opens %d; hidden with lyrics up %d, beside Spotify's card %d",
+           top, height, NSStringFromCGRect(peek.frame), peek.titleLabel.text, peek.lineLabel.text, opened, hiddenOpen, hiddenCard]);
+}
+
+- (void)checkTabBarGlass {
+    [_tabBar layoutIfNeeded];
+    NSUInteger capsules = SGRMakeGraphiteWithin(_tabBar, _tabBar.bounds.size.width * 0.5);
+    NSMutableArray<NSString *> *panes = [NSMutableArray array];
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:_tabBar];
+    while (queue.count) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        if ([view isKindOfClass:UIVisualEffectView.class]) {
+            UIVisualEffect *effect = ((UIVisualEffectView *)view).effect;
+            UIColor *tint = [effect respondsToSelector:@selector(tintColor)] ? [(id)effect tintColor] : nil;
+            [panes addObject:[NSString stringWithFormat:@"%@ %.0fpt %@ tint %@", view.class, view.bounds.size.width, effect.class, tint]];
+        }
+        [queue addObjectsFromArray:view.subviews];
+    }
+    // iOS may draw the capsule some other way than a pane of glass; then there is nothing to tint, and this says so.
+    BOOL right = capsules >= 1 || !NSClassFromString(@"UIGlassEffect") || panes.count == 0;
+    check(@"tab bar capsule", right, [NSString stringWithFormat:@"%lu wide pane(s) made graphite; panes: %@", (unsigned long)capsules,
+                                       panes.count ? [panes componentsJoinedByString:@"; "] : @"none"]);
+}
+
 - (void)runChecks {
     [self checkFace];
     [self checkTiles];
@@ -227,6 +358,11 @@ static SGRTraceView *traceIn(UIView *slider) {
     [self checkRecorder];
     [self checkTraceView];
     [self checkSlider];
+    [self checkPlayingTile];
+    [self checkDusk];
+    [self checkLyricsLine];
+    [self checkLyricsCard];
+    [self checkTabBarGlass];
     NSLog(@"[harness] keep the screenshot");
     NSLog(@"[harness] vesperlook checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,
           sg_failures ? @"FAIL" : @"PASS");

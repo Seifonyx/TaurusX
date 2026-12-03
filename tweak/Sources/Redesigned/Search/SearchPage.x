@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRDuskField.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Search.h"
 
@@ -168,6 +169,7 @@ static void layoutHeader(UIStackView *row) {
     if (!view || !findParts(view)) return;
     layoutHeader(sg_row);
     SGRSearchCloseGap(sg_list);
+    SGRPaintDusk(sg_list);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {

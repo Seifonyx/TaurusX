@@ -509,6 +509,14 @@ static void collectTabButtons(UIView *root, NSMutableDictionary<NSValue *, NSMut
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    // Vesper's graphite on the capsule UIKit draws behind the tabs: its own pane of glass, the widest under the bar.
+    // The lens over the chosen tab is narrower and keeps its look.
+    NSUInteger capsules = SGRMakeGraphiteWithin(self, self.bounds.size.width * 0.5);
+    static BOOL logged;
+    if (!logged && self.window && self.bounds.size.width > 0) {
+        logged = YES;
+        SGLog(@"tab bar: %lu pane(s) of glass made graphite", (unsigned long)capsules);
+    }
     NSArray<UITabBarItem *> *items = self.items;
     if (!items.count) return;
     NSMutableDictionary<NSValue *, NSMutableArray<UIView *> *> *rows = [NSMutableDictionary dictionary];

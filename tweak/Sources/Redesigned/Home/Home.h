@@ -24,6 +24,8 @@ BOOL SGRHomeSectionCollapsed(UIView *cell);
 void SGRHomeStyleTile(UIView *tile);
 // A Home tile's surface: Vesper's graphite, or the original lifted black with the Home page switch off.
 UIColor *SGRHomeTileColor(void);
+// Whether the tile was last seen as the one playing (Spotify's coloured name), and so has Vesper's navy edge.
+BOOL SGRHomeTilePlaying(UIView *tile);
 
 // FLEX builds only (HomePerf.x): a hook takes the time as it starts and hands it back as it ends; outside
 // a FLEX build Begin returns 0 and End does nothing.
