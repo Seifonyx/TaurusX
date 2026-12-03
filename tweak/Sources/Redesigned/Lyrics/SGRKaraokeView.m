@@ -12,6 +12,7 @@
 #import "SGRKaraokeView.h"
 #import "LyricsText.h"
 #import "LyricsLook.h"
+#import "LyricsFill.h"
 #import "SGRLyricsShaderEffect.h"
 #import "MeaningSheet.h"
 #import "SGRSingControl.h"
@@ -27,6 +28,8 @@ static const CGFloat kCompactMargin = 24, kCompactGap = 6;   // the preview unde
 static const CGFloat kDimAlpha = 0.3;
 // The animation chosen on the Lyrics page (SGRLyricsAnimation), read for every view when the look changes.
 static CGFloat sgFillEdge = 22, sgLift = 2.5, sgDimScale = 0.97, sgMove = 0.7, sgDamping = 0.86, sgStagger = 0.04;
+// Word fill: each word lit whole as it starts, rather than swept (LyricsFill.h).
+static BOOL sgWholeWords;
 static NSTimeInterval sgWholeFade = 0.35;
 static BOOL sgLetters, sgBounce;
 static CGFloat sgLetterLift = 5, sgGlow = 8, sgSpread = 0.5, sgWaveGain = 1, sgGlowGain = 1;
@@ -745,7 +748,18 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
 
 - (void)showTime:(double)ms effectsRunning:(BOOL)running viewport:(CGRect)viewport inView:(UIView *)view {
     // A whole run is only ever shown while its line is sung, so it is lit throughout.
-    CGFloat cursor = _whole ? CGFLOAT_MAX : [self cursorAt:ms];
+    CGFloat cursor;
+    if (_whole) cursor = CGFLOAT_MAX;
+    else if (sgWholeWords && _words.count) {
+        NSUInteger count = _words.count;
+        double starts[count];
+        CGFloat edges[count];
+        for (NSUInteger i = 0; i < count; i++) {
+            starts[i] = _words[i].word.start;
+            edges[i] = _words[i].offset + _words[i].bounds.size.width + sgFillEdge / 2;
+        }
+        cursor = SGRLyricsWholeWordCursor(starts, edges, count, ms, -sgFillEdge / 2);
+    } else cursor = [self cursorAt:ms];
     for (SGRKaraokeWordView *word in _words) {
         [word fillTo:cursor];
         [word floatAt:ms];
@@ -1350,7 +1364,8 @@ typedef struct {
     sgFillEdge = motion.feather;
     sgDimScale = motion.dimScale;
     sgFloatMinMs = motion.riseMs;
-    sgMove = motion.move;
+    sgMove = SGRLyricsScrolledDuration(motion.move);
+    sgWholeWords = SGRLyricsWholeWords();
     sgDamping = motion.damping;
     sgStagger = motion.stagger;
     sgWholeFade = motion.fade;

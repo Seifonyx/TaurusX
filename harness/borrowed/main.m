@@ -4,7 +4,9 @@
 //   - a song's lyrics timing (Shared/Lyrics/LyricsShift.m, Redesigned/Player/PlayerLyricsShift.m): kept per song, on
 //     quarter seconds within five, moving the line the Lyrics card shows; the ⋯'s panel's Earlier, Later and reset;
 //   - the sung line in the playing bar (Redesigned/NowPlayingBar/BarLyricLine.m): over the artist's name, in its
-//     place and font, the artist back between lines.
+//     place and font, the artist back between lines;
+//   - Last.fm (Shared/LastFM/LastFMCore.m): which songs count and when, the call's signature against a known MD5,
+//     track.scrobble's parameters, and the scrobbler following a player (start, count once, again, paused load).
 // The log ends with "borrowed checks: n of n right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
@@ -14,6 +16,8 @@
 #import "PlayerLyricsShift.h"
 #import "PlayerLyricsPeek.h"
 #import "BarLyricLine.h"
+#import "LyricsFill.h"
+#import "Shared/LastFM/LastFM.h"
 
 extern double HarnessSpeed, HarnessReverb;
 extern float HarnessPitch;
@@ -243,11 +247,92 @@ static CGFloat alphaOf(UIColor *color) {
     SGRBarLyricLineShow(_card, _artist, @"We keep on driving", NO);
 }
 
+#pragma mark word fill and line scroll
+
+- (void)checkFill {
+    double starts[] = {0, 500, 1000};
+    CGFloat edges[] = {50, 120, 200};
+    CGFloat early = SGRLyricsWholeWordCursor(starts, edges, 3, -5, -11), middle = SGRLyricsWholeWordCursor(starts, edges, 3, 600, -11),
+            onStart = SGRLyricsWholeWordCursor(starts, edges, 3, 1000, -11), after = SGRLyricsWholeWordCursor(starts, edges, 3, 5000, -11);
+    check(@"whole words light at their start", early == -11 && middle == 120 && onStart == 200 && after == 200,
+          [NSString stringWithFormat:@"before %.0f, at 0.6 s %.0f, at 1 s %.0f, after %.0f", early, middle, onStart, after]);
+
+    __block NSUInteger told = 0;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGRLyricsLookDidChangeNotification object:nil queue:nil
+                                                              usingBlock:^(NSNotification *note) { told++; }];
+    CGFloat normal = SGRLyricsScrollSpeed();
+    SGRSetLyricsScrollSpeed(4, nil);
+    CGFloat fastest = SGRLyricsScrollSpeed();
+    NSTimeInterval slide = SGRLyricsScrolledDuration(0.7);
+    SGRSetLyricsScrollSpeed(1, nil);
+    SGRSetLyricsWholeWords(YES, nil);
+    BOOL whole = SGRLyricsWholeWords();
+    SGRSetLyricsWholeWords(NO, nil);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    check(@"word fill and line scroll settings", normal == 1 && fastest == 2 && fabs(slide - 0.35) < 0.001 && whole && !SGRLyricsWholeWords() && told == 4,
+          [NSString stringWithFormat:@"normal %.2g, 4x kept as %.2g, 0.7 s slides in %.2f s, whole words %d, %lu changes told",
+           normal, fastest, slide, whole, (unsigned long)told]);
+}
+
+#pragma mark Last.fm
+
+- (void)checkLastFM {
+    check(@"which songs count", SGLastFMNeeded(25) == 0 && SGLastFMNeeded(200) == 100 && SGLastFMNeeded(900) == 240 &&
+              !SGLastFMCounts(200, 99) && SGLastFMCounts(200, 100) && !SGLastFMCounts(20, 20) &&
+              SGLastFMTakesURI(@"spotify:track:4uLU6hMCjMI75M1A2tKUQC") && SGLastFMTakesURI(@"spotify:local:a:b:c:200") &&
+              !SGLastFMTakesURI(@"spotify:episode:1") && !SGLastFMTakesURI(@"spotify:ad:1"),
+          [NSString stringWithFormat:@"25 s needs %.0f, 200 s needs %.0f, 15 min needs %.0f", SGLastFMNeeded(25), SGLastFMNeeded(200), SGLastFMNeeded(900)]);
+
+    NSString *signature = SGLastFMSignature(@{@"method": @"auth.getSession", @"token": @"xyz", @"api_key": @"abc", @"format": @"json"}, @"s3cr3t");
+    check(@"the call's signature", [signature isEqualToString:@"cce6b27f6873488e67a53d2096c9a776"], signature);
+
+    SGLastFMPlay *first = [SGLastFMPlay new];
+    first.uri = @"spotify:track:1"; first.track = @"Song"; first.artist = @"Band"; first.album = @"Record";
+    first.duration = 201.4; first.startedAt = 1700000000.7;
+    SGLastFMPlay *second = [SGLastFMPlay playWithDictionary:@{@"uri": @"spotify:track:2", @"track": @"Other", @"artist": @"Singer",
+                                                              @"duration": @180, @"startedAt": @1700000300}];
+    SGLastFMPlay *kept = [SGLastFMPlay playWithDictionary:first.dictionary];
+    NSDictionary *parameters = SGLastFMScrobbleParameters(@[kept, second]);
+    BOOL rightParameters = [parameters[@"method"] isEqualToString:@"track.scrobble"] && [parameters[@"artist[0]"] isEqualToString:@"Band"] &&
+                           [parameters[@"track[1]"] isEqualToString:@"Other"] && [parameters[@"timestamp[0]"] isEqualToString:@"1700000000"] &&
+                           [parameters[@"album[0]"] isEqualToString:@"Record"] && !parameters[@"album[1]"] &&
+                           [parameters[@"duration[0]"] isEqualToString:@"201"] && parameters.count == 10;
+    NSMutableArray *many = [NSMutableArray array];
+    for (int i = 0; i < 60; i++) [many addObject:second];
+    BOOL capped = SGLastFMScrobbleParameters(many)[@"artist[49]"] && !SGLastFMScrobbleParameters(many)[@"artist[50]"];
+    check(@"track.scrobble's parameters", rightParameters && capped,
+          [NSString stringWithFormat:@"%lu parameters, 60 plays sent as 50: %d", (unsigned long)parameters.count, capped]);
+
+    SGLastFMScrobbler *scrobbler = [SGLastFMScrobbler new];
+    NSMutableArray<NSString *> *told = [NSMutableArray array];
+    scrobbler.started = ^(SGLastFMPlay *play) { [told addObject:[@"start " stringByAppendingString:play.track]]; };
+    scrobbler.counted = ^(SGLastFMPlay *play) { [told addObject:[@"count " stringByAppendingString:play.track]]; };
+    NSTimeInterval now = 1000;
+    double position = 0;
+    // Song A, 200 s long, played through in readings 5 s apart; then once more from its start.
+    for (int i = 0; i <= 40; i++, now += 5, position += 5)
+        [scrobbler noteURI:@"spotify:track:a" track:@"A" artist:@"Band" album:nil duration:200 position:position playing:YES now:now];
+    NSUInteger afterFirst = told.count;
+    [scrobbler noteURI:@"spotify:track:a" track:@"A" artist:@"Band" album:nil duration:200 position:0 playing:YES now:now];
+    // Song B loaded paused, then played; a seek far ahead is not listening.
+    [scrobbler noteURI:@"spotify:track:b" track:@"B" artist:@"Band" album:nil duration:300 position:0 playing:NO now:now += 5];
+    [scrobbler noteURI:@"spotify:track:b" track:@"B" artist:@"Band" album:nil duration:300 position:0 playing:YES now:now += 5];
+    [scrobbler noteURI:@"spotify:track:b" track:@"B" artist:@"Band" album:nil duration:300 position:200 playing:YES now:now += 5];
+    double heardB = scrobbler.played;
+    // An episode is never sent.
+    [scrobbler noteURI:@"spotify:episode:c" track:@"Talk" artist:@"Show" album:nil duration:3000 position:0 playing:YES now:now += 5];
+    NSArray *expected = @[@"start A", @"count A", @"start A", @"start B"];
+    check(@"the scrobbler follows the player", [told isEqualToArray:expected] && afterFirst == 2 && heardB <= 5,
+          [NSString stringWithFormat:@"%@; B heard %.0f s after the seek", [told componentsJoinedByString:@", "], heardB]);
+}
+
 - (void)runChecks {
     [self checkPresets];
     [self checkShiftStore];
     [self checkShiftPanel];
     [self checkBarLine];
+    [self checkFill];
+    [self checkLastFM];
     NSLog(@"[harness] keep the screenshot");
     NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,
           sg_failures ? @"FAIL" : @"PASS");

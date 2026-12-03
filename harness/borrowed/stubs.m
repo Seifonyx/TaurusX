@@ -50,6 +50,8 @@ NSString *SGKaraokePlayingTrack(void) { return HarnessLines ? @"harness" : nil; 
 NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return HarnessLines; }
 NSInteger SGKaraokePositionMs(void) { return HarnessPositionMs; }
 
+NSNotificationName const SGRLyricsLookDidChangeNotification = @"harness.lyricsLook";
+
 // Spotify's context menu, so SpeedPitchMenu.x's hook has its class to go into.
 @interface _TtC24ContextMenu_InternalImpl25ContextMenuViewController : UIViewController
 @end

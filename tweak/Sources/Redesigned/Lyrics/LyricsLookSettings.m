@@ -7,6 +7,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "LyricsLook.h"
+#import "LyricsFill.h"
 #import "Shared/Fonts/Fonts.h"
 #import "SGRKaraokeView.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -184,14 +185,21 @@ static void presentStyleSheet(UIViewController *owner) {
         options.speed = value;
         SGRSetLyricsShaderOptions(options, sheetPage);
     }, ^NSString *(double value) { return [NSString stringWithFormat:@"%.2g×", value]; });
-    rows = [rows arrayByAddingObjectsFromArray:@[font, import, animation, shader, intensity, speed]];
+    NSArray<NSString *> *fills = @[@"Sweep", @"Whole words"];
+    SGModRow *fill = SGMenuRow(@"Word fill", fills, ^NSString *{ return fills[SGRLyricsWholeWords() ? 1 : 0]; }, ^(NSInteger index) {
+        SGRSetLyricsWholeWords(index == 1, sheetPage);
+    });
+    SGModRow *scroll = SGSliderRow(@"Line scroll", nil, 0.5, 2, 0.25, ^double { return SGRLyricsScrollSpeed(); }, ^(double value) {
+        SGRSetLyricsScrollSpeed(value, sheetPage);
+    }, ^NSString *(double value) { return value == 1 ? @"Normal" : [NSString stringWithFormat:@"%.2g×", value]; });
+    rows = [rows arrayByAddingObjectsFromArray:@[font, import, animation, fill, scroll, shader, intensity, speed]];
     SGModRow *shareProfile = SGActionRow(@"Share effect profile", @"The lyrics effect, intensity and speed as a JSON file", ^{ [(SGRLyricsStyleSheet *)sheetPage shareEffectProfile]; });
     SGModRow *importProfile = SGActionRow(@"Import effect profile", @"A lyrics-effect JSON file from Files", ^{ [(SGRLyricsStyleSheet *)sheetPage importEffectProfile]; });
     SGModRow *reset = SGActionRow(@"Reset to default", @"Apple Music's look, the system font and its animation", ^{
         SGRResetLyricsLook(nil);   // the sheet and the page both read the look again
     });
     NSString *footer = @"Blur is how much the lines away from the one sung soften. Glow and Wave are how strongly a held "
-                       @"word glows and its letters rise. 100% is Apple Music's. Font and Animation are for the lyrics only. Wave, Glow, Bounce and Ripple move each letter as it is sung (Glow and Wave above set how much); Float lifts the whole word. Lyrics shader fills sung words with moving light: Neon color ribbons, Inferno flowing flames, Hologram prism scanlines, Chrome liquid reflections, and Blueprint a drafting grid. Classic keeps the original text. Effects stop while paused or out of view; Reduce Motion keeps their static colors. Intensity and speed affect these layers only.";
+                       @"word glows and its letters rise. 100% is Apple Music's. Font and Animation are for the lyrics only. Word fill lights each word all at once instead of sweeping through it; Line scroll is how fast the lines slide on. Wave, Glow, Bounce and Ripple move each letter as it is sung (Glow and Wave above set how much); Float lifts the whole word. Lyrics shader fills sung words with moving light: Neon color ribbons, Inferno flowing flames, Hologram prism scanlines, Chrome liquid reflections, and Blueprint a drafting grid. Classic keeps the original text. Effects stop while paused or out of view; Reduce Motion keeps their static colors. Intensity and speed affect these layers only.";
     SGRLyricsStyleSheet *page = [[SGRLyricsStyleSheet alloc] initWithTitle:@"Lyrics Style" intro:nil
                                                                  sections:@[SGNotedSection(nil, rows, footer), SGSection(@"Effect profiles", @[shareProfile, importProfile]),
                                                                            SGSection(nil, @[reset])] footer:nil];

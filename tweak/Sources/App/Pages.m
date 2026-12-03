@@ -20,6 +20,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/LiveActivity/LiveActivity.h"
+#import "Shared/LastFM/LastFM.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
 #import "Redesigned/Home/Home.h"
@@ -166,6 +167,8 @@ UIViewController *SGPlayerSettingsPage(void) {
         [browsing addObject:SGWithSymbol(SGSwitchRow(@"Upcoming concerts", @"Show an artist's tour dates under their name", SGKeyConcerts), @"ticket")];
     }
     [sections addObject:SGNotedSection(@"Browsing", browsing, @"Applies after you restart Spotify.")];
+    [sections addObject:SGNotedSection(@"Last.fm", SGLastFMRows(),
+        @"Uses your own Last.fm API account; the key, the secret and the sign-in stay in this iPhone's Keychain.")];
     [sections addObject:SGNotedSection(@"Lossless", @[
         SGOptionRow(@"Lossless files", @"Play matching FLAC or ALAC files instead of Spotify's stream", SGKeyLossless),
     ], @"Put matching files in Files › Spotify › Lossless. Applies after you restart Spotify.")];
