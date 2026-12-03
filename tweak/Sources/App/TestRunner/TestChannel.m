@@ -184,6 +184,28 @@ static NSDictionary *leftoverRun(void) {
     return pending;
 }
 
+// Pictures sent one at a time, from index on, then then(). One refused as a clash (409/422, the branch moved) is tried
+// once more; one sent is deleted here, one not sent stays and is sent with the run's results next time.
+static void sendInTurn(NSArray<NSDictionary *> *uploads, NSUInteger index, BOOL again, NSString *token, NSString *name, void (^then)(void)) {
+    if (index >= uploads.count) { then(); return; }
+    NSDictionary *upload = uploads[index];
+    NSData *picture = [NSData dataWithContentsOfFile:upload[@"path"]];
+    if (!picture.length) { sendInTurn(uploads, index + 1, NO, token, name, then); return; }
+    send(requestFor(upload[@"target"], @"PUT", token), @{@"message": [@"picture of " stringByAppendingString:name],
+                                                         @"content": [picture base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
+        BOOL sent = status == 201 || status == 200;
+        if (!sent && !again && (status == 409 || status == 422)) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                sendInTurn(uploads, index, YES, token, name, then);
+            });
+            return;
+        }
+        SGLog(@"test channel: %@ %@ (HTTP %ld)", upload[@"file"], sent ? @"uploaded" : @"not uploaded", (long)status);
+        if (sent) [NSFileManager.defaultManager removeItemAtPath:upload[@"path"] error:nil];
+        sendInTurn(uploads, index + 1, NO, token, name, then);
+    });
+}
+
 // Sent: the run is no longer remembered. Not sent: it stays, to be sent again.
 static void uploadResults(NSString *token, NSString *name, NSString *path) {
     NSData *data = [NSData dataWithContentsOfFile:path] ?: [@"== no results file\n" dataUsingEncoding:NSUTF8StringEncoding];
@@ -193,28 +215,28 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
     format.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
     NSString *stamp = [format stringFromDate:NSDate.date];
     NSString *target = [NSString stringWithFormat:@"results/%@-%@.txt", name, stamp];
-    // The run's pictures (its shot steps) go beside its results, each as results/<name>-<time>-shot-<n>.jpg.
+    // The run's pictures (its shot steps) go beside its results, each as results/<name>-<time>-shot-<n>.jpg, one after
+    // another and the results last: each upload is a commit on the same branch, and on 3 December ten sent at once
+    // clashed (GitHub refuses a commit whose branch moved under it) and only 3 of the 10 arrived.
     NSString *shotPrefix = [path.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@"-shot-"];
-    for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:path.stringByDeletingLastPathComponent error:nil]) {
+    NSMutableArray<NSDictionary *> *uploads = [NSMutableArray array];
+    NSArray<NSString *> *files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:path.stringByDeletingLastPathComponent error:nil]
+        sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    for (NSString *file in files) {
         if (![file hasPrefix:shotPrefix] || ![file.pathExtension isEqualToString:@"jpg"]) continue;
         NSString *shotPath = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:file];
-        NSData *picture = [NSData dataWithContentsOfFile:shotPath];
-        if (!picture.length) continue;
         NSString *shotTarget = [NSString stringWithFormat:@"results/%@-%@-%@", name, stamp, [file substringFromIndex:shotPrefix.length - 5]];
-        send(requestFor(shotTarget, @"PUT", token), @{@"message": [@"picture of " stringByAppendingString:name],
-                                                      @"content": [picture base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
-            BOOL sent = status == 201 || status == 200;
-            SGLog(@"test channel: %@ %@ (HTTP %ld)", file, sent ? @"uploaded" : @"not uploaded", (long)status);
-            if (sent) [NSFileManager.defaultManager removeItemAtPath:shotPath error:nil];
-        });
+        [uploads addObject:@{@"file": file, @"path": shotPath, @"target": shotTarget}];
     }
-    send(requestFor(target, @"PUT", token), @{@"message": [@"results of " stringByAppendingString:name],
-                                              @"content": [data base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
-        BOOL sent = status == 201 || status == 200;
-        SGLog(@"test channel: results of %@ %@ (HTTP %ld)", name, sent ? @"uploaded" : @"not uploaded, to be sent again", (long)status);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (sent && [pendingRun()[@"file"] isEqualToString:path.lastPathComponent]) setPending(nil);
-            sg_busy = NO;
+    sendInTurn(uploads, 0, NO, token, name, ^{
+        send(requestFor(target, @"PUT", token), @{@"message": [@"results of " stringByAppendingString:name],
+                                                  @"content": [data base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
+            BOOL sent = status == 201 || status == 200;
+            SGLog(@"test channel: results of %@ %@ (HTTP %ld)", name, sent ? @"uploaded" : @"not uploaded, to be sent again", (long)status);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (sent && [pendingRun()[@"file"] isEqualToString:path.lastPathComponent]) setPending(nil);
+                sg_busy = NO;
+            });
         });
     });
 }

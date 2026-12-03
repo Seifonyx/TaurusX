@@ -6,7 +6,9 @@
 //     (not before, not after), the note once
 //   3 a new run is looked for only after that, taken, remembered while it runs, its results sent, then forgotten
 //   4 the newest results of a build that remembered nothing are sent once, noted as such
-// The log ends with "testchannel checks: n of 4 right -- PASS".
+//   5 a run's pictures all arrive, one at a time and before its results, none refused as a clash (GitHub is played
+//     refusing an upload sent while another is still being made, as it does)
+// The log ends with "testchannel checks: n of 5 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
@@ -21,6 +23,7 @@ static NSString *const kPendingKey = @"spotifyglass.testchannel.pending";
 
 static NSMutableArray<NSDictionary *> *Requests;   // {method, path, status, body}
 static NSInteger PutsToFail = 1;
+static NSInteger PutsInFlight, Clashes;
 static NSDictionary *RunWaiting;
 
 @interface FakeGitHub : NSURLProtocol
@@ -54,7 +57,33 @@ static NSDictionary *RunWaiting;
     NSString *uploaded = nil;
     if ([method isEqualToString:@"PUT"] && [json[@"content"] isKindOfClass:NSString.class])
         uploaded = [[NSString alloc] initWithData:[[NSData alloc] initWithBase64EncodedString:json[@"content"] options:0]
-                                         encoding:NSUTF8StringEncoding];
+                                         encoding:NSUTF8StringEncoding] ?: @"(binary)";
+    // As GitHub does: an upload is a commit that takes a moment, and one sent while another is still being made is
+    // refused (409), the branch having moved under it (3 December: 3 of 10 pictures sent at once arrived).
+    if ([method isEqualToString:@"PUT"]) {
+        BOOL clash;
+        @synchronized (Requests) {
+            clash = PutsInFlight > 0;
+            if (clash) {
+                Clashes++;
+                [Requests addObject:@{@"method": method, @"path": path, @"status": @409, @"body": uploaded ?: @""}];
+            } else {
+                PutsInFlight++;
+            }
+        }
+        if (clash) { [self answer:409 with:@{}]; return; }
+        NSThread *thread = NSThread.currentThread;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0), ^{
+            NSInteger made;
+            @synchronized (Requests) {
+                PutsInFlight--;
+                made = PutsToFail-- > 0 ? 500 : 201;
+                [Requests addObject:@{@"method": method, @"path": path, @"status": @(made), @"body": uploaded ?: @""}];
+            }
+            [self performSelector:@selector(finish:) onThread:thread withObject:@(made) waitUntilDone:NO modes:@[NSRunLoopCommonModes]];
+        });
+        return;
+    }
     @synchronized (Requests) {
         if ([method isEqualToString:@"GET"] && [path isEqualToString:@"run.json"] && RunWaiting) {
             status = 200;
@@ -63,12 +92,16 @@ static NSDictionary *RunWaiting;
         } else if ([method isEqualToString:@"DELETE"]) {
             status = 200;
             RunWaiting = nil;
-        } else if ([method isEqualToString:@"PUT"]) {
-            status = PutsToFail-- > 0 ? 500 : 201;
         }
         [Requests addObject:@{@"method": method, @"path": path, @"status": @(status), @"body": uploaded ?: @""}];
     }
-    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1"
+    [self answer:status with:answer];
+}
+- (void)finish:(NSNumber *)status {
+    [self answer:status.integerValue with:@{}];
+}
+- (void)answer:(NSInteger)status with:(NSDictionary *)answer {
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:status HTTPVersion:@"HTTP/1.1"
                                                             headerFields:@{@"Content-Type": @"application/json"}];
     [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
     [self.client URLProtocol:self didLoadData:[NSJSONSerialization dataWithJSONObject:answer options:0 error:nil]];
@@ -206,6 +239,34 @@ static NSUInteger count(NSString *text, NSString *part) {
     BOOL noted = [body containsString:@"== sent by a later build"];
     check(olderSent == 1 && noted && ![NSUserDefaults.standardUserDefaults objectForKey:kPendingKey],
           [NSString stringWithFormat:@"an earlier build's results: sent %lu time(s), noted %d", (unsigned long)olderSent, noted]);
+
+    // A run with four pictures: every one arrives, then its results, with no upload refused as a clash.
+    @synchronized (Requests) {
+        RunWaiting = @{@"id": @"pics", @"shots": @4, @"steps": @[@{@"do": @"shot"}]};
+    }
+    [self performSelector:@selector(fourth) withObject:nil afterDelay:12];
+}
+
+- (void)fourth {
+    NSMutableArray<NSString *> *pictures = [NSMutableArray array];
+    NSUInteger resultsAt = NSNotFound, lastPictureAt = NSNotFound, i = 0;
+    for (NSDictionary *r in requestsNow()) {
+        BOOL made = [r[@"status"] integerValue] == 201;
+        if (made && [r[@"path"] hasPrefix:@"results/pics-"] && [r[@"path"] hasSuffix:@".jpg"]) {
+            [pictures addObject:[r[@"path"] substringFromIndex:[r[@"path"] rangeOfString:@"-shot-"].location + 1]];
+            lastPictureAt = i;
+        }
+        if (made && [r[@"path"] hasPrefix:@"results/pics-"] && [r[@"path"] hasSuffix:@".txt"]) resultsAt = i;
+        i++;
+    }
+    NSUInteger leftHere = 0;
+    for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:resultsFolder() error:nil])
+        if ([file hasPrefix:@"pics-shot-"]) leftHere++;
+    BOOL all = [pictures isEqualToArray:@[@"shot-1.jpg", @"shot-2.jpg", @"shot-3.jpg", @"shot-4.jpg"]];
+    check(all && resultsAt != NSNotFound && resultsAt > lastPictureAt && Clashes == 0 && leftHere == 0,
+          [NSString stringWithFormat:@"a run's pictures sent one at a time: arrived %@, results after them %d, refused as clashes %ld, "
+           @"left on the phone %lu", [pictures componentsJoinedByString:@" "], resultsAt != NSNotFound && resultsAt > lastPictureAt,
+           (long)Clashes, (unsigned long)leftHere]);
     NSLog(@"[harness] testchannel checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

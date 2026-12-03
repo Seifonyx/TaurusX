@@ -43,6 +43,13 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     HarnessPendingDuringRun = [pending isKindOfClass:NSDictionary.class] ? pending[@"file"] : @"none";
     NSString *text = [NSString stringWithFormat:@"== run %@, 1 step(s)\n      0 ms step 1: wait\n== done in 0.1 s\n", run[@"id"]];
     [text writeToFile:resultPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    // A run with {"shots": n} leaves n pictures beside its results, as the runner's shot step does.
+    NSInteger shots = [run[@"shots"] integerValue];
+    for (NSInteger i = 1; i <= shots; i++) {
+        NSMutableData *jpeg = [NSMutableData dataWithBytes:(uint8_t[]){0xFF, 0xD8, 0xFF, 0xE0} length:4];
+        [jpeg appendData:[[NSString stringWithFormat:@"picture %ld", (long)i] dataUsingEncoding:NSUTF8StringEncoding]];
+        [jpeg writeToFile:[NSString stringWithFormat:@"%@-shot-%ld.jpg", resultPath.stringByDeletingPathExtension, (long)i] atomically:YES];
+    }
 }
 
 void SGTestRunAsk(NSDictionary *run, NSString *key, void (^start)(void), void (^later)(void)) { start(); }
