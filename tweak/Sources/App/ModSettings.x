@@ -32,6 +32,7 @@
 #import "Shared/Listen/VSListenPages.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "Pages.h"
 
 
@@ -216,7 +217,8 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     _masthead.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _mastheadTitle = [UILabel new];
     _mastheadTitle.text = @"Vesper";
-    _mastheadTitle.font = [UIFont systemFontOfSize:34 weight:UIFontWeightHeavy];
+    // Vesper's wordmark, in its display face (Kit/SGRTokens.h).
+    _mastheadTitle.font = [SGRDisplayFont(UIFontTextStyleLargeTitle, UIFontWeightHeavy, nil) fontWithSize:34];
     _mastheadTitle.textColor = UIColor.whiteColor;
     _mastheadTitle.accessibilityTraits = UIAccessibilityTraitHeader;
     _versionCard = [SGVersionCard new];

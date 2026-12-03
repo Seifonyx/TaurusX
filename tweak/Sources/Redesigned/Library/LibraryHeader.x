@@ -189,7 +189,7 @@ static void layoutTitle(UIView *header, UIView *spotifyTitle, CGFloat leading, C
         title.text = text;
         title.accessibilityLabel = text;
     }
-    UIFont *font = SGRFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    UIFont *font = SGRDisplayFont(UIFontTextStyleLargeTitle, UIFontWeightHeavy, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
     CGFloat height = ceil(font.lineHeight);

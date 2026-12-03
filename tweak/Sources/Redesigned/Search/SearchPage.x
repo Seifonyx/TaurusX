@@ -137,7 +137,7 @@ static void layoutHeader(UIStackView *row) {
         title.text = text;
         title.accessibilityLabel = text;
     }
-    UIFont *font = SGRFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    UIFont *font = SGRDisplayFont(UIFontTextStyleLargeTitle, UIFontWeightHeavy, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
     CGFloat leading = face && SGFlag(SGRKeyNavbarProfilePhoto, YES) ? CGRectGetMaxX(SGFrameIn(face, row)) + SGRGrid : 0;

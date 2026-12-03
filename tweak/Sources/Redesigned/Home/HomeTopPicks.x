@@ -17,7 +17,9 @@
 #import "Home.h"
 
 static const CGFloat kScale = 1.4, kSmallest = 120, kHeading = 40;
-static const NSInteger kGradientDefault = 0, kGradientCustom = 1, kGradientSong = 2;
+// The stored values: 0 the top pick's colour, 1 a colour of one's own, 2 the song's, 3 Vesper's navy (the default).
+static const NSInteger kGradientTopPick = 0, kGradientCustom = 1, kGradientSong = 2, kGradientVesper = 3;
+static const NSInteger kGradientDefault = kGradientVesper;
 // Room added under a large card's text, so a long title or an author's name stays inside the glass card.
 static const CGFloat kTextRoom = 24;
 static NSNotificationName const kGradientSettingsDidChange = @"spotifyglass.redesign.home.gradientSettingsDidChange";
@@ -314,7 +316,7 @@ SGModRow *SGRHomeTopPicksRow(void) {
 
 static NSInteger gradientMode(void) {
     NSInteger mode = SGInt(SGRKeyHomeGradientMode, kGradientDefault);
-    return mode >= kGradientDefault && mode <= kGradientSong ? mode : kGradientDefault;
+    return mode >= kGradientTopPick && mode <= kGradientVesper ? mode : kGradientDefault;
 }
 
 static UIColor *gradientColorFromRGB(NSInteger rgb) {
@@ -373,6 +375,8 @@ void SGRHomeGradientRefresh(void) {
         else if (sg_topPickColor) paintAura(sg_homeList, sg_topPickColor);
     } else if (mode == kGradientSong) {
         refreshSongAura();
+    } else if (mode == kGradientVesper) {
+        paintAura(sg_homeList, SGRDusk());
     } else if (sg_topPickColor) {
         paintAura(sg_homeList, sg_topPickColor);
     }
@@ -407,13 +411,17 @@ NSArray<SGModRow *> *SGRHomeGradientRows(void) {
     static NSArray<NSString *> *names;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        names = @[@"Top pick", @"Custom colour", @"Follow song"];
+        names = @[@"Vesper navy", @"Top pick", @"Custom colour", @"Follow song"];
     });
+    // The menu lists Vesper's navy first; the stored values keep their numbers.
+    static const NSInteger order[] = {kGradientVesper, kGradientTopPick, kGradientCustom, kGradientSong};
     SGModRow *mode = SGMenuRow(@"Top gradient", names, ^NSString *{
         NSInteger value = gradientMode();
-        return names[(NSUInteger)value];
+        for (NSUInteger i = 0; i < names.count; i++) if (order[i] == value) return names[i];
+        return names[0];
     }, ^(NSInteger index) {
-        SGSetInt(SGRKeyHomeGradientMode, index);
+        if (index < 0 || index >= (NSInteger)names.count) return;
+        SGSetInt(SGRKeyHomeGradientMode, order[index]);
         SGRHomeGradientRefresh();
         [NSNotificationCenter.defaultCenter postNotificationName:kGradientSettingsDidChange object:nil];
     });
@@ -504,6 +512,8 @@ static void paintAura(UICollectionView *list, UIColor *color) {
     if (!CGRectEqualToRect(gradient.frame, frame)) gradient.frame = frame;
     [CATransaction commit];
     NSArray *to = @[(id)color.CGColor, (id)color.CGColor, (id)[color colorWithAlphaComponent:0].CGColor];
+    // Asked again for the colour it has (each layout of Home, with Vesper's navy): only the frame was to follow.
+    if ([gradient.colors isEqual:to]) return;
     CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"colors"];
     fade.fromValue = gradient.presentationLayer.colors ?: gradient.colors;
     fade.toValue = to;
@@ -521,6 +531,10 @@ static void followAlbum(UICollectionView *shelf) {
     sg_homeList = list;
     if (gradientMode() == kGradientCustom) {
         SGRHomeGradientRefresh();
+        return;
+    }
+    if (gradientMode() == kGradientVesper) {
+        paintAura(list, SGRDusk());
         return;
     }
     UIView *lead = nil;
@@ -552,7 +566,7 @@ static void followAlbum(UICollectionView *shelf) {
         UICollectionView *page = pageListOf(s);
         sg_topPickColor = liftAuraColor(palette.fieldColor);
         NSInteger mode = gradientMode();
-        if (page && mode == kGradientDefault) paintAura(page, sg_topPickColor);
+        if (page && mode == kGradientTopPick) paintAura(page, sg_topPickColor);
         else if (mode == kGradientSong) refreshSongAura();
     }];
 }

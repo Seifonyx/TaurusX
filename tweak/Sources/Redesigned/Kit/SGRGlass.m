@@ -120,3 +120,20 @@ void SGRShowGlass(UIView *shape, BOOL shown) {
     }
     ((UIVisualEffectView *)shape).effect = shown ? shapeEffect(glassMode()) : nil;
 }
+
+UIVisualEffect *SGRGraphiteGlassEffect(BOOL interactive) {
+    UIVisualEffect *effect = SGGlassEffect();
+    if ([effect respondsToSelector:@selector(setTintColor:)]) [(id)effect setTintColor:[SGRGraphite() colorWithAlphaComponent:0.72]];
+    if (interactive && [effect respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, @selector(setInteractive:), YES);
+    return effect;
+}
+
+static char kGraphiteKey;
+
+void SGRMakeGraphite(UIVisualEffectView *pane) {
+    if (!pane || objc_getAssociatedObject(pane, &kGraphiteKey)) return;
+    Class glass = NSClassFromString(@"UIGlassEffect");
+    if (!glass || ![pane.effect isKindOfClass:glass]) return;
+    objc_setAssociatedObject(pane, &kGraphiteKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    pane.effect = SGRGraphiteGlassEffect(NO);
+}

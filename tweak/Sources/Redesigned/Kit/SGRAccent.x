@@ -12,7 +12,7 @@ static NSInteger sg_autoAccent = -1; // 0xRRGGBB when Automatic accent colour re
 
 // Vesper's navy until another is picked (graphite and navy, no loud colour); Spotify's green is a pick of its own,
 // stored as -1.
-static const NSInteger kDefaultAccent = 0x3A5DB8;
+static const NSInteger kDefaultAccent = 0x4F72DB;
 
 static NSInteger chosen(void) {
     if (SGHidden(SGRKeyAccentAuto) && sg_autoAccent >= 0) return sg_autoAccent;

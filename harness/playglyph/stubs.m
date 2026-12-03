@@ -59,3 +59,8 @@ void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(B
     if (animations) animations();
     if (completion) completion(YES);
 }
+
+// The trace (PlayerTrace.m) has its own harness (harness/trace); here the slider keeps whatever look it has.
+void SGRTraceStyleSlider(UISlider *slider, BOOL held) {}
+void SGRTraceFollowSlider(UISlider *slider) {}
+void SGRTraceStart(void) {}

@@ -23,6 +23,7 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Player.h"
+#import "PlayerTrace.h"
 
 static const CGFloat kSkipGlyphSize = 32, kPlayGlyphSize = 44;
 // A spinner that is still up this long after a state change is buffering, not a track starting.
@@ -519,10 +520,8 @@ static void watchSlider(UIView *host) {
         SGLog(@"redesign player: a tap around the progress bar seeks");
     }
     tap.slider = slider;
-    // Music's look, asked from a pass outside the slider's own layout.
-    slider.minimumTrackTintColor = UIColor.whiteColor;
-    slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.24];
-    slider.thumbTintColor = UIColor.clearColor;
+    // Vesper's trace at rest (PlayerTrace.m), asked from a pass outside the slider's own layout.
+    SGRTraceStyleSlider(slider, slider.isTracking);
 }
 
 // Music's scrubber: the volume row's numbers again — a 7pt capsule at rest, 18pt while held, white fill
@@ -544,17 +543,13 @@ static const CGFloat kSeekTrackRest = 7, kSeekTrackHeld = 18;
 - (void)didMoveToWindow {
     %orig;
     UISlider *slider = (UISlider *)self;
-    slider.minimumTrackTintColor = UIColor.whiteColor;
-    slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.24];
-    slider.thumbTintColor = slider.isTracking ? UIColor.whiteColor : UIColor.clearColor;
+    SGRTraceStyleSlider(slider, slider.isTracking);
 }
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     BOOL began = %orig;
     if (began) {
         UISlider *slider = (UISlider *)self;
-        slider.minimumTrackTintColor = UIColor.whiteColor;
-        slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.24];
-        slider.thumbTintColor = UIColor.whiteColor;
+        SGRTraceStyleSlider(slider, YES);
         [slider setNeedsLayout];
     }
     return began;
@@ -562,14 +557,23 @@ static const CGFloat kSeekTrackRest = 7, kSeekTrackHeld = 18;
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     %orig;
     UISlider *slider = (UISlider *)self;
-    slider.thumbTintColor = UIColor.clearColor;
+    SGRTraceStyleSlider(slider, NO);
     [slider setNeedsLayout];
 }
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
     %orig;
     UISlider *slider = (UISlider *)self;
-    slider.thumbTintColor = UIColor.clearColor;
+    SGRTraceStyleSlider(slider, NO);
     [slider setNeedsLayout];
+}
+// The trace follows the slider: its frame with the slider's layout, its playhead with the slider's value.
+- (void)layoutSubviews {
+    %orig;
+    SGRTraceFollowSlider((UISlider *)self);
+}
+- (void)setValue:(float)value animated:(BOOL)animated {
+    %orig;
+    SGRTraceFollowSlider((UISlider *)self);
 }
 %end
 
@@ -593,6 +597,7 @@ static const CGFloat kSeekTrackRest = 7, kSeekTrackHeld = 18;
     %init;
     sg_controlsWatcher = [SGRPlayerControlsWatcher new];
     SGAddPlayerStateObserver(sg_controlsWatcher);
+    SGRTraceStart();
     SGRequireClasses(@[
         @"_TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit",
         @"_TtC20NowPlaying_ModesImpl19DurationElementUnit",

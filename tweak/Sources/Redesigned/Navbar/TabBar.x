@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Navbar.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Settings/SGPage.h"
 #import "Shared/Navigation/TabIcons.h"
@@ -285,12 +286,25 @@ static const CGFloat kDockSize = 48, kDockGap = 8;
 @interface SGRDockButton : UIVisualEffectView
 @property (nonatomic, weak) UIView *source;
 @property (nonatomic, readonly) UIImageView *glyph;
+// The tab on screen: its round button takes a navy plate (Vesper's chosen look) over the graphite.
+@property (nonatomic) BOOL chosen;
 @end
 
-@implementation SGRDockButton
+@implementation SGRDockButton {
+    BOOL _shaded;
+}
+
+- (void)setChosen:(BOOL)chosen {
+    if (_shaded && _chosen == chosen) return;
+    _shaded = YES;
+    _chosen = chosen;
+    UIVisualEffect *effect = SGRGraphiteGlassEffect(YES);
+    if (chosen && [effect respondsToSelector:@selector(setTintColor:)]) [(id)effect setTintColor:SGRChosenPlate()];
+    self.effect = effect;
+}
+
 - (instancetype)init {
-    UIVisualEffect *effect = SGGlassEffect();
-    if ([effect respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, @selector(setInteractive:), YES);
+    UIVisualEffect *effect = SGRGraphiteGlassEffect(YES);
     if (!(self = [super initWithEffect:effect])) return nil;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     SGShapeGlass(self, kDockSize / 2, YES);
@@ -375,7 +389,6 @@ static CGRect layoutDock(UIView *stockBar, UIView *host, UITabBar *bar, CGRect c
     CGRect capsule = CGRectMake(CGRectGetMinX(pill), CGRectGetMinY(pill), CGRectGetMinX(fullRight) - kDockGap - CGRectGetMinX(pill), full);
     if (circles) { circles[0] = left; circles[1] = right; }
     if (shapes) { shapes[0] = capsule; shapes[1] = fullRight; }
-    UIColor *accent = SGRAccent();
     for (NSUInteger i = 0; i < 2; i++) {
         SGRDockButton *button = buttons[i];
         UIView *source = sources.count > 1 || i == 0 ? (i == 0 ? sources.firstObject : sources.lastObject) : nil;
@@ -387,8 +400,9 @@ static CGRect layoutDock(UIView *stockBar, UIView *host, UITabBar *bar, CGRect c
         BOOL active = isActive(source);
         UIImage *image = glyphOf(source, active);
         if (image && button.glyph.image != image) button.glyph.image = image;
-        UIColor *tint = active ? accent : [UIColor colorWithWhite:1 alpha:0.92];
+        UIColor *tint = active ? SGRChosenInk() : [UIColor colorWithWhite:1 alpha:0.92];
         if (![button.glyph.tintColor isEqual:tint]) button.glyph.tintColor = tint;
+        button.chosen = active;
         button.accessibilityLabel = labelIn(source).text;
     }
     // One tab alone has no second button to stand at the right.
@@ -724,7 +738,7 @@ static void syncBar(UIView *stockBar) {
         [host addSubview:bar];
         objc_setAssociatedObject(stockBar, &kHostKey, host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIColor *accent = SGRAccent();
+    UIColor *accent = SGRChosenInk();
     if (![bar.tintColor isEqual:accent]) bar.tintColor = accent;
     UIView *host = objc_getAssociatedObject(stockBar, &kHostKey);
 

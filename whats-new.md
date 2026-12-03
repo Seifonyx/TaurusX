@@ -6,6 +6,15 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.1
+### New
+- Vesper's own look: graphite instead of glass on Home's shortcuts and top picks (no more colours taken from the covers), a deep navy at the top of Home, and the playing bar and the tab bar's round buttons in graphite.
+- Page titles and Home's headings, and the Vesper title in Settings, in Vesper's own typeface, Schibsted Grotesk.
+- The player's progress line draws the part you've heard as bars, as loud as it played; the rest is a dotted line. Hold it to scrub as before. Turn it off under Player > Loudness progress line.
+### Improved
+- The tab you're on has a navy plate and a lighter navy symbol, and the playing bar's progress line is navy.
+- Home's top colour can still follow your top pick, the song or a colour of your own: Settings > Home > Top gradient.
+
 ## 0.61
 Everything since 0.60.6.37, confirmed on a phone.
 ### New

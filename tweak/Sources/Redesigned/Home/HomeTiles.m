@@ -2,24 +2,23 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Home.h"
 
+// Vesper's tiles: graphite with a hairline edge and the cover set in at the leading end. The cover gives the tile no
+// colour of its own: tinted from the covers, Home came out a patchwork of reds and browns that was not Vesper's.
 // How far the cover sits in from the tile's top, bottom and leading edges, and its corners there.
-static const CGFloat kInset = 6, kCoverRadius = 11, kPillRadius = 18;
+static const CGFloat kInset = 4, kCoverRadius = 6, kTileRadius = 10;
 // The original look, when the Home page switch is off.
 static const CGFloat kPlainInset = 5, kPlainCoverRadius = 4;
 
-static char kSurfaceKey, kImageKey, kShownKey;
-
-// Tints already worked out, by the image object while it lives (main thread only).
-static NSMapTable<UIImage *, UIColor *> *tints(void) {
-    static NSMapTable *table;
-    if (!table) table = [NSMapTable weakToStrongObjectsMapTable];
-    return table;
-}
+static char kSurfaceKey, kImageKey;
 
 static UIColor *untinted(void) {
     static UIColor *color;
     if (!color) color = SGRElevated(UIColor.blackColor);
     return color;
+}
+
+UIColor *SGRHomeTileColor(void) {
+    return SGRHomeGlassStyle() ? SGRGraphite() : untinted();
 }
 
 @interface SGRTileParts : NSObject
@@ -49,7 +48,6 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         surface = [UIView new];
         surface.userInteractionEnabled = NO;
         surface.accessibilityElementsHidden = YES;
-        surface.backgroundColor = untinted();
         objc_setAssociatedObject(tile, &kSurfaceKey, surface, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (surface.superview != tile) {
@@ -57,23 +55,16 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         else [tile insertSubview:surface atIndex:0];
     }
     if (!CGRectEqualToRect(surface.frame, tile.bounds)) surface.frame = tile.bounds;
+    UIColor *color = SGRHomeTileColor();
+    if (![surface.backgroundColor isEqual:color]) surface.backgroundColor = color;
     if (!SGRHomeGlassStyle()) return surface;
     CALayer *layer = surface.layer;
-    CGFloat radius = MIN(kPillRadius, tile.bounds.size.height / 2);
+    CGFloat radius = MIN(kTileRadius, tile.bounds.size.height / 2);
     if (layer.cornerRadius != radius) layer.cornerRadius = radius;
     if (layer.cornerCurve != kCACornerCurveContinuous) layer.cornerCurve = kCACornerCurveContinuous;
     layer.masksToBounds = YES;
     layer.borderWidth = 1;
-    layer.borderColor = [UIColor colorWithWhite:1 alpha:0.22].CGColor;
-    CAGradientLayer *sheen = nil;
-    for (CALayer *sub in layer.sublayers) if ([sub isKindOfClass:CAGradientLayer.class]) sheen = (CAGradientLayer *)sub;
-    if (!sheen) {
-        sheen = [CAGradientLayer layer];
-        sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.20].CGColor, (id)[UIColor colorWithWhite:1 alpha:0.02].CGColor,
-                         (id)[UIColor colorWithWhite:0 alpha:0.18].CGColor];
-        [layer addSublayer:sheen];
-    }
-    if (!CGRectEqualToRect(sheen.frame, surface.bounds)) sheen.frame = surface.bounds;
+    layer.borderColor = [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.16 : 0.075].CGColor;
     return surface;
 }
 
@@ -103,56 +94,13 @@ static void inset(UIView *square) {
     }
 }
 
-// The pill's colour: the cover's tint taken up to a glass-like, saturated level.
-static UIColor *vivid(UIColor *color) {
-    if (!color) return SGRHomeGlassStyle() ? [UIColor colorWithWhite:1 alpha:0.14] : untinted();
-    if (!SGRHomeGlassStyle()) return color;
-    CGFloat h, sat, b, a;
-    if (![color getHue:&h saturation:&sat brightness:&b alpha:&a]) return color;
-    return [UIColor colorWithHue:h saturation:MIN(1, sat * 1.15) brightness:MAX(b, 0.12) * 3.2 > 0.6 ? 0.6 : MAX(b, 0.12) * 3.2 alpha:0.62];
-}
-
-static void tint(UIView *tile, UIView *surface, UIColor *color, BOOL animated) {
-    color = vivid(color);
-    if ([surface.backgroundColor isEqual:color]) return;
-    if (!animated || !tile.window) {
-        surface.backgroundColor = color;
-        return;
-    }
-    SGRAnimate(SGRMotionFade, ^{ surface.backgroundColor = color; }, nil);
-}
-
 static void refresh(UIView *tile) {
     SGRTileParts *parts = partsOf(tile);
     UIImageView *cover = parts.cover;
     UIView *square = parts.square;
     if (!cover || !square || square.bounds.size.width < 20 || tile.bounds.size.width <= square.bounds.size.width) return;
-    UIView *surface = surfaceIn(tile, parts.fill);
+    surfaceIn(tile, parts.fill);
     inset(square);
-
-    UIImage *image = cover.image;
-    if (!image) {
-        objc_setAssociatedObject(tile, &kShownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        tint(tile, surface, nil, NO);
-        return;
-    }
-    UIColor *known = [tints() objectForKey:image];
-    if (known) {
-        objc_setAssociatedObject(tile, &kShownKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        tint(tile, surface, known, YES);
-        return;
-    }
-    if (objc_getAssociatedObject(tile, &kShownKey) == image) return;
-    objc_setAssociatedObject(tile, &kShownKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    __weak UIView *weakTile = tile;
-    [SGRPalette tintForImage:image surface:untinted() completion:^(UIColor *color) {
-        UIView *strongTile = weakTile;
-        if (color) [tints() setObject:color forKey:image];
-        // A tile reused for another cover in the meantime has asked for that one.
-        if (!strongTile || objc_getAssociatedObject(strongTile, &kShownKey) != image) return;
-        tint(strongTile, surfaceIn(strongTile, partsOf(strongTile).fill), color, YES);
-    }];
 }
 
 void SGRHomeStyleTile(UIView *tile) {

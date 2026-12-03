@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRRepaint.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Navbar/Navbar.h"
@@ -94,9 +95,10 @@ static CGFloat progressThickness(void) {
     self.isAccessibilityElement = NO;
     self.clipsToBounds = YES;
     _track = [UIView new];
-    _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.24];
+    _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
     _fill = [UIView new];
-    _fill.backgroundColor = UIColor.whiteColor;
+    // Vesper's navy marks how far the song has played.
+    _fill.backgroundColor = SGRAccent();
     [self addSubview:_track];
     [self addSubview:_fill];
     return self;
@@ -460,8 +462,7 @@ static void togglePlayback(void);
 }
 
 - (instancetype)init {
-    UIVisualEffect *effect = SGGlassEffect();
-    if ([effect respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, @selector(setInteractive:), YES);
+    UIVisualEffect *effect = SGRGraphiteGlassEffect(YES);
     if (!(self = [super initWithEffect:effect])) return nil;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     SGShapeGlass(self, kPillHeight / 2, YES);
@@ -790,6 +791,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     restyleCardContent(card ?: bar);
 
     UIVisualEffectView *glass = SGGlassFor(container.view, &kGlassKey);
+    SGRMakeGraphite(glass);
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;

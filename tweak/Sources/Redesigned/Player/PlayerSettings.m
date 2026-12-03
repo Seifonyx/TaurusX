@@ -34,6 +34,7 @@
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Player.h"
+#import "PlayerTrace.h"
 #import "Shaders/SGRShaders.h"
 #import "Shaders/SGRShaderLibrary.h"
 
@@ -536,6 +537,8 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                        keepTitle,
                        SGSwitchRow(@"Auto-hide landscape controls", @"Bring them back with a tap after a few seconds",
                                    SGRKeyLyricsLandscapeAutoHide),
+                       SGSwitchRow(@"Loudness progress line", @"What you've heard drawn as bars, as loud as it played",
+                                   SGRKeyPlayerTrace),
                        SGOptionRow(@"Lyrics line under the cover", @"One line of the song as it plays", SGRKeyPlayerLyricLine),
                        SGOptionRow(@"Music app top bar", @"Grabber at the top, ⋯ beside the title", SGRKeyPlayerMusicTop),
                        SGOptionRow(@"Music app icons", @"Shuffle, repeat, devices and queue", SGRKeyPlayerMusicIcons),

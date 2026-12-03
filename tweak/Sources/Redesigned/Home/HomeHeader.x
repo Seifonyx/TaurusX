@@ -220,7 +220,7 @@ static void layoutHeader(UIViewController *page) {
         title.text = text;
         title.accessibilityLabel = text;
     }
-    UIFont *font = SGRFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    UIFont *font = SGRDisplayFont(UIFontTextStyleLargeTitle, UIFontWeightHeavy, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
     BOOL photo = face && SGFlag(SGRKeyNavbarProfilePhoto, YES);

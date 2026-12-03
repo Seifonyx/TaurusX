@@ -1,8 +1,10 @@
 #import <CoreText/SFNTLayoutTypes.h>
 #import <math.h>
+#import <dlfcn.h>
 #import "Core/SGCore.h"
 #import "SGRTokens.h"
 #import "SGRAccent.h"
+#import "SGRDisplayFontData.h"
 
 const CGFloat SGRSideMargin = 16;
 const CGFloat SGRGrid = 8;
@@ -60,6 +62,25 @@ UIColor *SGRHairline(void) {
     return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.20 : 0.12];
 }
 
+UIColor *SGRGraphite(void) {
+    return [UIColor colorWithRed:0x1B / 255.0 green:0x1D / 255.0 blue:0x22 / 255.0 alpha:1];
+}
+
+UIColor *SGRDusk(void) {
+    return [UIColor colorWithRed:0x0F / 255.0 green:0x1C / 255.0 blue:0x3C / 255.0 alpha:1];
+}
+
+UIColor *SGRChosenPlate(void) {
+    return [SGRAccent() colorWithAlphaComponent:0.30];
+}
+
+UIColor *SGRChosenInk(void) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![SGRAccent() getRed:&r green:&g blue:&b alpha:&a]) return SGRAccent();
+    CGFloat lift = 0.45;
+    return [UIColor colorWithRed:r + (1 - r) * lift green:g + (1 - g) * lift blue:b + (1 - b) * lift alpha:1];
+}
+
 UIColor *SGRElevated(UIColor *field) {
     CGFloat r = 0, g = 0, b = 0, a = 1;
     if (![field getRed:&r green:&g blue:&b alpha:&a]) return [UIColor colorWithWhite:1 alpha:0.08];
@@ -74,6 +95,41 @@ UIFont *SGRFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategor
     UITraitCollection *traits = [UITraitCollection traitCollectionWithPreferredContentSizeCategory:current];
     CGFloat size = [UIFont preferredFontForTextStyle:style compatibleWithTraitCollection:traits].pointSize;
     return [UIFont systemFontOfSize:size weight:weight];
+}
+
+// CoreText is in every UIKit process but is not linked by every harness, so its one call is looked up.
+static BOOL registerFace(const unsigned char *bytes, size_t length) {
+    bool (*registerFont)(CGFontRef, CFErrorRef *) = (bool (*)(CGFontRef, CFErrorRef *))dlsym(RTLD_DEFAULT, "CTFontManagerRegisterGraphicsFont");
+    if (!registerFont) return NO;
+    CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, (CFIndex)length, kCFAllocatorNull);
+    CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
+    CGFontRef font = provider ? CGFontCreateWithDataProvider(provider) : NULL;
+    BOOL registered = font && registerFont(font, NULL);
+    if (font) CGFontRelease(font);
+    if (provider) CGDataProviderRelease(provider);
+    if (data) CFRelease(data);
+    return registered;
+}
+
+static NSString *const kDisplayBold = @"SchibstedGrotesk-Bold", *const kDisplayExtraBold = @"SchibstedGrotesk-ExtraBold";
+
+BOOL SGRDisplayFontAvailable(void) {
+    static BOOL available;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        BOOL bold = registerFace(kSchibstedBold, sizeof kSchibstedBold);
+        BOOL extraBold = registerFace(kSchibstedExtraBold, sizeof kSchibstedExtraBold);
+        available = [UIFont fontWithName:kDisplayBold size:17] && [UIFont fontWithName:kDisplayExtraBold size:17];
+        SGLog(@"display face: Schibsted Grotesk %@ (registered bold %d, extra bold %d)", available ? @"in use" : @"MISSING", bold, extraBold);
+    });
+    return available;
+}
+
+UIFont *SGRDisplayFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
+    UIFont *system = SGRFont(style, weight, largest);
+    if (!SGRDisplayFontAvailable()) return system;
+    UIFont *face = [UIFont fontWithName:weight >= UIFontWeightHeavy ? kDisplayExtraBold : kDisplayBold size:system.pointSize];
+    return face ?: system;
 }
 
 UIFont *SGRMonospacedDigitsFont(UIFont *font) {

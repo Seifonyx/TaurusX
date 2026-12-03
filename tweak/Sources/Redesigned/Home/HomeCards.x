@@ -15,7 +15,7 @@ BOOL SGRHomeGlassStyle(void) {
 }
 
 SGModRow *SGRHomeStyleRow(void) {
-    return SGWithSymbol(SGSwitchRow(@"Home page", @"Glass playlists and a gradient. Set the first shelf size separately.", SGRKeyHomeGlass), @"house");
+    return SGWithSymbol(SGSwitchRow(@"Home page", @"Graphite playlists and a navy top. Set the first shelf size separately.", SGRKeyHomeGlass), @"house");
 }
 
 static void roundCorners(UIView *view, CGFloat radius) {
@@ -26,8 +26,8 @@ static void roundCorners(UIView *view, CGFloat radius) {
 
 static char kBackingKey;
 
-// Top picks' cards sit on a translucent glass card as a whole: the cover at its top, Spotify's text below.
-static const CGFloat kCardRadius = 26;
+// Top picks' cards sit on a graphite card as a whole, as Home's tiles do: the cover at its top, Spotify's text below.
+static const CGFloat kCardRadius = 16;
 
 static void backing(UIView *card, BOOL large) {
     UIView *back = objc_getAssociatedObject(card, &kBackingKey);
@@ -36,10 +36,10 @@ static void backing(UIView *card, BOOL large) {
         back = [UIView new];
         back.userInteractionEnabled = NO;
         back.accessibilityElementsHidden = YES;
-        back.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
+        back.backgroundColor = SGRHomeTileColor();
         back.layer.cornerCurve = kCACornerCurveContinuous;
         back.layer.borderWidth = 1;
-        back.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+        back.layer.borderColor = [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.16 : 0.075].CGColor;
         objc_setAssociatedObject(card, &kBackingKey, back, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (back.superview != card) [card insertSubview:back atIndex:0];
@@ -91,7 +91,7 @@ static void calmDJ(UIView *card) {
 static void style(UIView *button) {
     NSString *identifier = button.accessibilityIdentifier;
     if ([identifier isEqualToString:@"Shortcut.Card.Home"]) {
-        CGFloat pill = SGRHomeGlassStyle() ? MIN(18, button.bounds.size.height / 2) : SGRRadiusCover;
+        CGFloat pill = SGRHomeGlassStyle() ? MIN(10, button.bounds.size.height / 2) : SGRRadiusCover;
         roundCorners(button, pill);
         if (button.superview.layer.cornerRadius > 0) roundCorners(button.superview, pill);
         SGRHomeStyleTile(button);
