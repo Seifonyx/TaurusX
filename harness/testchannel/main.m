@@ -87,7 +87,8 @@ static NSDictionary *RunWaiting;
     @synchronized (Requests) {
         if ([method isEqualToString:@"GET"] && [path isEqualToString:@"run.json"] && RunWaiting) {
             status = 200;
-            answer = @{@"sha": @"run2sha", @"content": [[NSJSONSerialization dataWithJSONObject:RunWaiting options:0 error:nil]
+            // Each run its own sha, as GitHub's: the channel skips a sha it has run already.
+            answer = @{@"sha": [RunWaiting[@"id"] stringByAppendingString:@"-sha"], @"content": [[NSJSONSerialization dataWithJSONObject:RunWaiting options:0 error:nil]
                                                           base64EncodedStringWithOptions:0]};
         } else if ([method isEqualToString:@"DELETE"]) {
             status = 200;
