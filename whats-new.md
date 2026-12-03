@@ -6,6 +6,21 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.2
+### New
+- Last.fm scrobbling: songs you play go to your Last.fm profile, and Last.fm shows what's playing now. Connect it under Player > Last.fm with your own Last.fm API account; the sign-in stays in this iPhone's Keychain.
+- Bring a playlist over: paste an Apple Music, YouTube Music or Deezer playlist or album link under Listen > Import a playlist, and the songs found on Spotify become a new private playlist.
+- Listening this week on Home: your listening time so far, against last week, with a bar for each day. Tap it for Listening stats; turn it off under Home > Listening this week.
+- Slowed + reverb and Nightcore in one tap, at the top of Speed, pitch and reverb in the player's menu.
+- Lyrics timing for each song: in the player's menu, nudge a song's lyrics earlier or later in quarter seconds; Vesper remembers it for that song.
+- The line being sung shows in the playing bar in place of the artist's name. Turn it off under Playing bar > Sung line in the bar.
+- Lyrics can light up whole words at a time instead of sweeping, and the lines can scroll faster or slower: Lyrics look > Word fill and Line scroll.
+- Sing works over AirPlay.
+- If Vesper closes unexpectedly, it offers the log from just before the next time it opens, and keeps it under Mod > Last unexpected close.
+- Stutter log (Mod): notes in Device logs each time the screen freezes for a tenth of a second or more, and the view that was being laid out.
+### Improved
+- Covers and your player background picture are decoded at the size they are shown, so the playing bar's cover uses a small part of the memory it did.
+
 ## 0.61.0.1
 ### New
 - Vesper's own look: graphite instead of glass on Home's shortcuts and top picks (no more colours taken from the covers), a deep navy at the top of Home, Search and Your Library, and the tab bar, the playing bar and the round buttons beside them in graphite.

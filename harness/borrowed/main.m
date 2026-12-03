@@ -12,6 +12,8 @@
 //     logged by name;
 //   - Home's listening card (Redesigned/Home/HomeListening.m): a week added up by day against last week by the same
 //     moment, and the card drawn from it, today's bar in the accent;
+//   - playlist import (Shared/PlaylistImport/PlaylistImportCore.m): links of each service, their answers read, and
+//     Spotify's search answer ranked;
 //   - pictures decoded at the size shown (Shared/Images/SGImageSize.m): a large cover read at 64 points, a small one
 //     kept as it is.
 // The log ends with "borrowed checks: n of n right -- PASS".
@@ -30,6 +32,7 @@
 #import "Shared/Images/SGImageSize.h"
 #import "Shared/ListeningStats/SGPlayLog.h"
 #import "Redesigned/Home/HomeListening.h"
+#import "Shared/PlaylistImport/PlaylistImport.h"
 
 extern double HarnessSpeed, HarnessReverb;
 extern float HarnessPitch;
@@ -483,6 +486,76 @@ static SGPlay *played(int64_t end, int64_t minutes) {
            todayLit, _listening.days[0].text, _listening.days[6].text]);
 }
 
+#pragma mark playlist import
+
+static NSDictionary *jsonOf(NSString *text) {
+    return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+}
+
+- (void)checkImport {
+    SGImportLink *deezer = SGImportLinkFrom(@"Listen to this https://www.deezer.com/en/playlist/908622995 tonight");
+    SGImportLink *appleAlbum = SGImportLinkFrom(@"https://music.apple.com/us/album/after-hours/1499378108?i=1499378615");
+    SGImportLink *applePlaylist = SGImportLinkFrom(@"https://music.apple.com/gb/playlist/chill-mix/pl.u-abc123XYZ");
+    SGImportLink *youtube = SGImportLinkFrom(@"https://music.youtube.com/playlist?list=PLx1y2&si=abc");
+    SGImportLink *shortDeezer = SGImportLinkFrom(@"https://link.deezer.com/s/30abcdEF");
+    SGImportLink *spotify = SGImportLinkFrom(@"https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M");
+    BOOL rightLinks = deezer.source == SGImportSourceDeezer && !deezer.album && [deezer.identifier isEqualToString:@"908622995"] &&
+                      appleAlbum.source == SGImportSourceAppleMusic && appleAlbum.album && [appleAlbum.identifier isEqualToString:@"1499378108"] &&
+                      applePlaylist.source == SGImportSourceAppleMusic && !applePlaylist.album && [applePlaylist.identifier isEqualToString:@"pl.u-abc123XYZ"] &&
+                      youtube.source == SGImportSourceYouTube && [youtube.identifier isEqualToString:@"PLx1y2"] &&
+                      shortDeezer.source == SGImportSourceDeezer && !shortDeezer.identifier && !spotify;
+    check(@"links recognised", rightLinks,
+          [NSString stringWithFormat:@"Deezer %@, Apple album %@, Apple playlist %@, YouTube %@, short %@, Spotify's own %@", deezer.identifier,
+           appleAlbum.identifier, applePlaylist.identifier, youtube.identifier, shortDeezer ? @"followed" : @"missed", spotify ? @"taken" : @"left"]);
+
+    NSString *next = nil;
+    NSArray<SGImportTrack *> *page = SGImportDeezerTracks(jsonOf(@"{\"data\":[{\"title\":\"Blinding Lights\",\"duration\":200,\"artist\":{\"name\":\"The Weeknd\"},"
+                                                                 @"\"album\":{\"title\":\"After Hours\"}},{\"title\":\"\",\"artist\":{\"name\":\"x\"}}],"
+                                                                 @"\"next\":\"https://api.deezer.com/playlist/1/tracks?index=1\"}"), &next);
+    NSArray<SGImportTrack *> *album = SGImportDeezerTracks(jsonOf(@"{\"title\":\"After Hours\",\"tracks\":{\"data\":[{\"title\":\"Alone Again\","
+                                                                  @"\"duration\":250,\"artist\":{\"name\":\"The Weeknd\"}}]}}"), NULL);
+    NSString *appleName = nil, *schemaName = nil, *tubeName = nil;
+    NSArray<SGImportTrack *> *apple = SGImportAppleTracks(@"<html><head><meta property=\"og:title\" content=\"Chill Mix - Playlist - Apple Music\"></head>"
+        @"<script type=\"application/json\" id=\"serialized-server-data\">[{\"data\":{\"sections\":[{\"items\":[{\"title\":\"Song A\",\"artistName\":"
+        @"\"Artist A\",\"duration\":215000},{\"title\":\"Song B\",\"artistName\":\"Artist B\",\"duration\":180000}]}]}}]</script></html>", &appleName);
+    NSArray<SGImportTrack *> *schema = SGImportAppleTracks(@"<meta property=\"og:title\" content=\"Focus &amp; Calm on Apple Music\">"
+        @"<script type=\"application/ld+json\">{\"@type\":\"MusicPlaylist\",\"name\":\"Focus\",\"track\":[{\"@type\":\"MusicRecording\","
+        @"\"name\":\"Song C\",\"duration\":\"PT3M5S\",\"byArtist\":[{\"name\":\"Artist C\"}]}]}</script>", &schemaName);
+    NSArray<SGImportTrack *> *tube = SGImportYouTubeTracks(@"<meta property=\"og:title\" content=\"Road Trip\"><script>var ytInitialData = "
+        @"{\"contents\":{\"list\":[{\"playlistVideoRenderer\":{\"title\":{\"runs\":[{\"text\":\"Daft Punk - One More Time (Official Video)\"}]},"
+        @"\"shortBylineText\":{\"runs\":[{\"text\":\"Daft Punk\"}]},\"lengthSeconds\":\"320\"}},{\"playlistVideoRenderer\":{\"title\":{\"runs\":"
+        @"[{\"text\":\"Midnight City\"}]},\"shortBylineText\":{\"runs\":[{\"text\":\"M83 - Topic\"}]},\"lengthSeconds\":\"244\"}},"
+        @"{\"playlistVideoRenderer\":{\"title\":{\"simpleText\":\"[Deleted video]\"}}}]}};</script>", &tubeName);
+    BOOL rightDeezer = page.count == 1 && [page[0].title isEqualToString:@"Blinding Lights"] && [page[0].artist isEqualToString:@"The Weeknd"] &&
+                       page[0].seconds == 200 && [next hasSuffix:@"index=1"] && album.count == 1 && [album[0].album isEqualToString:@"After Hours"];
+    BOOL rightApple = apple.count == 2 && [apple[1].artist isEqualToString:@"Artist B"] && apple[0].seconds == 215 && [appleName isEqualToString:@"Chill Mix"] &&
+                      schema.count == 1 && schema[0].seconds == 185 && [schema[0].artist isEqualToString:@"Artist C"] && [schemaName isEqualToString:@"Focus & Calm"];
+    BOOL rightTube = tube.count == 2 && [tube[0].title isEqualToString:@"One More Time"] && [tube[0].artist isEqualToString:@"Daft Punk"] &&
+                     tube[0].seconds == 320 && [tube[1].artist isEqualToString:@"M83"] && [tubeName isEqualToString:@"Road Trip"];
+    check(@"the services' songs read", rightDeezer && rightApple && rightTube && SGImportISODuration(@"PT1H2M3S") == 3723,
+          [NSString stringWithFormat:@"Deezer %lu+%lu, Apple \"%@\" %lu, schema \"%@\" %lu, YouTube \"%@\": %@ by %@, %@ by %@", (unsigned long)page.count,
+           (unsigned long)album.count, appleName, (unsigned long)apple.count, schemaName, (unsigned long)schema.count, tubeName,
+           tube.firstObject.title, tube.firstObject.artist, tube.lastObject.title, tube.lastObject.artist]);
+
+    SGImportTrack *wanted = page.firstObject;
+    NSDictionary *answer = jsonOf(@"{\"tracks\":{\"items\":[{\"name\":\"Blinding Lights - Cover\",\"uri\":\"spotify:track:cover\",\"duration_ms\":199000,"
+        @"\"artists\":[{\"name\":\"Someone Else\"}],\"album\":{\"name\":\"Covers\"}},{\"name\":\"Blinding Lights\",\"uri\":\"spotify:track:0VjIjW4GlUZAMYd2vXMi3b\","
+        @"\"duration_ms\":200040,\"artists\":[{\"name\":\"The Weeknd\"}],\"album\":{\"name\":\"After Hours\"}}]}}");
+    NSDictionary *best = SGImportBestMatch(wanted, answer);
+    SGImportTrack *old = [SGImportTrack new];
+    old.title = @"Here Comes the Sun";
+    old.artist = @"The Beatles";
+    old.seconds = 185;
+    NSDictionary *remaster = SGImportBestMatch(old, jsonOf(@"{\"tracks\":{\"items\":[{\"name\":\"Here Comes The Sun - Remastered 2009\",\"uri\":\"spotify:track:sun\","
+        @"\"duration_ms\":185733,\"artists\":[{\"name\":\"The Beatles\"}],\"album\":{\"name\":\"Abbey Road\"}}]}}"));
+    NSDictionary *nothing = SGImportBestMatch(wanted, jsonOf(@"{\"tracks\":{\"items\":[{\"name\":\"Something Else\",\"uri\":\"spotify:track:x\","
+        @"\"duration_ms\":100000,\"artists\":[{\"name\":\"Nobody\"}],\"album\":{\"name\":\"-\"}}]}}"));
+    check(@"Spotify's answer ranked", [best[@"uri"] isEqualToString:@"spotify:track:0VjIjW4GlUZAMYd2vXMi3b"] && [best[@"sure"] boolValue] &&
+              [remaster[@"uri"] isEqualToString:@"spotify:track:sun"] && [remaster[@"title"] hasSuffix:@"Remastered 2009"] && !nothing,
+          [NSString stringWithFormat:@"%@ (sure %@), remaster %@, a stranger %@", best[@"uri"], best[@"sure"], remaster[@"uri"] ?: @"missed",
+           nothing ? @"taken" : @"left"]);
+}
+
 - (void)runChecks {
     [self checkPresets];
     [self checkShiftStore];
@@ -493,6 +566,7 @@ static SGPlay *played(int64_t end, int64_t minutes) {
     [self checkBlackBox];
     [self checkImageSize];
     [self checkListening];
+    [self checkImport];
     NSLog(@"[harness] keep the screenshot");
     [self checkStutterThen:^{
         NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,

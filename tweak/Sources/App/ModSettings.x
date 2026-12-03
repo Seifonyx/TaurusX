@@ -1,3 +1,4 @@
+#import "Shared/PlaylistImport/PlaylistImport.h"
 #import "Shared/Audio/SGAudioPipeline.h"
 #import "Core/SGCore.h"
 #import "Settings/SGPage.h"
@@ -534,6 +535,7 @@ static UIViewController *modSettingsPage(void) {
         downloads,
         webJam,
         pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
+        pageRow(@"Import a playlist", @"square.and.arrow.down.on.square", ^UIViewController *{ return SGPlaylistImportPage(); }),
     ];
 
     NSMutableArray<SGModRow *> *look = [NSMutableArray arrayWithArray:@[
