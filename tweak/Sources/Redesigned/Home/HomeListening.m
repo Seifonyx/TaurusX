@@ -2,8 +2,8 @@
 #import "Shared/ListeningStats/SGPlayLog.h"
 #import "HomeListening.h"
 
-const CGFloat SGRListeningCardHeight = 168;
-static const CGFloat kPadding = 16, kChartHeight = 64, kDayHeight = 16, kBarWidth = 22;
+const CGFloat SGRListeningCardHeight = 176;
+static const CGFloat kPadding = 16, kChartHeight = 56, kDayHeight = 16, kBarWidth = 22;
 
 SGRListeningWeek SGRListeningWeekFrom(NSArray<SGPlay *> *plays, NSDate *now, NSCalendar *calendar) {
     SGRListeningWeek week = {{0}, 0, 0, 0};
@@ -128,6 +128,7 @@ NSString *SGRListeningCompared(int64_t weekMs, int64_t lastWeekMs) {
     _heading.frame = CGRectMake(kPadding, 14, inner, 18);
     _total.frame = CGRectMake(kPadding, 34, inner * 0.55, 30);
     _compared.frame = CGRectMake(kPadding, 64, inner, 16);
+    // The tallest bar stops 8 pt under the comparison line (it ends at 80).
     CGFloat baseline = self.bounds.size.height - 12 - kDayHeight - 4;
     double most = 0;
     for (int i = 0; i < 7; i++) most = MAX(most, _week.minutes[i]);

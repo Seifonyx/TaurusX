@@ -59,6 +59,8 @@ static void check(NSString *name, BOOL right, NSString *detail) {
     sg_checks++;
     if (!right) sg_failures++;
     NSLog(@"[harness] check %lu %@: %@ -- %@", (unsigned long)sg_checks, name, detail, right ? @"ok" : @"WRONG");
+    // The keeper's summary keeps "error:" lines, so a wrong check shows there by name.
+    if (!right) NSLog(@"[harness] error: check %lu %@: %@", (unsigned long)sg_checks, name, detail);
 }
 
 static SGKaraokeLine *timedLine(NSString *text, NSInteger start, NSInteger end) {
@@ -482,10 +484,11 @@ static SGPlay *played(int64_t end, int64_t minutes) {
             thursday = _listening.bars[3].frame.size.height, sunday = _listening.bars[6].frame.size.height;
     BOOL todayLit = [_listening.bars[3].backgroundColor isEqual:SGRAccent()] && ![_listening.bars[2].backgroundColor isEqual:SGRAccent()];
     BOOL sameFoot = fabs(CGRectGetMaxY(_listening.bars[0].frame) - CGRectGetMaxY(_listening.bars[6].frame)) < 0.5;
-    check(@"the listening card", [_listening.total.text isEqualToString:@"1 h 45 min"] && wednesday == 64 && monday == 32 && thursday == 16 &&
-              sunday == 3 && todayLit && sameFoot && [_listening.days[0].text isEqualToString:@"M"] && [_listening.days[6].text isEqualToString:@"S"],
-          [NSString stringWithFormat:@"bars Mon %.0f Wed %.0f Thu %.0f Sun %.0f pt, today lit %d, days %@ to %@", monday, wednesday, thursday, sunday,
-           todayLit, _listening.days[0].text, _listening.days[6].text]);
+    CGFloat clearance = CGRectGetMinY(_listening.bars[2].frame) - CGRectGetMaxY(_listening.compared.frame);
+    check(@"the listening card", [_listening.total.text isEqualToString:@"1 h 45 min"] && wednesday == 56 && monday == 28 && thursday == 14 &&
+              sunday == 3 && todayLit && sameFoot && clearance >= 8 && [_listening.days[0].text isEqualToString:@"M"] && [_listening.days[6].text isEqualToString:@"S"],
+          [NSString stringWithFormat:@"bars Mon %.0f Wed %.0f Thu %.0f Sun %.0f pt, %.0f pt under the words, today lit %d, days %@ to %@", monday, wednesday, thursday,
+           sunday, clearance, todayLit, _listening.days[0].text, _listening.days[6].text]);
 }
 
 #pragma mark playlist import
