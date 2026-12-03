@@ -239,7 +239,6 @@ static void placeTick(UISlider *slider) {
         button.titleLabel.font = font(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryExtraLarge);
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
         button.titleLabel.minimumScaleFactor = 0.75;
-        button.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
         [button setTitle:SGSoundPresetName(preset) forState:UIControlStateNormal];
         [button setTitleColor:primary() forState:UIControlStateNormal];
         [button setTitleColor:[primary() colorWithAlphaComponent:0.4] forState:UIControlStateHighlighted];

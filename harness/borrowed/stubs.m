@@ -14,7 +14,13 @@ BOOL HarnessReverbOn = NO;
 NSInteger HarnessPositionMs = 0;
 NSArray<SGKaraokeLine *> *HarnessLines;
 
-void SGLogMessage(NSString *message) { NSLog(@"[harness] tweak: %@", message); }
+NSMutableArray<NSString *> *HarnessLog;
+void SGLogMessage(NSString *message) {
+    NSLog(@"[harness] tweak: %@", message);
+    if (!HarnessLog) HarnessLog = [NSMutableArray array];
+    @synchronized (HarnessLog) { [HarnessLog addObject:message ?: @""]; }
+}
+NSString *SGLogContents(void) { return @""; }
 void SGRequireClasses(NSArray<NSString *> *names) {}
 BOOL SGFlag(NSString *key, BOOL fallback) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:key];

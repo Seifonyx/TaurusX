@@ -135,6 +135,8 @@ UIViewController *SGAboutPage(void) {
             withSymbol(SGPageRow(@"Device logs", ^UIViewController *{ return SGDeviceLogsPage(); }), @"list.bullet.rectangle"),
             withSymbol(SGActionRow(@"Welcome tour", nil, ^{ SGShowOnboarding(); }), @"map"),
         ]),
+        SGNotedSection(nil, SGDiagnosticsRows(),
+                       @"Kept on this iPhone; nothing is sent unless you share it."),
         SGSection(nil, @[
             withSymbol(SGHideRow(@"Test builds", @"Also install builds still being tested, before they are released to everyone",
                                  SGKeyUpdateTestBuilds), @"testtube.2"),

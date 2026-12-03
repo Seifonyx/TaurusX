@@ -6,7 +6,10 @@
 //   - the sung line in the playing bar (Redesigned/NowPlayingBar/BarLyricLine.m): over the artist's name, in its
 //     place and font, the artist back between lines;
 //   - Last.fm (Shared/LastFM/LastFMCore.m): which songs count and when, the call's signature against a known MD5,
-//     track.scrobble's parameters, and the scrobbler following a player (start, count once, again, paused load).
+//     track.scrobble's parameters, and the scrobbler following a player (start, count once, again, paused load);
+//   - the black box (Diagnostics/SGBlackBox.m): how the last session ended, put in words, and its own log lines;
+//   - the stutter log (Diagnostics/SGStutterLog.m), run for real: a view whose layout holds the screen 300 ms is
+//     logged by name.
 // The log ends with "borrowed checks: n of n right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
@@ -18,12 +21,25 @@
 #import "BarLyricLine.h"
 #import "LyricsFill.h"
 #import "Shared/LastFM/LastFM.h"
+#import "Diagnostics/SGBlackBox.h"
+#import "Diagnostics/SGStutterLog.h"
 
 extern double HarnessSpeed, HarnessReverb;
 extern float HarnessPitch;
 extern BOOL HarnessFollows;
 extern NSInteger HarnessPositionMs;
 extern NSArray<SGKaraokeLine *> *HarnessLines;
+extern NSMutableArray<NSString *> *HarnessLog;
+
+// Its layout holds the main thread, as a heavy view would.
+@interface SlowLayoutView : UIView
+@end
+@implementation SlowLayoutView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    usleep(300000);
+}
+@end
 
 static NSUInteger sg_checks, sg_failures;
 
@@ -326,6 +342,69 @@ static CGFloat alphaOf(UIColor *color) {
           [NSString stringWithFormat:@"%@; B heard %.0f s after the seek", [told componentsJoinedByString:@", "], heardB]);
 }
 
+#pragma mark black box and stutter log
+
+- (void)checkBlackBox {
+    NSString *clean = SGBlackBoxJudge(@{@"state": @"back", @"version": @"0.61"}), *none = SGBlackBoxJudge(nil),
+             *ended = SGBlackBoxJudge(@{@"state": @"ended"});
+    NSString *front = SGBlackBoxJudge(@{@"state": @"front", @"version": @"0.61"});
+    NSString *starting = SGBlackBoxJudge(@{@"state": @"launching", @"version": @"0.61"});
+    NSString *memory = SGBlackBoxJudge(@{@"state": @"front", @"version": @"0.61", @"memoryWarnings": @2});
+    NSString *thrown = SGBlackBoxJudge(@{@"state": @"front", @"version": @"0.61", @"exception": @"NSRangeException: index 3 beyond bounds"});
+    check(@"how the last session ended", !clean && !none && !ended && [front containsString:@"while on screen"] &&
+              [starting containsString:@"while starting"] && [memory containsString:@"2 memory warnings"] && [memory containsString:@"out of memory"] &&
+              [thrown containsString:@"NSRangeException"],
+          [NSString stringWithFormat:@"%@ | %@ | %@", front, memory, thrown]);
+
+    NSString *log = @"2026-12-03 10:00:00.000 [spotifyglass] before
+"
+                    @"2026-12-03 10:00:05.000 [spotifyglass] hang 1/1
+Spotify 0x1234
+"
+                    @"2026-12-03 10:00:06.500 [spotifyglass] one
+2026-12-03 10:00:07.000 [spotifyglass] two
+";
+    NSString *tail = SGBlackBoxTail(log, @"2026-12-03 10:00:05.000", 300);
+    NSString *lastTwo = SGBlackBoxTail(log, @"2026-12-03 10:00:05.000", 2);
+    BOOL rightTail = ![tail containsString:@"before"] && [tail containsString:@"Spotify 0x1234"] && [tail hasSuffix:@"two"] &&
+                     [tail componentsSeparatedByString:@"
+"].count == 4 && [lastTwo hasPrefix:@"2026-12-03 10:00:06.500"];
+    NSString *stamp = SGBlackBoxStamp([NSDate dateWithTimeIntervalSince1970:0]);
+    check(@"the last session's own lines", rightTail && stamp.length == 23,
+          [NSString stringWithFormat:@"%lu lines kept, the last two from %@", (unsigned long)[tail componentsSeparatedByString:@"
+"].count,
+           [lastTwo substringToIndex:MIN(lastTwo.length, (NSUInteger)23)]]);
+
+    NSString *line = SGStutterDescribe(0.24, @"SGRKaraokeView", 180, @"UILabel"), *bare = SGStutterDescribe(0.15, nil, -1, nil);
+    check(@"a stutter put in words", [line isEqualToString:@"stutter: 240 ms; slowest layout SGRKaraokeView 180 ms, last UILabel"] &&
+              [bare hasPrefix:@"stutter: 150 ms; nothing laid out"], line);
+}
+
+// Run for real: the watch on, a view laid out slowly, and the log read back.
+- (void)checkStutterThen:(void (^)(void))done {
+    SGStutterLogSetOn(YES);
+    SGStutterLogStart();
+    BOOL watching = SGStutterLogOn();
+    SlowLayoutView *slow = [[SlowLayoutView alloc] initWithFrame:CGRectMake(0, _page.bounds.size.height - 40, 40, 40)];
+    [_page addSubview:slow];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [slow setNeedsLayout];
+        [slow layoutIfNeeded];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            NSString *noted = nil;
+            @synchronized (HarnessLog) {
+                for (NSString *message in HarnessLog) if ([message hasPrefix:@"stutter: "] && [message containsString:@"ms;"]) noted = message;
+            }
+            NSUInteger count = SGStutterCount();
+            SGStutterLogSetOn(NO);
+            [slow removeFromSuperview];
+            check(@"the stutter log names the slow view", watching && count >= 1 && [noted containsString:@"SlowLayoutView"],
+                  [NSString stringWithFormat:@"%lu noted: %@", (unsigned long)count, noted ?: @"nothing logged"]);
+            done();
+        });
+    });
+}
+
 - (void)runChecks {
     [self checkPresets];
     [self checkShiftStore];
@@ -333,9 +412,12 @@ static CGFloat alphaOf(UIColor *color) {
     [self checkBarLine];
     [self checkFill];
     [self checkLastFM];
+    [self checkBlackBox];
     NSLog(@"[harness] keep the screenshot");
-    NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,
-          sg_failures ? @"FAIL" : @"PASS");
+    [self checkStutterThen:^{
+        NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,
+              sg_failures ? @"FAIL" : @"PASS");
+    }];
 }
 @end
 

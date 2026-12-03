@@ -58,3 +58,9 @@ SGModRow *SGAppIconRow(void);
 
 UIViewController *SGAboutPage(void);   // the Mod page
 UIViewController *SGDeviceLogsPage(void);
+// The same page for other text: its title, and what it shows (read again on refresh).
+UIViewController *SGTextLogPage(NSString *title, NSString *(^source)(void));
+// CloseLog.m: after Vesper closed unexpectedly while on screen, offers that session's log once, a few seconds after
+// launch (About > Ask after an unexpected close); and About's rows for it and the stutter log.
+void SGOfferCloseLogOnce(void);
+NSArray<SGModRow *> *SGDiagnosticsRows(void);

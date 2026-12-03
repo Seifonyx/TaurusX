@@ -850,4 +850,5 @@ static void updatePlanBadge(UIView *root) {
     SGRegisterPages();
     SGCheckSigningOnce();
     SGOfferTweakRepairOnce();
+    SGOfferCloseLogOnce();
 }

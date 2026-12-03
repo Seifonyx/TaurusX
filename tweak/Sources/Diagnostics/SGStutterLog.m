@@ -1,0 +1,157 @@
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import "Core/SGCore.h"
+#import "SGStutterLog.h"
+
+NSString *const SGStutterLogDidChangeNotification = @"SGStutterLogDidChangeNotification";
+const double SGStutterThreshold = 0.1;
+// Each stutter is logged, but no more than one line a second; the ones between are counted into the next line.
+static const double kQuietBetweenLines = 1.0;
+
+NSString *SGStutterDescribe(double gapSeconds, NSString *slowest, double slowestMs, NSString *last) {
+    NSMutableString *line = [NSMutableString stringWithFormat:@"stutter: %.0f ms", gapSeconds * 1000];
+    if (slowestMs >= 0 && slowest.length) {
+        [line appendFormat:@"; slowest layout %@ %.0f ms", slowest, slowestMs];
+        if (last.length && ![last isEqualToString:slowest]) [line appendFormat:@", last %@", last];
+    } else {
+        [line appendString:@"; nothing laid out (drawing, decoding or work on the main thread)"];
+    }
+    return line;
+}
+
+#pragma mark - the layouts
+
+static BOOL sg_watching;
+static Class sg_lastClass, sg_slowClass;
+static double sg_slowSeconds = -1;
+static void (*sg_originalLayout)(id, SEL, CALayer *);
+
+static void watchedLayout(UIView *self, SEL _cmd, CALayer *layer) {
+    if (!sg_watching) {
+        sg_originalLayout(self, _cmd, layer);
+        return;
+    }
+    CFTimeInterval start = CACurrentMediaTime();
+    sg_originalLayout(self, _cmd, layer);
+    double took = CACurrentMediaTime() - start;
+    Class kind = object_getClass(self);
+    sg_lastClass = kind;
+    if (took > sg_slowSeconds) {
+        sg_slowSeconds = took;
+        sg_slowClass = kind;
+    }
+}
+
+static void hookLayouts(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method method = class_getInstanceMethod(UIView.class, @selector(layoutSublayersOfLayer:));
+        if (!method) {
+            SGLog(@"stutter: no layoutSublayersOfLayer: on UIView, layouts not named");
+            return;
+        }
+        sg_originalLayout = (void (*)(id, SEL, CALayer *))method_setImplementation(method, (IMP)watchedLayout);
+    });
+}
+
+#pragma mark - the frames
+
+@interface SGStutterWatch : NSObject
+@property (nonatomic, strong) CADisplayLink *link;
+@property (nonatomic) CFTimeInterval last, lastLine;
+@property (nonatomic) NSUInteger count, unlogged;
+@end
+
+@implementation SGStutterWatch
+
++ (instancetype)shared {
+    static SGStutterWatch *watch;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ watch = [SGStutterWatch new]; });
+    return watch;
+}
+
+- (void)start {
+    if (self.link) return;
+    hookLayouts();
+    // The link keeps the watch, which lives for the app anyway.
+    self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    self.last = 0;
+    sg_watching = YES;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(paused) name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(resumed) name:UIApplicationDidBecomeActiveNotification object:nil];
+    SGLog(@"stutter: watching for frames %.0f ms apart or more", SGStutterThreshold * 1000);
+}
+
+- (void)stop {
+    if (!self.link) return;
+    [self.link invalidate];
+    self.link = nil;
+    sg_watching = NO;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    SGLog(@"stutter: stopped watching, %lu noted", (unsigned long)self.count);
+}
+
+- (void)paused {
+    self.link.paused = YES;
+}
+
+- (void)resumed {
+    // The gap while away is not a stutter.
+    self.last = 0;
+    self.link.paused = NO;
+}
+
+- (void)tick:(CADisplayLink *)link {
+    CFTimeInterval now = link.timestamp;
+    double gap = self.last > 0 ? now - self.last : 0;
+    self.last = now;
+    BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    if (gap >= SGStutterThreshold && active) {
+        self.count++;
+        if (now - self.lastLine >= kQuietBetweenLines) {
+            NSString *line = SGStutterDescribe(gap, sg_slowClass ? NSStringFromClass(sg_slowClass) : nil,
+                                               sg_slowClass ? sg_slowSeconds * 1000 : -1, sg_lastClass ? NSStringFromClass(sg_lastClass) : nil);
+            if (self.unlogged) line = [line stringByAppendingFormat:@" (+%lu more since the last line)", (unsigned long)self.unlogged];
+            SGLog(@"%@", line);
+            self.lastLine = now;
+            self.unlogged = 0;
+        } else {
+            self.unlogged++;
+        }
+    }
+    sg_slowClass = nil;
+    sg_slowSeconds = -1;
+}
+
+@end
+
+BOOL SGStutterLogOn(void) {
+    return SGFlag(SGKeyStutterLog, NO);
+}
+
+void SGStutterLogSetOn(BOOL on) {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:SGKeyStutterLog];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGStutterLogDidChangeNotification object:nil];
+}
+
+NSUInteger SGStutterCount(void) {
+    return SGStutterWatch.shared.count;
+}
+
+static void follow(void) {
+    if (SGStutterLogOn()) [SGStutterWatch.shared start];
+    else [SGStutterWatch.shared stop];
+}
+
+void SGStutterLogStart(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:SGStutterLogDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification *note) { follow(); }];
+        follow();
+    });
+}

@@ -5,14 +5,16 @@
 
 @interface SGDeviceLogsPageController : SGPage
 @property (nonatomic, copy) NSString *contents;
+@property (nonatomic, copy) NSString *(^source)(void);
 @end
 
 @implementation SGDeviceLogsPageController
 
-- (instancetype)init {
+- (instancetype)initWithTitle:(NSString *)title source:(NSString *(^)(void))source {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = @"Device Logs";
-    _contents = SGLogContents();
+    self.title = title;
+    _source = [source copy];
+    _contents = source();
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Copy"
                                                                               style:UIBarButtonItemStylePlain
                                                                              target:self action:@selector(copyLogs)];
@@ -82,7 +84,7 @@
 }
 
 - (void)refreshLogs {
-    self.contents = SGLogContents();
+    self.contents = self.source();
     [self.tableView reloadData];
 }
 
@@ -106,5 +108,9 @@
 @end
 
 UIViewController *SGDeviceLogsPage(void) {
-    return [SGDeviceLogsPageController new];
+    return [[SGDeviceLogsPageController alloc] initWithTitle:@"Device Logs" source:^NSString *{ return SGLogContents(); }];
+}
+
+UIViewController *SGTextLogPage(NSString *title, NSString *(^source)(void)) {
+    return [[SGDeviceLogsPageController alloc] initWithTitle:title source:source];
 }
