@@ -229,6 +229,8 @@ void SGLastFMStart(void) {
 @end
 
 @implementation SGLastFMSignIn
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 - (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
     UIWindow *window = SGTopController().view.window;
     if (window) return window;
@@ -238,6 +240,7 @@ void SGLastFMStart(void) {
     }
     return [UIWindow new];
 }
+#pragma clang diagnostic pop
 @end
 
 static SGLastFMSignIn *sg_signIn;
@@ -272,6 +275,9 @@ static void openSignIn(void) {
     NSString *address = [NSString stringWithFormat:@"https://www.last.fm/api/auth/?api_key=%@&cb=%@", escaped(key),
                          escaped([kCallbackScheme stringByAppendingString:@"://auth"])];
     sg_signIn = [SGLastFMSignIn new];
+    // The callback form that takes an ASWebAuthenticationSessionCallback is iOS 17.4 and later; this build reaches 16.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     sg_signIn.session = [[ASWebAuthenticationSession alloc] initWithURL:[NSURL URLWithString:address] callbackURLScheme:kCallbackScheme
                                                       completionHandler:^(NSURL *callback, NSError *error) {
         NSString *token = nil;
@@ -285,6 +291,7 @@ static void openSignIn(void) {
         }
         finishSignIn(token);
     }];
+#pragma clang diagnostic pop
     sg_signIn.session.presentationContextProvider = sg_signIn;
     [sg_signIn.session start];
 }
@@ -296,7 +303,7 @@ static NSString *trimmed(NSString *text) {
 }
 
 // Asks for the account's API key and shared secret, then opens Last.fm's sign-in.
-static void connect(void) {
+static void askToConnect(void) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Connect Last.fm"
         message:@"Create an API account at last.fm/api/account/create (any name, no callback needed), then enter its API key and shared secret. They stay in this iPhone's Keychain."
         preferredStyle:UIAlertControllerStyleAlert];
@@ -337,7 +344,7 @@ NSArray<SGModRow *> *SGLastFMRows(void) {
         return SGLastFMConnected() ? (user.length ? user : @"Connected") : @"Connect";
     }, ^{
         if (!SGLastFMConnected()) {
-            connect();
+            askToConnect();
             return;
         }
         UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Last.fm" message:nil
