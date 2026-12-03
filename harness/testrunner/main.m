@@ -144,8 +144,7 @@ static void check(BOOL right, NSString *what) {
     BOOL went = done.location != NSNotFound && after >= 0.5 && after < 8 && [out containsString:@"step 2: wait"] && [out containsString:@"== done"];
     [self put:@{@"id": @"ask-2", @"steps": @[@{@"do": @"ask", @"text": @"Open nothing", @"until": @{@"id": @"harness.never"}, @"s": @1}]}];
     self.askWent = went;
-    NSLog(@"[harness] ask-1 results:
-%@", out);
+    NSLog(@"[harness] ask-1 results:\n%@", out);
     [self performSelector:@selector(sixth) withObject:nil afterDelay:4];
 }
 
