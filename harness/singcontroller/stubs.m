@@ -8,6 +8,7 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
     return value ? [value boolValue] : fallback;
 }
+void SGSetEnabled(NSString *key, BOOL on) { [NSUserDefaults.standardUserDefaults setBool:on forKey:key]; }
 BOOL SGHeadGesturesAvailable(void) { return NO; }
 void SGHeadMotionAskPermission(void) {}
 void SGHeadMotionListen(NSString *name, void (^handler)(CMDeviceMotion *motion)) {}
