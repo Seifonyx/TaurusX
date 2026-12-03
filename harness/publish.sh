@@ -2,7 +2,7 @@
 # A new version.txt on taurus-060 becomes a pre-release, a test build: the in-app update skips pre-releases unless its
 # Test builds switch is on (the developer's phone), so nobody else gets a build before it is confirmed on a device.
 # Once it is, it is made a release, the same files, for everyone:
-#     gh release edit v<version> -R Seifonyx/TaurusX --prerelease=false --latest
+#     gh release edit v<version> -R Seifonyx/Vesper --prerelease=false --latest
 # After harness/package.sh,
 # from the repository's root, with GH_TOKEN and GITHUB_REPOSITORY set:
 #     sh harness/publish.sh <commit>

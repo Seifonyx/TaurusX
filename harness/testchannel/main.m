@@ -50,7 +50,7 @@ static NSDictionary *RunWaiting;
         body = read;
     }
     NSDictionary *json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
-    NSString *path = [request.URL.path stringByReplacingOccurrencesOfString:@"/repos/Seifonyx/TaurusX-tests/contents/" withString:@""];
+    NSString *path = [request.URL.path stringByReplacingOccurrencesOfString:@"/repos/Seifonyx/Vesper-tests/contents/" withString:@""];
     NSString *method = request.HTTPMethod;
     NSInteger status = 404;
     NSDictionary *answer = @{};

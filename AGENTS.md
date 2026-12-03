@@ -96,7 +96,7 @@ build of `taurus-060` is published as a GitHub **pre-release**, a test build (`h
 update skips pre-releases unless Settings > About > Test builds is on, which only the owner's phone has. When
 the owner confirms a build on the device, make that same build the release for everyone:
 
-    gh release edit v<version> -R Seifonyx/TaurusX --prerelease=false --latest
+    gh release edit v<version> -R Seifonyx/Vesper --prerelease=false --latest
 
 Never promote a build that is not confirmed. "Released" below means published as a test build.
 
@@ -128,7 +128,7 @@ artifact, or by a passed `keeper tests` check run on it.
 each push to taurus-060 and test/* as it comes, so a push does not wait for GitHub to give a Mac. While a keeper is in
 its loop, the workflow's own run of a push skips its Mac job (`route`), and the keeper takes it: results are check
 runs on the commit, `keeper tests` (test branches) and `keeper release` (taurus-060), with the checks' lines as the
-summary and the end of the log as the text (`gh api repos/Seifonyx/TaurusX/commits/<sha>/check-runs`). Before 6 hours
+summary and the end of the log as the text (`gh api repos/Seifonyx/Vesper/commits/<sha>/check-runs`). Before 6 hours
 the keeper starts the next one, and a schedule every 20 minutes starts one if none is running or waiting. With no keeper,
 the workflow's Mac job runs as before. Packaging and publishing are `harness/package.sh` and `harness/publish.sh`, used
 by both. A harness is only a model of

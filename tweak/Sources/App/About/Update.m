@@ -8,7 +8,7 @@
 #import "About.h"
 #import "Relaunch.h"
 
-static NSString *const kGitHubURL = @"https://api.github.com/repos/Seifonyx/TaurusX/releases?per_page=20";
+static NSString *const kGitHubURL = @"https://api.github.com/repos/Seifonyx/Vesper/releases?per_page=20";
 NSString *const SGUpdateCheckedNotification = @"spotifyglass.update.checked.notification";
 
 static NSString *const kLatestRelease = @"spotifyglass.update.taurus.latest";

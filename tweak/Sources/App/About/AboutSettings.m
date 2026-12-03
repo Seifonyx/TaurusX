@@ -89,7 +89,7 @@ static void askForTestToken(void) {
     BOOL set = SGTestChannelToken() != nil;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test channel token"
         message:set ? @"A token is set. Paste a new one to replace it, or remove it."
-                    : @"Paste the fine-grained GitHub token made for the TaurusX-tests repository (contents: read and write)."
+                    : @"Paste the fine-grained GitHub token made for the Vesper-tests repository (contents: read and write)."
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"github_pat_...";

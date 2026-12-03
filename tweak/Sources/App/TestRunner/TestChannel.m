@@ -22,7 +22,7 @@
 #import "App/About/About.h"
 #import "TestRunner.h"
 
-static NSString *const kRepo = @"Seifonyx/TaurusX-tests";
+static NSString *const kRepo = @"Seifonyx/Vesper-tests";
 static NSString *const kKeychainService = @"spotifyglass.testchannel";
 static NSString *const kKeychainAccount = @"github";
 static NSString *const kLastRunKey = @"spotifyglass.testchannel.lastRun";
