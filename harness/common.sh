@@ -29,7 +29,13 @@ build_app() {
         -Wno-deprecated-declarations \
         $sources \
         -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation ${HARNESS_LDFLAGS:-} \
-        -o "$OUT/$name.app/$name"
+        -o "$OUT/$name.app/$name" 2> "$OUT/clang.log" || {
+        cat "$OUT/clang.log" >&2
+        # The keeper's summary keeps "error:" lines: a link that fails says which symbols it missed.
+        grep -E '^ *"_[^"]+", referenced from|duplicate symbol' "$OUT/clang.log" | sed 's/^ */error: link: /' | sort -u | head -20 >&2
+        return 1
+    }
+    cat "$OUT/clang.log" >&2
     cat > "$OUT/$name.app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
