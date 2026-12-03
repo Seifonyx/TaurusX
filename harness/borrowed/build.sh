@@ -4,4 +4,4 @@
 . "$(dirname "$0")/../common.sh"
 HARNESS_CFLAGS="-I$SRC/Shared/Player -I$SRC/Redesigned/NowPlayingBar -I$SRC/Redesigned/Lyrics"
 build_app BorrowedHarness pw.taurus.borrowedharness "Shared/Player/SpeedPitchMenu.x" \
-    "Shared/Player/SpeedPitchPresets.m Shared/Lyrics/LyricsShift.m Redesigned/Player/PlayerLyricsShift.m Redesigned/NowPlayingBar/BarLyricLine.m Redesigned/Lyrics/LyricsFill.m Redesigned/Player/PlayerLyricsPeek.m Redesigned/Kit/SGRTokens.m Shared/Lyrics/KaraokeTiming.m Shared/AdBlock/Protobuf.m Shared/LastFM/LastFMCore.m Diagnostics/SGBlackBox.m Diagnostics/SGStutterLog.m"
+    "Shared/Player/SpeedPitchPresets.m Shared/Lyrics/LyricsShift.m Redesigned/Player/PlayerLyricsShift.m Redesigned/NowPlayingBar/BarLyricLine.m Redesigned/Lyrics/LyricsFill.m Redesigned/Player/PlayerLyricsPeek.m Redesigned/Kit/SGRTokens.m Shared/Lyrics/KaraokeTiming.m Shared/AdBlock/Protobuf.m Shared/LastFM/LastFMCore.m Diagnostics/SGBlackBox.m Diagnostics/SGStutterLog.m Shared/Images/SGImageSize.m"

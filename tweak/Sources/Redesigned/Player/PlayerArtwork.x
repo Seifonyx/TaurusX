@@ -23,6 +23,7 @@
 #import "PlayerLocalCanvas.h"
 #import "Player.h"
 #import "PlayerCoverPick.h"
+#import "Shared/Images/SGImageSize.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -393,7 +394,7 @@ static UIImage *customCoverOf(SPTPlayerTrack *track) {
     });
     UIImage *image = [kept objectForKey:path];
     if (!image) {
-        image = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
+        image = SGMarkedCover(SGImageFromFile(path, UIScreen.mainScreen.bounds.size.width));
         if (image) [kept setObject:image forKey:path];
     }
     return image;

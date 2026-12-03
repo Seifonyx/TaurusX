@@ -11,6 +11,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Images/SGImageSize.h"
 
 static const CGFloat kCoverMinWidth = 200;
 static char kImageKey, kTrackKey, kOfficialImageKey;
@@ -44,7 +45,7 @@ static void fill(UIImageView *view) {
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSString *coverPath = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
-    UIImage *cover = coverPath ? [UIImage imageWithContentsOfFile:coverPath] : SGLocalFileFallbackCover(track);
+    UIImage *cover = coverPath ? SGImageFromFile(coverPath, UIScreen.mainScreen.bounds.size.width) : SGLocalFileFallbackCover(track);
     if (!cover) return;
     UIImage *ours = objc_getAssociatedObject(view, &kImageKey);
     NSString *ourTrack = objc_getAssociatedObject(view, &kTrackKey);
@@ -70,7 +71,7 @@ static UIImage *nativeCurrentCustomCover(void) {
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSString *path = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
-    return path.length ? [UIImage imageWithContentsOfFile:path] : nil;
+    return path.length ? SGImageFromFile(path, UIScreen.mainScreen.bounds.size.width) : nil;
 }
 
 static BOOL nativePlayerCoverImage(UIImageView *view) {

@@ -11,6 +11,7 @@
 #import "Core/SGCore.h"
 #import "LocalFiles.h"
 #import "LocalMatch.h"
+#import "Shared/Images/SGImageSize.h"
 
 static NSString *const kLocalPrefix = @"spotify:local:";
 // A cover is kept no larger than this on its longer side; the player draws it at under half that.
@@ -78,7 +79,7 @@ UIImage *SGLocalFileCoverForRowTitle(NSString *title) {
     NSString *path = SGLocalFileCoverPath(@{@"cover": name});
     UIImage *image = path ? [images objectForKey:path] : nil;
     if (!image && path) {
-        image = [UIImage imageWithContentsOfFile:path];
+        image = SGImageFromFile(path, UIScreen.mainScreen.bounds.size.width);
         if (image) [images setObject:image forKey:path];
     }
     return image;

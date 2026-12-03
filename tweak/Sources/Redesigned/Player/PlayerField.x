@@ -27,6 +27,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "SGRSpectrum.h"
 #import "Shaders/SGRShaders.h"
+#import "Shared/Images/SGImageSize.h"
 #import <PhotosUI/PhotosUI.h>
 
 // Past the plane's edges: above for the pull that dismisses the player, below for the bounce at the end
@@ -71,7 +72,7 @@ UIImage *SGRPlayerPictureImage(void) {
     if ([photoID isEqualToString:cachedID] && cachedImage) return cachedImage;
     NSString *path = picturePathFor(photoID);
     NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
-    UIImage *image = data ? [UIImage imageWithData:data] : nil;
+    UIImage *image = data ? SGImageFromData(data, SGImageScreenPoints()) : nil;
     cachedID = [photoID copy];
     cachedImage = image;
     return image;

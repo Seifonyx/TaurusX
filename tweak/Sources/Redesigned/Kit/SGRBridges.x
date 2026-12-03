@@ -4,6 +4,7 @@
 #import "SGRBridges.h"
 #import "SGRedesign.h"
 #import "SGRRestyle.h"
+#import "Shared/Images/SGImageSize.h"
 
 #pragma mark - now playing artwork
 
@@ -147,7 +148,7 @@ static void followPlayer(void) {
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSString *coverPath = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
     if (coverPath) {
-        UIImage *cover = [UIImage imageWithContentsOfFile:coverPath];
+        UIImage *cover = SGImageFromFile(coverPath, UIScreen.mainScreen.bounds.size.width);
         if (cover) {
             NSString *key = [NSString stringWithFormat:@"custom:%@:%@", uri, coverPath.lastPathComponent];
             sg_wantedKey = key;

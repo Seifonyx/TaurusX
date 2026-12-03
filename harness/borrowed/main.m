@@ -9,7 +9,9 @@
 //     track.scrobble's parameters, and the scrobbler following a player (start, count once, again, paused load);
 //   - the black box (Diagnostics/SGBlackBox.m): how the last session ended, put in words, and its own log lines;
 //   - the stutter log (Diagnostics/SGStutterLog.m), run for real: a view whose layout holds the screen 300 ms is
-//     logged by name.
+//     logged by name;
+//   - pictures decoded at the size shown (Shared/Images/SGImageSize.m): a large cover read at 64 points, a small one
+//     kept as it is.
 // The log ends with "borrowed checks: n of n right -- PASS".
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
@@ -23,6 +25,7 @@
 #import "Shared/LastFM/LastFM.h"
 #import "Diagnostics/SGBlackBox.h"
 #import "Diagnostics/SGStutterLog.h"
+#import "Shared/Images/SGImageSize.h"
 
 extern double HarnessSpeed, HarnessReverb;
 extern float HarnessPitch;
@@ -405,6 +408,30 @@ Spotify 0x1234
     });
 }
 
+#pragma mark pictures at the size shown
+
+- (void)checkImageSize {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIImage *(^picture)(CGSize) = ^UIImage *(CGSize size) {
+        return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.systemIndigoColor setFill];
+            UIRectFill(CGRectMake(0, 0, size.width, size.height));
+        }];
+    };
+    NSData *large = UIImageJPEGRepresentation(picture(CGSizeMake(1600, 1000)), 0.9), *small = UIImagePNGRepresentation(picture(CGSizeMake(100, 80)));
+    CGFloat scale = UIScreen.mainScreen.scale;
+    UIImage *bar = SGImageFromData(large, 64), *kept = SGImageFromData(small, 64), *nothing = SGImageFromData([@"no picture" dataUsingEncoding:NSUTF8StringEncoding], 64);
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"harness-cover.jpg"];
+    [large writeToFile:path atomically:YES];
+    UIImage *fromFile = SGImageFromFile(path, 100);
+    size_t barPixels = CGImageGetWidth(bar.CGImage), keptPixels = CGImageGetWidth(kept.CGImage), filePixels = CGImageGetWidth(fromFile.CGImage);
+    check(@"pictures decoded at the size shown", barPixels == (size_t)ceil(64 * scale) && fabs((double)CGImageGetHeight(bar.CGImage) - 64 * scale * 1000 / 1600) <= 1 &&
+              fabs(bar.size.width - 64) < 0.5 && keptPixels == 100 && !nothing && filePixels == (size_t)ceil(100 * scale),
+          [NSString stringWithFormat:@"1600 px read as %zu px (%.0f pt), 100 px kept as %zu px, from a file %zu px, no picture %@", barPixels,
+           bar.size.width, keptPixels, filePixels, nothing ? @"read" : @"nil"]);
+}
+
 - (void)runChecks {
     [self checkPresets];
     [self checkShiftStore];
@@ -413,6 +440,7 @@ Spotify 0x1234
     [self checkFill];
     [self checkLastFM];
     [self checkBlackBox];
+    [self checkImageSize];
     NSLog(@"[harness] keep the screenshot");
     [self checkStutterThen:^{
         NSLog(@"[harness] borrowed checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures), (unsigned long)sg_checks,

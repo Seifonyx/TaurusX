@@ -12,6 +12,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "NowPlayingBar.h"
 #import "BarLyricLine.h"
+#import "Shared/Images/SGImageSize.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -230,7 +231,7 @@ static UIImage *customCardCover(void) {
     // edits' notification forgets it (below).
     if (![sg_barCoverPath isEqualToString:path] || !sg_barCover) {
         sg_barCoverPath = path;
-        sg_barCover = SGMarkedCover([UIImage imageWithContentsOfFile:path]);
+        sg_barCover = SGMarkedCover(SGImageFromFile(path, 64));   // shown at 48 points
     }
     return sg_barCover;
 }
