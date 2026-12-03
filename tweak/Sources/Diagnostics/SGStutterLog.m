@@ -26,6 +26,15 @@ static BOOL sg_watching;
 static Class sg_lastClass, sg_slowClass;
 static double sg_slowSeconds = -1;
 static void (*sg_originalLayout)(id, SEL, CALayer *);
+static void (*sg_originalLayerLayout)(CALayer *, SEL);
+
+static void noteLayout(Class kind, double took) {
+    sg_lastClass = kind;
+    if (took > sg_slowSeconds) {
+        sg_slowSeconds = took;
+        sg_slowClass = kind;
+    }
+}
 
 static void watchedLayout(UIView *self, SEL _cmd, CALayer *layer) {
     if (!sg_watching) {
@@ -34,24 +43,30 @@ static void watchedLayout(UIView *self, SEL _cmd, CALayer *layer) {
     }
     CFTimeInterval start = CACurrentMediaTime();
     sg_originalLayout(self, _cmd, layer);
-    double took = CACurrentMediaTime() - start;
-    Class kind = object_getClass(self);
-    sg_lastClass = kind;
-    if (took > sg_slowSeconds) {
-        sg_slowSeconds = took;
-        sg_slowClass = kind;
+    noteLayout(object_getClass(self), CACurrentMediaTime() - start);
+}
+
+// Newer UIKit can lay a view out without going through its layoutSublayersOfLayer:, but every layout still goes
+// through the layer's own layoutSublayers; the view that owns the layer is the one named.
+static void watchedLayerLayout(CALayer *self, SEL _cmd) {
+    if (!sg_watching) {
+        sg_originalLayerLayout(self, _cmd);
+        return;
     }
+    CFTimeInterval start = CACurrentMediaTime();
+    sg_originalLayerLayout(self, _cmd);
+    id owner = self.delegate;
+    noteLayout(object_getClass(owner ?: self), CACurrentMediaTime() - start);
 }
 
 static void hookLayouts(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         Method method = class_getInstanceMethod(UIView.class, @selector(layoutSublayersOfLayer:));
-        if (!method) {
-            SGLog(@"stutter: no layoutSublayersOfLayer: on UIView, layouts not named");
-            return;
-        }
-        sg_originalLayout = (void (*)(id, SEL, CALayer *))method_setImplementation(method, (IMP)watchedLayout);
+        if (method) sg_originalLayout = (void (*)(id, SEL, CALayer *))method_setImplementation(method, (IMP)watchedLayout);
+        Method layer = class_getInstanceMethod(CALayer.class, @selector(layoutSublayers));
+        if (layer) sg_originalLayerLayout = (void (*)(CALayer *, SEL))method_setImplementation(layer, (IMP)watchedLayerLayout);
+        if (!method && !layer) SGLog(@"stutter: no layout methods found, layouts not named");
     });
 }
 

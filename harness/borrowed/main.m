@@ -46,9 +46,22 @@ extern NSMutableArray<NSString *> *HarnessLog;
 // Its layout holds the main thread, as a heavy view would.
 @interface SlowLayoutView : UIView
 @end
+// How the slow layout was reached, shown when the stutter check is wrong.
+static NSString *sg_slowStack;
 @implementation SlowLayoutView
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (!sg_slowStack) {
+        NSArray *frames = NSThread.callStackSymbols;
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSUInteger i = 1; i < MIN(frames.count, (NSUInteger)9); i++) {
+            NSString *frame = frames[i];
+            NSRange bracket = [frame rangeOfString:@"["];
+            [names addObject:bracket.location != NSNotFound ? [frame substringFromIndex:bracket.location]
+                                                           : [frame substringFromIndex:MIN(frame.length, (NSUInteger)59)]];
+        }
+        sg_slowStack = [names componentsJoinedByString:@" < "];
+    }
     usleep(300000);
 }
 @end
@@ -411,7 +424,8 @@ static CGFloat alphaOf(UIColor *color) {
             SGStutterLogSetOn(NO);
             [slow removeFromSuperview];
             check(@"the stutter log names the slow view", watching && count >= 1 && [noted containsString:@"SlowLayoutView"],
-                  [NSString stringWithFormat:@"%lu noted: %@", (unsigned long)count, noted ?: @"nothing logged"]);
+                  [NSString stringWithFormat:@"%lu noted: %@; laid out from %@", (unsigned long)count, noted ?: @"nothing logged",
+                   sg_slowStack ?: @"nowhere"]);
             done();
         });
     });
