@@ -4,6 +4,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGGlowSwitch.h"
+#import "App/SettingsMerge.h"
 #import "Native/Home/Home.h"
 #import "Shared/AdBlock/AdBlock.h"
 #import "Shared/Player/PlayerSettings.h"
@@ -241,6 +242,16 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     self.tableView.tableHeaderView = _masthead;
 
     if (self.embedded) {
+        // One page with Spotify's (3 December): the Vesper title and every row in one list, no groups, cards,
+        // version card or search; the version and updates are under About Vesper.
+        NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
+        for (SGModSection *section in _allSections) [rows addObjectsFromArray:section.rows];
+        _allSections = @[SGSection(nil, rows)];
+        [self setSections:_allSections];
+        for (UIView *view in _quickCards) [view removeFromSuperview];
+        _quickCards = @[];
+        [_versionCard removeFromSuperview];
+        [_searchField removeFromSuperview];
         self.tableView.scrollEnabled = NO;
         self.tableView.backgroundColor = UIColor.clearColor;
         self.tableView.scrollsToTop = NO;
@@ -373,12 +384,16 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
     if (self.embedded) _mastheadTitle.font = [SGSpotifyHeadingFont() fontWithSize:28];
     _mastheadTitle.frame = CGRectMake(side + (self.embedded ? 0 : 4), y, width - 2 * side, 41);
     y += 41 + 14;
-    if (!_searching) {
+    if (self.embedded) {
+        y -= 6;
+    } else if (!_searching) {
         _versionCard.frame = CGRectMake(side, y, width - 2 * side, 80);
         y += 80 + 16;
     }
-    _searchField.frame = CGRectMake(side, y, width - 2 * side, 40);
-    y += 40 + 16;
+    if (!self.embedded) {
+        _searchField.frame = CGRectMake(side, y, width - 2 * side, 40);
+        y += 40 + 16;
+    }
     if (!_searching && _quickCards.count) {
         CGFloat gap = 10, cardWidth = floor((width - 2 * side - gap) / 2), cardHeight = 96;
         for (NSUInteger i = 0; i < _quickCards.count; i++) {
@@ -567,33 +582,25 @@ void SGOpenModSettings(UIView *source) {
     SGShowPage(nav.topViewController ?: SGTopController(), modSettingsPage());
 }
 
-static char kEmbedKey, kEmbedInsetKey;
+static char kEmbedKey;
 
-// TaurusX's page under Spotify's own settings list: placed after the list's last row, as tall as all its rows,
-// with the list's bottom inset grown by as much so the one page scrolls through both.
+// Vesper's page under Spotify's own settings list, as tall as all its rows, laid out with SettingsMerge: Spotify's
+// title over its rows, Vesper's where Spotify's Log out was, and Log out last.
 static void placeEmbedded(UICollectionView *list, SGTaurusSettingsPage *page) {
     UITableView *table = page.tableView;
-    if (table.superview != list) [list addSubview:table];
     CGFloat width = list.bounds.size.width;
     if (width <= 0) return;
-    // TaurusX's rows take Spotify's fonts once its rows are there to read them from.
+    // Vesper's rows take Spotify's fonts once its rows are there to read them from.
     if (SGSpotifyLookFrom(list, table)) {
         [table reloadData];
         [page.view setNeedsLayout];
         [table layoutIfNeeded];
     }
     if (table.bounds.size.width != width) {
-        table.frame = CGRectMake(0, list.contentSize.height, width, MAX(table.bounds.size.height, 600));
+        table.frame = CGRectMake(0, table.frame.origin.y, width, MAX(table.bounds.size.height, 600));
         [table layoutIfNeeded];
     }
-    CGFloat height = ceil(table.contentSize.height);
-    table.frame = CGRectMake(0, list.contentSize.height, width, height);
-    CGFloat applied = [objc_getAssociatedObject(list, &kEmbedInsetKey) doubleValue];
-    if (fabs(applied - height) < 0.5) return;
-    UIEdgeInsets inset = list.contentInset;
-    inset.bottom += height - applied;
-    objc_setAssociatedObject(list, &kEmbedInsetKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    list.contentInset = inset;
+    SGSettingsMergePlace(list, table, ceil(table.contentSize.height), [SGSpotifyHeadingFont() fontWithSize:28]);
 }
 
 static void removeEmbedded(UICollectionView *list) {
@@ -602,11 +609,8 @@ static void removeEmbedded(UICollectionView *list) {
     [page willMoveToParentViewController:nil];
     [page.tableView removeFromSuperview];
     [page removeFromParentViewController];
-    UIEdgeInsets inset = list.contentInset;
-    inset.bottom -= [objc_getAssociatedObject(list, &kEmbedInsetKey) doubleValue];
-    list.contentInset = inset;
+    SGSettingsMergeRemove(list);
     objc_setAssociatedObject(list, &kEmbedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(list, &kEmbedInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static UIViewController *settingsListIn(UIViewController *page, Class kind) {
