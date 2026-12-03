@@ -371,7 +371,7 @@ static void checkNames(SGHarnessChrome *chrome) {
     if (system) collectTabButtons(system, buttons);
     NSMutableArray<NSString *> *seen = [NSMutableArray array];
     for (UIView *button in buttons) [seen addObject:button.accessibilityLabel ?: @"(none)"];
-    NSArray<NSString *> *names = @[ @"Home", @"Search", @"Your Library" ];
+    NSArray<NSString *> *names = @[ @"Home", @"Search", @"Your Library", @"Create" ];
     NSUInteger right = 0, total = 0;
     total++; if (system.items.count == names.count) right++;
     NSLog(@"[harness] tab items %lu, buttons read as: %@", (unsigned long)system.items.count, [seen componentsJoinedByString:@" | "]);

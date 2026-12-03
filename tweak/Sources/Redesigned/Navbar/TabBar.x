@@ -476,7 +476,41 @@ static void applyMinimized(UIView *stockBar, BOOL animated) {
 
 #pragma mark - the system bar
 
+// UIKit draws each item as a _UITabButton, in two copies (the selected look and the plain one), and does not hand an
+// item's accessibilityLabel on to its button (3 December: the three glass tabs read "(null)" on the phone). Each row of
+// buttons is named here after the items, in order along the row, for VoiceOver and the phone's test runner.
+static void collectTabButtons(UIView *root, NSMutableDictionary<NSValue *, NSMutableArray<UIView *> *> *rows) {
+    for (UIView *sub in root.subviews) {
+        if ([NSStringFromClass(sub.class) isEqualToString:@"_UITabButton"]) {
+            NSValue *key = [NSValue valueWithNonretainedObject:root];
+            if (!rows[key]) rows[key] = [NSMutableArray array];
+            [rows[key] addObject:sub];
+        } else {
+            collectTabButtons(sub, rows);
+        }
+    }
+}
+
 @implementation SGRSystemTabBar
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    NSArray<UITabBarItem *> *items = self.items;
+    if (!items.count) return;
+    NSMutableDictionary<NSValue *, NSMutableArray<UIView *> *> *rows = [NSMutableDictionary dictionary];
+    collectTabButtons(self, rows);
+    for (NSMutableArray<UIView *> *row in rows.allValues) {
+        if (row.count != items.count) continue;
+        [row sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { return [@(a.frame.origin.x) compare:@(b.frame.origin.x)]; }];
+        for (NSUInteger i = 0; i < row.count; i++) {
+            NSString *name = items[i].accessibilityLabel ?: items[i].title;
+            if (!name.length) continue;
+            if (![row[i].accessibilityLabel isEqualToString:name]) row[i].accessibilityLabel = name;
+            NSString *identifier = [@"Vesper.Tab." stringByAppendingString:name];
+            if (![row[i].accessibilityIdentifier isEqualToString:identifier]) row[i].accessibilityIdentifier = identifier;
+        }
+    }
+}
 
 - (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
     NSUInteger index = [self.items indexOfObject:item];
