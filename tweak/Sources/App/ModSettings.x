@@ -243,8 +243,9 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 
     if (self.embedded) {
         // One page with Spotify's (3 December): the Vesper title and every row in one list, no groups, cards,
-        // version card or search; the version and updates are under About Vesper.
-        NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
+        // version card or search. The version card held the only Update button, so the list starts with an Update
+        // row in its place (3 December: on 0.60.6.63 there was no way to update to 0.60.6.64).
+        NSMutableArray<SGModRow *> *rows = [NSMutableArray arrayWithObject:[self updateRow]];
         for (SGModSection *section in _allSections) [rows addObjectsFromArray:section.rows];
         _allSections = @[SGSection(nil, rows)];
         [self setSections:_allSections];
@@ -281,6 +282,23 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 - (void)updateChecked {
     _checking = NO;
     [_versionCard refreshChecking:NO];
+    // The Update row reads _checking: drawn again once it is cleared, whichever observer ran first.
+    if (self.embedded && self.isViewLoaded) [self.tableView reloadData];
+}
+
+// The version card's work as a row: "Install 0.60.6.64" when GitHub has a newer build (tapping installs it), else
+// this build's number and "up to date" (tapping checks again).
+- (SGModRow *)updateRow {
+    __weak SGTaurusSettingsPage *weakSelf = self;
+    SGModRow *row = SGStatActionRow(@"Update", nil, ^NSString *{
+        SGTaurusSettingsPage *page = weakSelf;
+        return SGUpdateRowText(page && page->_checking);
+    }, ^{
+        [weakSelf versionButton];
+    });
+    row.refreshOn = SGUpdateCheckedNotification;
+    row.symbol = @"arrow.down.circle";
+    return row;
 }
 
 - (void)versionButton {
@@ -290,6 +308,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     }
     _checking = YES;
     [_versionCard refreshChecking:YES];
+    if (self.embedded && self.isViewLoaded) [self.tableView reloadData];
     SGCheckForUpdate();
 }
 

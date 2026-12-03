@@ -66,6 +66,12 @@ NSString *SGUpdateVersion(void) {
     return version.length && isNewer(version, @(SG_VERSION)) ? version : nil;
 }
 
+NSString *SGUpdateRowText(BOOL checking) {
+    NSString *newer = SGUpdateVersion();
+    if (newer) return [@"Install " stringByAppendingString:newer];
+    return checking ? @"Checking…" : [NSString stringWithFormat:@"%s · up to date", SG_VERSION];
+}
+
 #pragma mark - the check
 
 // Ignore drafts and pre-releases (every build is published as a pre-release, a test build, until it is confirmed on a

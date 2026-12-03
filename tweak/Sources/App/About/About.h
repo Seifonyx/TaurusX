@@ -29,6 +29,9 @@ SGUpdateRelease *SGUpdateNewestRelease(void);
 NSArray<NSDictionary *> *SGUpdateNoteSections(NSString *markdown);
 NSAttributedString *SGUpdateNotesText(NSArray<NSDictionary *> *history, UIColor *accent);
 NSString *SGUpdateVersion(void);  // nil unless GitHub has a release newer than this build
+// What Settings' Update row says: "Install 0.60.6.64" when there is a newer build, "Checking…" while a check runs,
+// else this build's number and "up to date".
+NSString *SGUpdateRowText(BOOL checking);
 void SGCheckForUpdate(void);
 // TaurusX: a sheet with the newest release and its notes; its Install downloads the release's files and puts them in
 // place of the loaded ones (the old kept as .bak). Takes effect the next time Spotify opens.

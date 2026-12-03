@@ -4,9 +4,10 @@ Each release's notes, newest first, as people read them in the update screen and
 section under its version (harness/publish.sh); a version with none says "Performance and stability improvements."
 Written for the people who use Vesper: what they will see or can now do, in a line each, under New, Improved or Fixed.
 
-## 0.60.6.64
+## 0.60.6.65
 ### Improved
 - Settings are one page: Spotify's settings under a Spotify title, Vesper's under a Vesper title in one plain list, and Log out at the very end.
+- Update is the first row of Vesper's settings: it shows when a newer version is out and installs it.
 ### Fixed
 - VoiceOver reads the tab names (Home, Search, Your Library) in the glass tab bar.
 

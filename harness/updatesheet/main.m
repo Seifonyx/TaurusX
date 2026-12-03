@@ -83,6 +83,16 @@ static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top."
           [NSString stringWithFormat:@"What's New, both newer versions with their sections: %@", oneLine(notes)]);
     check([buttons containsObject:@"Update"] && [buttons containsObject:@"Not Now"], [NSString stringWithFormat:@"buttons: %@", oneLine(buttons)]);
     NSLog(@"[harness] keep the screenshot");
+
+    // Settings' Update row (the one-page Settings' only way to update, 3 December): the newer build to install; with
+    // none newer, this build's number and up to date, or Checking… while a check runs.
+    NSString *offer = SGUpdateRowText(NO);
+    [NSUserDefaults.standardUserDefaults setObject:@{@"version": @"0.60.6.60", @"url": @"https://example.invalid", @"notes": @"",
+                                                     @"date": @"2026-11-30T10:00:00Z"} forKey:@"spotifyglass.update.taurus.latest"];
+    NSString *current = SGUpdateRowText(NO), *checking = SGUpdateRowText(YES);
+    check([offer isEqualToString:@"Install 0.60.6.62"] && [current isEqualToString:@"0.60.6.60 · up to date"] &&
+          [checking isEqualToString:@"Checking…"],
+          [NSString stringWithFormat:@"the Update row: newer \"%@\", none newer \"%@\", checking \"%@\"", offer, current, checking]);
     NSLog(@"[harness] updatesheet checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }
