@@ -6,6 +6,13 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.4
+### New
+- Save Lyrics of This Playlist (or Album, or Liked Songs) is in the ⋯ menu on the playlist's or album's own page, as well as the player's ⋯.
+- Saved lyrics lists the songs whose lyrics are kept, by name and artist. Tap one to delete its lyrics.
+### Fixed
+- Deleting saved lyrics asks first, for one song and for all of them. After deleting all, downloaded playlists save their lyrics again when you open them.
+
 ## 0.61.0.3
 ### New
 - Lyrics offline: downloading a playlist, album or Liked Songs with Spotify's Download button saves their lyrics too, so they show with no connection, on the lock screen too. Playlists you downloaded before save the lyrics they're missing when you open them. Turn it off under Lyrics > Offline > Save with downloads.

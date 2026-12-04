@@ -34,6 +34,9 @@ NSUInteger SGLyricsCachedTrackCount(void);
 // Writes the track's lyrics, as they are kept now, where saved lyrics are read from; NO when none are kept.
 BOOL SGKaraokeSaveOffline(NSString *trackID);
 BOOL SGKaraokeSavedOffline(NSString *trackID);
+// The IDs of the songs with lyrics saved, and one song's saved lyrics deleted.
+NSArray<NSString *> *SGLyricsSavedTrackIDs(void);
+void SGLyricsForgetSaved(NSString *trackID);
 void SGLyricsClearCache(void);
 
 // The Lyrics page's "Use these sources anyway", for an EeveeSpotify whose settings read wrong.

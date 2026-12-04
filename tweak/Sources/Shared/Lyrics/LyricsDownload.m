@@ -132,6 +132,7 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
             return;
         }
         NSString *following = nil;
+        SGLyricsRememberNames(SGLyricsDownloadNamesIn(json));
         for (NSString *track in SGLyricsDownloadTrackIDsIn(json, &following)) {
             if (![found containsObject:track]) [found addObject:track];
         }
@@ -170,6 +171,10 @@ void SGLyricsDownloadStart(NSString *contextURI) {
     SGLog(@"lyrics download: started for %@", contextURI);
     setStatus(@"Reading the songs");
     readPage(sg_run, first, [NSMutableArray array], NO);
+}
+
+void SGLyricsDownloadForgetDone(void) {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kDoneKey];
 }
 
 void SGLyricsDownloadCatchUp(NSString *contextURI) {

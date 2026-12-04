@@ -31,6 +31,17 @@ BOOL SGLyricsDownloadDue(NSDate *last, NSDate *now);
 void SGLyricsDownloadCatchUp(NSString *contextURI);
 #define SGKeyLyricsWithDownloads @"spotifyglass.lyrics.withDownloads"
 
+// Each song's name and artists ("Song", "Artist, Artist") in a Web API answer: a page of a playlist, album or Liked
+// Songs, or /v1/tracks?ids=.
+NSDictionary<NSString *, NSArray<NSString *> *> *SGLyricsDownloadNamesIn(id json);
+// The names of songs with lyrics saved, kept beside them for the Saved lyrics list; songs saved as they played are
+// looked up when the list opens (SGLyricsLookUpNames), 50 at a time.
+NSDictionary<NSString *, NSArray<NSString *> *> *SGLyricsSavedNames(void);
+void SGLyricsRememberNames(NSDictionary<NSString *, NSArray<NSString *> *> *names);
+void SGLyricsLookUpNames(NSArray<NSString *> *trackIDs, void (^done)(void));
+// Forgets which contexts were looked over lately, so a downloaded page catches up again (after a clear).
+void SGLyricsDownloadForgetDone(void);
+
 // Saves the lyrics of every song in the context, one context at a time: a start while another runs waits its turn.
 void SGLyricsDownloadStart(NSString *contextURI);
 void SGLyricsDownloadCancel(void);

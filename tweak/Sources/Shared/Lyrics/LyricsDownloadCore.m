@@ -56,6 +56,26 @@ BOOL SGLyricsDownloadDue(NSDate *last, NSDate *now) {
     return since < 0 || since >= 12 * 60 * 60;
 }
 
+NSDictionary<NSString *, NSArray<NSString *> *> *SGLyricsDownloadNamesIn(id json) {
+    if (![json isKindOfClass:NSDictionary.class]) return @{};
+    NSArray *items = [json[@"items"] isKindOfClass:NSArray.class] ? json[@"items"] : [json[@"tracks"] isKindOfClass:NSArray.class] ? json[@"tracks"] : @[];
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *names = [NSMutableDictionary dictionary];
+    for (id item in items) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        id song = [item[@"track"] isKindOfClass:NSDictionary.class] ? item[@"track"]
+                : [item[@"item"] isKindOfClass:NSDictionary.class] ? item[@"item"] : item;
+        NSString *identifier = [song[@"id"] isKindOfClass:NSString.class] ? song[@"id"] : nil;
+        NSString *name = [song[@"name"] isKindOfClass:NSString.class] ? song[@"name"] : nil;
+        if (!identifier.length || !name.length) continue;
+        NSMutableArray<NSString *> *artists = [NSMutableArray array];
+        for (id artist in [song[@"artists"] isKindOfClass:NSArray.class] ? song[@"artists"] : @[]) {
+            if ([artist isKindOfClass:NSDictionary.class] && [artist[@"name"] isKindOfClass:NSString.class]) [artists addObject:artist[@"name"]];
+        }
+        names[identifier] = @[name, [artists componentsJoinedByString:@", "]];
+    }
+    return names;
+}
+
 NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next) {
     if (next) *next = nil;
     if (![json isKindOfClass:NSDictionary.class]) return @[];

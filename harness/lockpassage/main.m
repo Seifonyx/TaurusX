@@ -134,6 +134,7 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     [self checkDownloadPages];
     [self checkDownloadTaps];
     [self checkDownloadedPages];
+    [self checkSongNames];
     [self showLockScreenIn:root.view];
     NSLog(@"[harness] keep the screenshot");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -232,6 +233,19 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     CGImageRelease(veiled);
     check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
           [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+}
+
+- (void)checkSongNames {
+    // The Saved lyrics list names each song from the answers read: a playlist's page and /v1/tracks?ids=.
+    NSDictionary *page = SGLyricsDownloadNamesIn(@{@"items": @[
+        @{@"track": @{@"id": @"t1", @"name": @"Hold the Light", @"artists": @[@{@"name": @"Night Drive"}, @{@"name": @"Ana"}]}},
+        @{@"item": @{@"id": @"t2", @"name": @"Say It Slow", @"artists": @[]}},
+        @{@"track": [NSNull null]}, @{@"track": @{@"id": @"t3"}}]});
+    NSDictionary *tracks = SGLyricsDownloadNamesIn(@{@"tracks": @[@{@"id": @"t4", @"name": @"One More Time", @"artists": @[@{@"name": @"Lune"}]}, [NSNull null]]});
+    BOOL right = page.count == 2 && [page[@"t1"] isEqualToArray:@[@"Hold the Light", @"Night Drive, Ana"]]
+        && [page[@"t2"] isEqualToArray:@[@"Say It Slow", @""]]
+        && tracks.count == 1 && [tracks[@"t4"] isEqualToArray:@[@"One More Time", @"Lune"]];
+    check(@"saved songs are named", right, [NSString stringWithFormat:@"page %@, tracks %@", page, tracks]);
 }
 
 - (void)checkDownloadedPages {

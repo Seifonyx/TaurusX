@@ -5,16 +5,9 @@
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Shared/Lyrics/LyricsDownload.h"
+#import "Shared/Lyrics/LyricsDownloadMenu.h"
 
-static NSString *pageURIOf(UIView *view) {
-    for (UIResponder *responder = view; responder; responder = responder.nextResponder) {
-        if (![responder isKindOfClass:UIViewController.class] || ![responder respondsToSelector:@selector(spt_pageURI)]) continue;
-        id uri = [(id)responder performSelector:@selector(spt_pageURI)];
-        NSString *text = [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : [uri isKindOfClass:NSString.class] ? uri : nil;
-        if (text.length) return text;
-    }
-    return nil;
-}
+#define pageURIOf SGPageURIOf
 
 // Before the tap is handled: the button's identifier still says what it was, so a tap that starts a download is told
 // from one that removes it.

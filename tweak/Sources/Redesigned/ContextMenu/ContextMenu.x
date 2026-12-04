@@ -28,6 +28,7 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "ContextMenu.h"
 #import "MenuTidy.h"
+#import "Shared/Lyrics/LyricsDownloadMenu.h"
 
 // After a pick of Spotify's, how long its sheet has to start going, or to push a page of its own (which shows
 // it at once), before it is taken to have stayed up for some other reason and is shown.
@@ -621,7 +622,12 @@ static void raiseHost(UIWindow *window) {
 // A page's ⋯: Spotify's rows, waited for. The player's: the quick row, the player's items and More, none of
 // them waited for; More's rows are, when More is opened before the sheet has them.
 - (UIMenu *)menu {
-    if (!self.items) return [UIMenu menuWithChildren:@[[self deferredRows]]];
+    if (!self.items) {
+        // A playlist's, album's or Liked Songs' page: Save Lyrics first, then Spotify's rows.
+        UIAction *lyrics = SGLyricsDownloadAction(SGPageURIOf(self.anchor));
+        if (lyrics) return [UIMenu menuWithChildren:@[inlineGroup(@[lyrics]), [self deferredRows]]];
+        return [UIMenu menuWithChildren:@[[self deferredRows]]];
+    }
     NSMutableArray<UIMenuElement *> *children = [NSMutableArray array];
     UIMenu *quick = [self quickRow];
     if (quick) [children addObject:quick];

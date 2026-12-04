@@ -230,6 +230,20 @@ NSUInteger SGLyricsCachedTrackCount(void) {
     return count;
 }
 
+NSArray<NSString *> *SGLyricsSavedTrackIDs(void) {
+    NSString *dir = lyricsCacheDirectory();
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (NSString *f in dir ? [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil] : @[]) {
+        if ([f.pathExtension isEqualToString:@"plist"]) [ids addObject:f.stringByDeletingPathExtension];
+    }
+    return ids;
+}
+
+void SGLyricsForgetSaved(NSString *trackID) {
+    NSString *path = lyricsCachePath(trackID);
+    if (path) [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+}
+
 void SGLyricsClearCache(void) {
     NSString *dir = lyricsCacheDirectory();
     if (!dir) return;

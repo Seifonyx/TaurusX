@@ -14,7 +14,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
-#import "Shared/Lyrics/LyricsDownload.h"
+#import "Shared/Lyrics/LyricsDownloadMenu.h"
 #import "Player.h"
 
 static __weak UIView *sg_moreButton;   // the ⋯ the sliders' panel comes from
@@ -91,25 +91,9 @@ static UIMenu *lockScreenStyleMenu(void) {
                         children:choices];
 }
 
-// Saves the lyrics of the playlist or album playing (LyricsDownload.h), for the lock screen and no connection;
-// while that runs, its progress, and a tap stops it.
+// Saves the lyrics of the playlist or album playing (LyricsDownloadMenu.h), for the lock screen and no connection.
 static UIAction *saveLyricsItem(void) {
-    NSString *context = SGURIString(SGPlayerState().contextURI);
-    NSString *kind = SGLyricsDownloadKind(context);
-    if (!kind) return nil;
-    NSString *status = SGLyricsDownloadStatusFor(context);
-    BOOL running = status && SGLyricsDownloading();
-    NSString *title = running ? @"Stop Saving Lyrics" : [kind isEqualToString:@"Liked Songs"] ? @"Save Lyrics of Liked Songs"
-                    : [NSString stringWithFormat:@"Save Lyrics of This %@", kind];
-    UIAction *item = [UIAction actionWithTitle:title
-                                         image:symbol(running ? @"stop.circle" : @"arrow.down.circle")
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
-        if (running) SGLyricsDownloadCancel();
-        else SGLyricsDownloadStart(context);
-    }];
-    item.subtitle = status ?: @"For the lock screen and offline";
-    return item;
+    return SGLyricsDownloadAction(SGURIString(SGPlayerState().contextURI));
 }
 
 static NSArray<UIMenuElement *> *playerItems(void) {
