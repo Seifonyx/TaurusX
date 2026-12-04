@@ -76,7 +76,19 @@ static void check(BOOL right, NSString *what) {
     BOOL taken = ![NSFileManager.defaultManager fileExistsAtPath:self.request];
     check(taken && self.taps == 1, [NSString stringWithFormat:@"Test builds on: run taken %d, the button tapped %lu time(s) (1)", taken,
                                     (unsigned long)self.taps]);
+    [self checkResultsTries:0];
+}
+
+// The run's results once it has ended, looked for every quarter second for up to 6 s: on a slow runner the run can
+// still be writing them 4 s on.
+- (void)checkResultsTries:(int)tries {
     NSString *out = [self results:@"tap-1.txt"] ?: @"";
+    if (![out containsString:@"== "] && tries < 24) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self checkResultsTries:tries + 1];
+        });
+        return;
+    }
     NSLog(@"[harness] results:\n%@", out);
     BOOL full = [out containsString:@"step 1: tap"] && [out containsString:@"tapped 195,330"] && [out containsString:@"step 3: record (after the tap)"]
         && [out containsString:@"\"Death Metal\"@0,0 | mod cover"] && [out containsString:@"== done"];
