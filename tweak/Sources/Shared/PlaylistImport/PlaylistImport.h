@@ -24,6 +24,11 @@ typedef NS_ENUM(NSInteger, SGImportSource) {
 @property (nonatomic, copy) NSURL *url;
 @end
 
+// Spotify's Web API (https://api.spotify.com/v1/...) asked as the signed-in app asks it, with a few retries on 429.
+// `done` gets the answer's JSON, nil on a failure with its HTTP status and words for it. Main queue.
+typedef void (^SGWebAnswer)(id json, NSInteger status, NSString *error);
+void SGSpotifyWebAPI(NSString *method, NSString *address, id body, NSUInteger retries, SGWebAnswer done);
+
 // The first link in `text` this can read, nil when there is none.
 SGImportLink *SGImportLinkFrom(NSString *text);
 NSString *SGImportSourceName(SGImportSource source);

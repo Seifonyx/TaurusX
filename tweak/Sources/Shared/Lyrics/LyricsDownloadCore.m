@@ -1,0 +1,53 @@
+// LyricsDownload.h's pure parts: what a context is and how its songs are read, for the harness too.
+#import "Shared/Lyrics/LyricsDownload.h"
+
+static NSArray<NSString *> *partsOf(NSString *uri) {
+    return [uri isKindOfClass:NSString.class] ? [uri componentsSeparatedByString:@":"] : @[];
+}
+
+static BOOL isLiked(NSArray<NSString *> *parts) {
+    // spotify:collection:tracks, or the older spotify:user:<name>:collection.
+    return parts.count >= 2 && [parts[0] isEqualToString:@"spotify"]
+        && ([parts[1] isEqualToString:@"collection"] || (parts.count >= 4 && [parts[1] isEqualToString:@"user"] && [parts[3] isEqualToString:@"collection"]));
+}
+
+NSString *SGLyricsDownloadKind(NSString *contextURI) {
+    NSArray<NSString *> *parts = partsOf(contextURI);
+    if (isLiked(parts)) return @"Liked Songs";
+    if (parts.count != 3 || ![parts[0] isEqualToString:@"spotify"] || !parts[2].length) return nil;
+    if ([parts[1] isEqualToString:@"playlist"]) return @"Playlist";
+    if ([parts[1] isEqualToString:@"album"]) return @"Album";
+    return nil;
+}
+
+NSString *SGLyricsDownloadFirstPage(NSString *contextURI) {
+    NSArray<NSString *> *parts = partsOf(contextURI);
+    if (isLiked(parts)) return @"https://api.spotify.com/v1/me/tracks?limit=50";
+    NSString *kind = SGLyricsDownloadKind(contextURI);
+    if ([kind isEqualToString:@"Playlist"])
+        return [NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@/items?limit=100", parts[2]];
+    if ([kind isEqualToString:@"Album"])
+        return [NSString stringWithFormat:@"https://api.spotify.com/v1/albums/%@/tracks?limit=50", parts[2]];
+    return nil;
+}
+
+NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next) {
+    if (next) *next = nil;
+    if (![json isKindOfClass:NSDictionary.class]) return @[];
+    NSArray *items = [json[@"items"] isKindOfClass:NSArray.class] ? json[@"items"] : @[];
+    NSMutableArray<NSString *> *ids = [NSMutableArray arrayWithCapacity:items.count];
+    for (id item in items) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        // A playlist's and Liked Songs' items hold the song under "track" ("item" in the newer answer); an album's
+        // items are the songs themselves.
+        id song = [item[@"track"] isKindOfClass:NSDictionary.class] ? item[@"track"]
+                : [item[@"item"] isKindOfClass:NSDictionary.class] ? item[@"item"] : item;
+        NSString *type = [song[@"type"] isKindOfClass:NSString.class] ? song[@"type"] : @"track";
+        NSString *identifier = [song[@"id"] isKindOfClass:NSString.class] ? song[@"id"] : nil;
+        // Episodes and local files have no lyrics to ask Spotify for.
+        if (![type isEqualToString:@"track"] || !identifier.length || [song[@"is_local"] boolValue]) continue;
+        if (![ids containsObject:identifier]) [ids addObject:identifier];
+    }
+    if (next && [json[@"next"] isKindOfClass:NSString.class]) *next = json[@"next"];
+    return ids;
+}

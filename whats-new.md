@@ -6,6 +6,13 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.3
+### New
+- Save lyrics for offline: in the player's menu, Save Lyrics of This Playlist (or album, or Liked Songs) keeps every song's lyrics on the iPhone, so they show with no connection, on the lock screen too. Lyrics > Offline shows what's saved and saves what's playing or your Liked Songs.
+### Improved
+- Lyrics on the lock screen, in the Lyrics look: a stretch of the song at a time, the lines scrolling up as they're sung and each word lighting as it starts, over the cover blurred under dark navy. The lock screen changes picture a few times a minute instead of every line, so it no longer flashes the plain cover, falls behind or stops.
+- Lyrics saved earlier now show even with Save as you play turned off.
+
 ## 0.61.0.2
 ### New
 - Last.fm scrobbling: songs you play go to your Last.fm profile, and Last.fm shows what's playing now. Connect it under Player > Last.fm with your own Last.fm API account; the sign-in stays in this iPhone's Keychain.

@@ -166,8 +166,6 @@ static void withAuthorization(void (^use)(NSString *authorization)) {
     });
 }
 
-typedef void (^SGWebAnswer)(id json, NSInteger status, NSString *error);
-
 static void webAPI(NSString *method, NSString *address, id body, NSUInteger retries, SGWebAnswer done) {
     withAuthorization(^(NSString *authorization) {
         if (!authorization.length) {
@@ -205,6 +203,10 @@ static void webAPI(NSString *method, NSString *address, id body, NSUInteger retr
             });
         }] resume];
     });
+}
+
+void SGSpotifyWebAPI(NSString *method, NSString *address, id body, NSUInteger retries, SGWebAnswer done) {
+    webAPI(method, address, body, retries, done);
 }
 
 static NSString *searchAddress(NSString *query) {

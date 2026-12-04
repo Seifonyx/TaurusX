@@ -6,6 +6,8 @@
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/Lyrics/LyricsDownload.h"
+#import "Shared/Player/PlayerState.h"
 
 SGModSection *SGLyricsSourcesSection(BOOL namingSource) {
     SGModRow *sources = SGPageRow(@"Sources", ^UIViewController *{ return SGLyricsSourcesPage(); });
@@ -77,15 +79,43 @@ SGModRow *SGRLyricsFuriganaRow(void) {
     return row;
 }
 
+// A run's progress for a context, or what tapping starts.
+static NSString *downloadValue(NSString *context, NSString *idle) {
+    NSString *status = SGLyricsDownloadStatusFor(context);
+    return status ?: idle;
+}
+
+static void startOrStop(NSString *context) {
+    if (SGLyricsDownloading() && SGLyricsDownloadStatusFor(context)) SGLyricsDownloadCancel();
+    else SGLyricsDownloadStart(context);
+}
+
 SGModSection *SGLyricsOfflineCacheSection(void) {
-    SGModRow *saveRow = SGOptionRow(@"Save lyrics offline", @"Keep fetched lyrics on disk for offline playback", SGKeyLyricsCache);
+    SGModRow *saveRow = SGOptionRow(@"Save as you play", @"Keep each song's lyrics on the phone once they load", SGKeyLyricsCache);
+    SGModRow *playing = SGStatActionRow(@"Save what's playing", @"Every song of the playlist or album playing; tap again to stop", ^NSString *{
+        NSString *context = SGURIString(SGPlayerState().contextURI);
+        NSString *kind = SGLyricsDownloadKind(context);
+        return kind ? downloadValue(context, kind) : @"Play a playlist";
+    }, ^{
+        NSString *context = SGURIString(SGPlayerState().contextURI);
+        if (SGLyricsDownloadKind(context)) startOrStop(context);
+    });
+    playing.refreshOn = SGLyricsDownloadDidChangeNotification;
+    SGModRow *liked = SGStatActionRow(@"Save Liked Songs", @"Every liked song's lyrics; tap again to stop", ^NSString *{
+        return downloadValue(@"spotify:collection:tracks", @"");
+    }, ^{
+        startOrStop(@"spotify:collection:tracks");
+    });
+    liked.refreshOn = SGLyricsDownloadDidChangeNotification;
     SGModRow *clearRow = SGStatActionRow(@"Saved lyrics", @"Tap to clear saved lyrics", ^NSString *{
         NSUInteger count = SGLyricsCachedTrackCount();
         return count ? [NSString stringWithFormat:@"%lu %@", (unsigned long)count, count == 1 ? @"song" : @"songs"] : @"None";
     }, ^{
         SGLyricsClearCache();
     });
-    return SGSection(@"Offline", @[saveRow, clearRow]);
+    clearRow.refreshOn = SGLyricsDownloadDidChangeNotification;
+    return SGNotedSection(@"Offline", @[saveRow, playing, liked, clearRow],
+                          @"Saved lyrics show with no connection, on the lock screen too. The player's ⋯ saves the playlist or album playing.");
 }
 
 // Read wherever lines are timed, so it applies as the thumb moves.

@@ -186,8 +186,10 @@ static void saveLyricsToDiskIfEnabled(NSString *trackID, NSArray<SGKaraokeLine *
     });
 }
 
+// Saved lyrics are read whether or not songs are saved as they play: a playlist's saved for offline (LyricsDownload.h)
+// are there to be read either way.
 static NSArray<SGKaraokeLine *> *loadLyricsFromDisk(NSString *trackID) {
-    if (!SGFlag(SGKeyLyricsCache, NO) || !trackID.length) return nil;
+    if (!trackID.length) return nil;
     NSString *path = lyricsCachePath(trackID);
     if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) return nil;
     NSArray *raw = [NSArray arrayWithContentsOfFile:path];
@@ -198,6 +200,23 @@ static NSArray<SGKaraokeLine *> *loadLyricsFromDisk(NSString *trackID) {
         if (line) [lines addObject:line];
     }
     return lines.count ? lines : nil;
+}
+
+BOOL SGKaraokeSaveOffline(NSString *trackID) {
+    NSArray<SGKaraokeLine *> *lines = trackID ? sg_lyrics[trackID] : nil;
+    NSString *path = lyricsCachePath(trackID);
+    if (!lines.count || !path) return NO;
+    NSMutableArray *serialized = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) {
+        NSDictionary *d = serializeKaraokeLine(line);
+        if (d) [serialized addObject:d];
+    }
+    return [serialized writeToFile:path atomically:YES];
+}
+
+BOOL SGKaraokeSavedOffline(NSString *trackID) {
+    NSString *path = lyricsCachePath(trackID);
+    return path && [NSFileManager.defaultManager fileExistsAtPath:path];
 }
 
 NSUInteger SGLyricsCachedTrackCount(void) {

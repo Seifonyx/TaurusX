@@ -5,13 +5,16 @@
 //   - the stack's place: the line being sung settles at the anchor, the next one coming up from below;
 //   - where a passage ends: at a line's start at least so far on, never past the most;
 //   - the movie written: as long as asked, one frame per change and no more;
-//   - the look: the words of a line lit white only once sung, the cover veiled dark navy even when it is white.
+//   - the look: the words of a line lit white only once sung, the cover veiled dark navy even when it is white;
+//   - lyrics saved for offline (Shared/Lyrics/LyricsDownloadCore.m): which contexts, their Web API pages, and the
+//     songs read from each kind of answer.
 // The end photo is a frame on a mock of the lock screen: the clip across the screen, its middle at 0.4 of the height,
 // under the clock and over the player's controls, as iOS 26 shows it.
 // The log ends with "lockpassage checks: n of n right -- PASS".
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
 #import "SGLyricsPassage.h"
+#import "Shared/Lyrics/LyricsDownload.h"
 
 static NSUInteger sg_checks, sg_failures;
 
@@ -128,6 +131,7 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     [self checkEnds];
     [self checkMovie];
     [self checkLook];
+    [self checkDownloadPages];
     [self showLockScreenIn:root.view];
     NSLog(@"[harness] keep the screenshot");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -224,6 +228,32 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     CGImageRelease(veiled);
     check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
           [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+}
+
+- (void)checkDownloadPages {
+    BOOL kinds = [SGLyricsDownloadKind(@"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") isEqualToString:@"Playlist"]
+        && [SGLyricsDownloadKind(@"spotify:album:4aawyAB9vmqN3uQ7FjRGTy") isEqualToString:@"Album"]
+        && [SGLyricsDownloadKind(@"spotify:user:someone:collection") isEqualToString:@"Liked Songs"]
+        && [SGLyricsDownloadKind(@"spotify:collection:tracks") isEqualToString:@"Liked Songs"]
+        && !SGLyricsDownloadKind(@"spotify:artist:0OdUWJ0sBjDrqHygGUXeCF") && !SGLyricsDownloadKind(nil);
+    BOOL pages = [SGLyricsDownloadFirstPage(@"spotify:playlist:PL1") isEqualToString:@"https://api.spotify.com/v1/playlists/PL1/items?limit=100"]
+        && [SGLyricsDownloadFirstPage(@"spotify:album:AL1") isEqualToString:@"https://api.spotify.com/v1/albums/AL1/tracks?limit=50"]
+        && [SGLyricsDownloadFirstPage(@"spotify:collection:tracks") isEqualToString:@"https://api.spotify.com/v1/me/tracks?limit=50"];
+    NSString *next = nil, *albumNext = @"x";
+    NSArray *playlist = SGLyricsDownloadTrackIDsIn(@{
+        @"items": @[@{@"track": @{@"id": @"t1", @"type": @"track"}},
+                    @{@"track": @{@"id": @"e1", @"type": @"episode"}},
+                    @{@"item": @{@"id": @"t2", @"type": @"track"}},
+                    @{@"track": @{@"id": @"t1", @"type": @"track"}},
+                    @{@"track": @{@"id": @"loc", @"type": @"track", @"is_local": @YES}},
+                    @{@"track": [NSNull null]}],
+        @"next": @"https://api.spotify.com/v1/playlists/PL1/items?offset=100&limit=100"}, &next);
+    NSArray *album = SGLyricsDownloadTrackIDsIn(@{@"items": @[@{@"id": @"a1", @"type": @"track"}, @{@"id": @"a2"}], @"next": [NSNull null]}, &albumNext);
+    BOOL songs = [playlist isEqualToArray:@[@"t1", @"t2"]] && [next hasSuffix:@"offset=100&limit=100"]
+        && [album isEqualToArray:@[@"a1", @"a2"]] && albumNext == nil;
+    check(@"lyrics saved for a playlist, album or Liked Songs", kinds && pages && songs,
+          [NSString stringWithFormat:@"kinds %d, pages %d; playlist %@ then %@; album %@", kinds, pages,
+           [playlist componentsJoinedByString:@","], next.lastPathComponent, [album componentsJoinedByString:@","]]);
 }
 
 // The lock screen as iOS 26 lays it out: the clip at the screen's width, its middle at 0.4 of the height, the clock
