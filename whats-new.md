@@ -7,6 +7,8 @@ A release (0.61, 0.62, ...) is the one everyone gets, so its section covers ever
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
 ## 0.61.0.7
+### New
+- If the app freezes during a test, the test's log now says where it was stuck.
 ### Fixed
 - After the screen comes back on, lock screen lyrics start moving again sooner: the first moving part is planned for how fast your phone actually draws it, and one that would come too late is dropped at once instead of holding up the next.
 - A test no longer stops when the app is busy for a few seconds.

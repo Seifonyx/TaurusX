@@ -12,13 +12,14 @@
 //   8 a lockclips step sends the lock screen's newest clips (Caches/spoti.pw/Lyrics/*.mov), oldest first, as
 //     <id>-lock-<k>.mp4, and nothing else from that folder
 //   9 an ask outlasts the app being busy: the main thread held 6.5 s while it waits, the run goes on and finishes,
-//     saying how long the app was busy (on the phone it ended the run)
+//     saying how long the app was busy (on the phone it ended the run), and the freeze watch logs where main was stuck
 // The log ends with "testrunner checks: n of 9 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
 extern NSString *const SGKeyUpdateTestBuilds;
 extern BOOL HarnessVideoAllowed;
+extern NSMutableArray<NSString *> *HarnessLongLogs;
 
 @interface HarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -232,9 +233,14 @@ static void check(BOOL right, NSString *what) {
 - (void)ninth {
     NSString *out = [self results:@"busy-1.txt"] ?: @"";
     NSLog(@"[harness] busy-1 results:\n%@", out);
+    NSUInteger samples = 0;
+    @synchronized (NSNull.null) {
+        for (NSString *tag in HarnessLongLogs) if ([tag isEqualToString:@"hang test run"]) samples++;
+    }
     BOOL right = [out containsString:@"  the app was busy "] && [out containsString:@"  done after "] && [out containsString:@"step 2: wait"]
-        && [out containsString:@"== done"] && ![out containsString:@"did not answer"];
-    check(right, @"an ask outlasts the app being busy 6.5 s: the run goes on, saying so");
+        && [out containsString:@"== done"] && ![out containsString:@"did not answer"] && samples > 0;
+    check(right, [NSString stringWithFormat:@"an ask outlasts the app being busy 6.5 s: the run goes on, saying so; the freeze sampled %lu time(s)",
+                  (unsigned long)samples]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

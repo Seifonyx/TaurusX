@@ -8,6 +8,7 @@
 #import "SGHangSampler.h"
 
 static const double kThreshold = 0.12, kInterval = 0.08;
+static const double kFreezeThreshold = 1.0;   // with only freezes watched (SGHangSamplerWatchFreezes)
 static const useconds_t kTick = 10000;
 enum { kMaxFrames = 40, kMaxSamplesPerStall = 12 };
 // Return addresses signed by pointer authentication keep their address in the low bits.
@@ -16,6 +17,7 @@ static const uintptr_t kAddressMask = 0x0000007FFFFFFFFFull;
 static mach_port_t sg_main;
 static uintptr_t sg_stackLow, sg_stackHigh;
 static atomic_int sg_watches;
+static atomic_int sg_fine;   // the watches over 120 ms stalls; the rest watch freezes only
 static atomic_uint_fast64_t sg_pending;   // mach time of the ping not answered yet, 0 when none
 static atomic_bool sg_running;
 static NSString *sg_reason;
@@ -88,7 +90,7 @@ static void *watch(void *unused) {
             dispatch_async(dispatch_get_main_queue(), ^{ atomic_store(&sg_pending, 0); });
         } else {
             double stalled = seconds(now - pending);
-            if (stalled >= kThreshold) {
+            if (stalled >= (atomic_load(&sg_fine) > 0 ? kThreshold : kFreezeThreshold)) {
                 if (sampledStall != pending) {
                     sampledStall = pending;
                     samples = 0;
@@ -113,8 +115,7 @@ static void *watch(void *unused) {
     return NULL;
 }
 
-void SGHangSamplerStart(NSString *reason, NSTimeInterval duration) {
-    if (!NSThread.isMainThread) return;
+static void watchMain(NSString *reason) {
     if (!sg_main) {
         sg_main = mach_thread_self();
         pthread_t main = pthread_self();
@@ -129,11 +130,33 @@ void SGHangSamplerStart(NSString *reason, NSTimeInterval duration) {
         else atomic_store(&sg_running, false);
         SGLog(@"hang: sampling the main thread (%@)", reason);
     }
+}
+
+void SGHangSamplerStart(NSString *reason, NSTimeInterval duration) {
+    if (!NSThread.isMainThread) return;
+    atomic_fetch_add(&sg_fine, 1);
+    watchMain(reason);
     if (duration > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGHangSamplerStop(); });
     }
 }
 
 void SGHangSamplerStop(void) {
+    if (atomic_load(&sg_fine) > 0) atomic_fetch_sub(&sg_fine, 1);
     if (atomic_load(&sg_watches) > 0) atomic_fetch_sub(&sg_watches, 1);
+}
+
+void SGHangSamplerWatchFreezes(NSString *reason) {
+    NSString *copied = [reason copy];
+    if (NSThread.isMainThread) watchMain(copied);
+    else dispatch_async(dispatch_get_main_queue(), ^{ watchMain(copied); });
+}
+
+void SGHangSamplerStopFreezes(void) {
+    dispatch_block_t stop = ^{
+        if (atomic_load(&sg_watches) > 0) atomic_fetch_sub(&sg_watches, 1);
+    };
+    // After the start's, which may still be on its way to the main thread.
+    if (NSThread.isMainThread) stop();
+    else dispatch_async(dispatch_get_main_queue(), stop);
 }

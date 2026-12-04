@@ -48,3 +48,7 @@ BOOL SGTestVideoStop(double *seconds, unsigned long long *bytes) { return NO; }
 BOOL SGTestVideoShrink(NSURL *from, NSURL *to, unsigned long long bytesAtMost, double *seconds) { return NO; }
 BOOL SGTestVideoPickRecording(NSURL *to, NSTimeInterval limit) { return NO; }
 BOOL SGTestVideoScreenCaptured(void) { return NO; }
+
+// The freeze watch (Diagnostics/SGHangSampler.m): nothing to watch here.
+void SGHangSamplerWatchFreezes(NSString *reason) {}
+void SGHangSamplerStopFreezes(void) {}

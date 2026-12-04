@@ -59,3 +59,13 @@ BOOL SGTestVideoStop(double *seconds, unsigned long long *bytes) {
 BOOL SGTestVideoShrink(NSURL *from, NSURL *to, unsigned long long bytesAtMost, double *seconds) { return NO; }
 BOOL SGTestVideoPickRecording(NSURL *to, NSTimeInterval limit) { return NO; }
 BOOL SGTestVideoScreenCaptured(void) { return NO; }
+
+// The freeze watch's samples (Diagnostics/SGHangSampler.m, built in): logged, and their tags kept for check 9.
+NSMutableArray<NSString *> *HarnessLongLogs;
+void SGLogLong(NSString *tag, NSString *text) {
+    SGLogMessage([NSString stringWithFormat:@"%@: %@", tag, text]);
+    @synchronized (NSNull.null) {
+        if (!HarnessLongLogs) HarnessLongLogs = [NSMutableArray array];
+        [HarnessLongLogs addObject:tag];
+    }
+}

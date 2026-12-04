@@ -38,6 +38,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Diagnostics/Diagnostics.h"
 #import "TestRunner.h"
+#import "Diagnostics/SGHangSampler.h"
 #import "App/About/About.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
@@ -953,6 +954,8 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
+    // A freeze during the run logs where the main thread was stuck (each one over a second).
+    SGHangSamplerWatchFreezes(@"test run");
     startBanner([run[@"id"] description] ?: @"A test", steps);
     // The run on video unless it says {"video": false}; without it (not allowed), its shots are pictures again.
     if (![run[@"video"] isEqual:@NO]) {
@@ -979,11 +982,13 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
             SGLog(@"test runner: %@ failed at step %lu: %@", run[@"id"] ?: @"?", (unsigned long)i + 1, exception.reason);
             endBanner([NSString stringWithFormat:@"Test stopped at step %lu of %lu", (unsigned long)i + 1, (unsigned long)steps.count], NO);
             endVideo(resultPath);
+            SGHangSamplerStopFreezes();
             return;
         }
     }
     writeLines(resultPath, @[[NSString stringWithFormat:@"== done in %.1f s", CACurrentMediaTime() - started]]);
     endVideo(resultPath);
+    SGHangSamplerStopFreezes();
     SGLog(@"test runner: %@ done, %lu step(s)", run[@"id"] ?: @"?", (unsigned long)steps.count);
     endBanner([NSString stringWithFormat:@"Test finished in %.0f s", CACurrentMediaTime() - started], YES);
 }
