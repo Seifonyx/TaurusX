@@ -6,6 +6,8 @@
 //            pill tapped brings the card back; hidden again; nothing starts meanwhile
 //   running  Start tapped: the card goes, the run is taken, the banner shows its name, "n/36 · s" and a filling ring
 //   ended    a short run started: the banner shows "Test finished in" with a check
+//   asking   a run starting with an ask of a long instruction: the banner shows every word of it, wrapped over lines
+//            inside the banner, which grows to hold them and stays on the screen (on one line it was cut in the middle)
 // Each logs "teststrip checks: n of m right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
@@ -81,6 +83,9 @@ static BOOL hasCloseButton(UIView *in) {
     return found;
 }
 
+static NSString *const kLongAsk = @"Lock the phone. When the screen goes dark, wait 10 s, wake it and watch the lyrics for 10 s. "
+                                    @"Then unlock, open Settings and scroll down to Audio Lab";
+
 static NSString *runFile(void) {
     return [SGTestRunFolder() stringByAppendingPathComponent:@"test-run.json"];
 }
@@ -97,8 +102,10 @@ static NSString *runFile(void) {
     [defaults removeObjectForKey:@"spotifyglass.testrunner.startWithoutAsking"];
     [defaults setBool:YES forKey:SGKeyUpdateTestBuilds];
     NSMutableArray *steps = [NSMutableArray array];
-    BOOL shortRun = [self.scenario isEqualToString:@"ended"];
-    for (NSUInteger i = 0; i < (shortRun ? 3 : 36); i++) [steps addObject:@{@"do": @"wait", @"s": shortRun ? @0.2 : @0.9}];
+    BOOL shortRun = [self.scenario isEqualToString:@"ended"] || [self.scenario isEqualToString:@"asking"];
+    if ([self.scenario isEqualToString:@"asking"])
+        [steps addObject:@{@"do": @"ask", @"text": kLongAsk, @"until": @{@"text": @"Never shown"}, @"s": @30}];
+    while (steps.count < (shortRun ? 3 : 36)) [steps addObject:@{@"do": @"wait", @"s": shortRun ? @0.2 : @0.9}];
     [NSFileManager.defaultManager createDirectoryAtPath:SGTestRunFolder() withIntermediateDirectories:YES attributes:nil error:nil];
     [[NSJSONSerialization dataWithJSONObject:@{@"id": @"bar-tap-many", @"steps": steps} options:0 error:nil] writeToFile:runFile() atomically:YES];
     [self performSelector:@selector(cardShown) withObject:nil afterDelay:3];
@@ -155,7 +162,8 @@ static NSString *runFile(void) {
           [NSString stringWithFormat:@"a card at the top: %@", card ? NSStringFromCGRect(card.frame) : @"none"]);
     NSArray *shown = texts(card);
     // The ended scenario's run is a short one, of 3 steps.
-    NSString *steps = [self.scenario isEqualToString:@"ended"] ? @"3 steps" : @"36 steps";
+    BOOL shortRun = [self.scenario isEqualToString:@"ended"] || [self.scenario isEqualToString:@"asking"];
+    NSString *steps = shortRun ? @"3 steps" : @"36 steps";
     BOOL named = [shown containsObject:@"bar-tap-many"], about = NO;
     for (NSString *text in shown) if ([text containsString:steps]) about = YES;
     check(named && about && button(card, @"Start test") && button(card, @"Hide test") && !hasCloseButton(card),
@@ -218,6 +226,27 @@ static NSString *runFile(void) {
         });
         check([shown containsObject:@"bar-tap-many"] && count && fill > 0.02 && fill < 1,
               [NSString stringWithFormat:@"running: %@, the ring %.2f full", [shown componentsJoinedByString:@" | "], fill]);
+    } else if ([self.scenario isEqualToString:@"asking"]) {
+        __block UILabel *ask = nil;
+        __block UIView *glass = nil;
+        if (bar) eachView(bar, ^(UIView *view) {
+            if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:kLongAsk]) ask = (UILabel *)view;
+            if ([NSStringFromClass(view.class) isEqualToString:@"SGRunnerGlass"]) glass = view;
+        });
+        // Every word: the text drawn whole in the label's frame, the label inside the banner, the banner on the screen.
+        CGSize need = ask ? [ask sizeThatFits:CGSizeMake(ask.bounds.size.width, CGFLOAT_MAX)] : CGSizeZero;
+        CGRect inGlass = ask && glass ? [ask convertRect:ask.bounds toView:glass] : CGRectNull;
+        CGRect inBar = glass ? [glass convertRect:glass.bounds toView:bar] : CGRectNull;
+        CGRect onScreen = CGRectOffset(inBar, bar.frame.origin.x, bar.frame.origin.y);
+        CGRect screen = bar.windowScene.coordinateSpace.bounds;
+        BOOL whole = ask && ask.numberOfLines == 0 && need.height <= ask.bounds.size.height + 0.5 && ask.bounds.size.width > 150;
+        BOOL inside = glass && CGRectContainsRect(CGRectInset(glass.bounds, 8, 6), inGlass);
+        BOOL lines = ask && ask.bounds.size.height > ask.font.lineHeight * 2.5;
+        BOOL shownWhole = glass && CGRectContainsRect(screen, onScreen) && CGRectContainsRect(bar.bounds, inBar);
+        check(whole && inside && lines && shownWhole,
+              [NSString stringWithFormat:@"asking: the instruction %@, needs %.0f pt of %.0f, in %@ of the banner %@ on the screen at %@",
+               ask ? @"shown" : @"missing", need.height, ask.bounds.size.height, NSStringFromCGRect(inGlass),
+               NSStringFromCGRect(glass.bounds), NSStringFromCGRect(onScreen)]);
     } else {
         BOOL finished = NO;
         for (NSString *text in shown) if ([text hasPrefix:@"Test finished in"]) finished = YES;

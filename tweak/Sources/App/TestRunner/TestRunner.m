@@ -821,15 +821,41 @@ static void makeBanner(void) {
     sg_bannerTitle = [[UILabel alloc] init];
     sg_bannerTitle.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
     sg_bannerTitle.textColor = SGRPrimary();
-    sg_bannerTitle.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    // Wrapped over as many lines as it takes, the banner growing to hold them: on one line, an instruction to the phone's
+    // owner was cut in its middle and half its words could not be read (4 December).
+    sg_bannerTitle.numberOfLines = 0;
+    sg_bannerTitle.lineBreakMode = NSLineBreakByWordWrapping;
     [content addSubview:sg_bannerTitle];
 }
 
+static const CGFloat kBannerLine = 46;   // the banner's height for one line
+
 static void layoutBanner(void) {
-    CGFloat width = sg_bannerGlass.bounds.size.width, height = sg_bannerGlass.bounds.size.height;
-    CGFloat countWidth = ceil([sg_bannerCount sizeThatFits:CGSizeMake(200, height)].width);
-    sg_bannerCount.frame = CGRectMake(width - 16 - countWidth, 0, countWidth, height);
-    sg_bannerTitle.frame = CGRectMake(48, 0, CGRectGetMinX(sg_bannerCount.frame) - 56, height);
+    CGFloat width = sg_bannerGlass.bounds.size.width;
+    CGFloat countWidth = ceil([sg_bannerCount sizeThatFits:CGSizeMake(200, kBannerLine)].width);
+    CGFloat titleWidth = width - 16 - countWidth - 8 - 48;
+    CGFloat titleHeight = ceil([sg_bannerTitle sizeThatFits:CGSizeMake(titleWidth, CGFLOAT_MAX)].height);
+    BOOL oneLine = titleHeight <= ceil(sg_bannerTitle.font.lineHeight) + 1;
+    CGFloat height = oneLine ? kBannerLine : titleHeight + 26;
+    if (fabs(sg_bannerGlass.bounds.size.height - height) > 0.5) {
+        // Bounds and centre, not frame: the banner may be sliding in (a transform) as it grows.
+        sg_bannerGlass.bounds = CGRectMake(0, 0, width, height);
+        sg_bannerGlass.center = CGPointMake(width / 2, height / 2);
+        sg_bannerGlass.radius = oneLine ? height / 2 : 22;
+        CGRect window = sg_bannerWindow.frame;
+        window.size.height = height + 24;
+        sg_bannerWindow.frame = window;
+    }
+    // The mark and the seconds level with the first line; the lines centred in the banner.
+    CGFloat firstLine = oneLine ? height / 2 : 13 + sg_bannerTitle.font.lineHeight / 2;
+    sg_bannerCount.frame = CGRectMake(width - 16 - countWidth, firstLine - 10, countWidth, 20);
+    sg_bannerTitle.frame = CGRectMake(48, (height - titleHeight) / 2, titleWidth, titleHeight);
+    CGRect ring = CGRectMake(12, firstLine - 13, 26, 26);
+    sg_bannerMark.frame = ring;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    sg_bannerTrack.frame = sg_bannerRing.frame = ring;
+    [CATransaction commit];
 }
 
 // In from above, or out upwards.
