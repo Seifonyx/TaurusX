@@ -185,7 +185,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     SGLyricsPassageWriteStats stats = SGLyricsPassageLastWrite;
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
     double seconds = CMTimeGetSeconds(asset.duration);
-    NSUInteger read = 0;
+    // Frames are counted by the samples each buffer holds: the reader also hands out buffers that hold none (markers).
+    NSUInteger read = 0, buffers = 0;
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
     if (track) {
         AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
@@ -195,7 +196,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
             [reader startReading];
             CMSampleBufferRef sample;
             while ((sample = [output copyNextSampleBuffer])) {
-                read++;
+                buffers++;
+                read += (NSUInteger)CMSampleBufferGetNumSamples(sample);
                 CFRelease(sample);
             }
         }
@@ -203,8 +205,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     unsigned long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil] fileSize];
     BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 20 && read < 90;
     check(@"the movie written", right,
-          [NSString stringWithFormat:@"%.2f s long, %lu frames read, %lu written, %lu planned, %.0f ms to write, %.1f MB",
-           seconds, (unsigned long)read, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
+          [NSString stringWithFormat:@"%.2f s long, %lu frames read (%lu buffers), %lu written, %lu planned, %.0f ms to write, %.1f MB",
+           seconds, (unsigned long)read, (unsigned long)buffers, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
 }
 
 - (void)checkLook {
