@@ -81,6 +81,8 @@ for run in "$@"; do
         fi
     fi
     if grep -q -- "-- FAIL" "$log"; then
+        # The wrong checks by name, as errors, so the check run's summary says which (its text keeps only the log's end).
+        grep -- "-- WRONG" "$log" | sed 's/.*\[harness\] /::error::'"$scenario"': /' | cut -c1-400
         failed="$failed $scenario"
     elif ! grep -q -- "-- PASS" "$log"; then
         echo "::error::$scenario logged neither PASS nor FAIL in ${LIMIT}s"
