@@ -4,6 +4,7 @@
 // screen off cost nothing. It rides on Spotify's now playing info as an extra (NowPlayingExtras.h), like
 // the moving artwork it takes the place of.
 #import <MediaPlayer/MediaPlayer.h>
+#import <notify.h>
 #import "Core/SGCore.h"
 #import "LockScreenLyrics.h"
 #import "SGLyricsClip.h"
@@ -651,6 +652,21 @@ static void forgetPassages(void) {
     sg_joinFrom = -1;
 }
 
+// Whether the phone's screen is off (SpringBoard's hasBlankedScreen state), never while Spotify is in front. Read on
+// every tick, so a missed notice cannot leave the lyrics stopped; the notice only ticks at once.
+// The harness (lockwake) names a notice of its own, which it can set.
+#ifndef SG_SCREEN_BLANKED_NOTICE
+#define SG_SCREEN_BLANKED_NOTICE "com.apple.springboard.hasBlankedScreen"
+#endif
+static int sg_screenToken = -1;
+static BOOL sg_wasDark;
+
+static BOOL screenDark(void) {
+    if (sg_screenToken < 0 || UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return NO;
+    uint64_t state = 0;
+    return notify_get_state(sg_screenToken, &state) == NOTIFY_STATUS_OK && state != 0;
+}
+
 // Two thirds of the screen's width in pixels, drawn up by the lock screen: the words are large and soft-edged enough
 // to stay crisp, and a clip of 20 s at the fill's frame rate stays a few MB, quick to write and quick to load.
 static CGSize passageSize(void) {
@@ -823,7 +839,18 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
     SGLyricsPassage *model = passageModelFor(lines);
     double song = position / 1000.0;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    SGLockPassage *offer = nil;
+    // With the screen off the lock screen pauses the clip it shows, and nothing drawn now would be seen. The screen
+    // coming on shows that paused clip, seconds behind the song: it is forgotten, and drawn again from where the song is.
+    if (screenDark()) {
+        sg_wasDark = YES;
+        return;
+    }
+    if (sg_wasDark) {
+        sg_wasDark = NO;
+        SGLog(@"lock lyrics: the screen is on, the clip it paused is behind; drawn again from %.1f s", song);
+        forgetPassages();
+    }
+    SGLockPassage *offer = nil, *bridge = nil;
     BOOL urgent = YES;
     if (state.isPaused) {
         // Held where the song stopped; playing again draws a passage from there.
@@ -856,13 +883,20 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
                 sg_joinFrom = ceil((song + drawing) * 10) / 10;
             }
             offer = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kPassageFirst most:kPassageMost], NO);
+            // Until it is drawn and its start comes, a still of where the song is: the lock screen otherwise kept
+            // showing lines from elsewhere (a clip the screen's sleep paused, a seek, a passage run out) for the
+            // second or two a passage takes to draw. A still takes a few hundredths of a second.
+            bridge = passageFrom(song, song, YES);
         }
     }
     NSString *offerID = offer.still ? [NSString stringWithFormat:@"%@-ps%ld-%@", trackID, (long)llround(song * 10), look]
                                     : [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(offer.from * 10), look];
+    // One still per passage awaited, drawn where the song was when it was first wanted.
+    NSString *bridgeID = bridge ? [NSString stringWithFormat:@"%@-pb%ld-%@", trackID, (long)llround(offer.from * 10), look] : nil;
     // Listed before anything is drawn: a queue finding it unlisted skips it.
     @synchronized (sg_lock) {
         NSMutableSet<NSString *> *wanted = [NSMutableSet setWithObject:offerID];
+        if (bridgeID) [wanted addObject:bridgeID];
         if (sg_shownID) [wanted addObject:sg_shownID];
         sg_wanted = wanted;
     }
@@ -874,6 +908,25 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         sg_generation++;
         clear();
         dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
+        return;
+    }
+    BOOL moving = !offer.still && [sg_previews objectForKey:offerID] && [sg_clips objectForKey:offerID] && song >= offer.from;
+    if (bridgeID && !moving && ![bridgeID isEqualToString:sg_shownID]) {
+        // Asked for first, so the still is written before the passage on the same queue.
+        preparePassage(bridgeID, bridge, YES);
+        preparePassage(offerID, offer, urgent);
+        if (![sg_previews objectForKey:bridgeID] || ![sg_clips objectForKey:bridgeID]) return;
+        static NSUInteger told;
+        if (told++ < 20) SGLog(@"lock lyrics: a still of %.1f s up while %@ is drawn (%.1f s on)", song, offerID, offer.from - song);
+        setShown(bridgeID);
+        sg_offeredAt = now;
+        sg_offeredSong = song;
+        sg_leadMeasured = NO;
+        // No passage is up, but the one awaited stays awaited.
+        sg_shownFrom = sg_shownTo = -1;
+        SGLockMotionShowPlain(NO);
+        SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: passageArtworkFor(bridgeID, bridge)},
+                              state.track.trackTitle);
         return;
     }
     preparePassage(offerID, offer, urgent);
@@ -1197,6 +1250,16 @@ static void setTicking(BOOL on) {
                 [observer playerStateDidChange:SGPlayerState()];
             });
         }];
+        // The screen going off and on (screenDark): on again, the lyrics are put right at once rather than at the next
+        // tick. Logged, so the phone's log shows the screen's moments beside the passages drawn after them.
+        notify_register_dispatch(SG_SCREEN_BLANKED_NOTICE, &sg_screenToken, dispatch_get_main_queue(), ^(int token) {
+            uint64_t state = 0;
+            notify_get_state(token, &state);
+            static NSUInteger told;
+            if (told++ < 40) SGLog(@"lock lyrics: the screen went %@", state ? @"off" : @"on");
+            tick();
+        });
+        SGLog(@"lock lyrics: watching the screen go off and on: %@", sg_screenToken >= 0 ? @"yes" : @"no");
         // Leaving Spotify (locking the phone) is when the lock screen first can ask: the wait for its ask starts then.
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
                                                          queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {

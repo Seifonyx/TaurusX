@@ -13,6 +13,8 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 - Saving is about three times faster: three songs at a time.
 - The ⋯ menu of a playlist, album or the player says Save Lyrics, or Update Saved Lyrics once saved, with what it's doing underneath.
 - Lyrics > Offline is down to three rows: Saved lyrics, Save with downloads, and Save songs as you play.
+### Fixed
+- Lock screen lyrics no longer fall behind after the screen turns off mid-song: when it comes back on, the line being sung shows at once and the moving lyrics pick up from there a moment later.
 
 ## 0.61.0.4
 ### New
