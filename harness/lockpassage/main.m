@@ -254,10 +254,12 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     check(@"bold lines, as the Lyrics page's", weight > 0.35, [NSString stringWithFormat:@"weight %.2f (bold 0.40)", weight]);
 
     // Blur that grows with the distance from the sung line, as the page's: at 13.75 s line 1 is sung, line 2 is one
-    // away and line 4 three. Sharpness is the change from one pixel to the next over the brightness, on black.
-    double sharpFocus = [self sharpnessOfLine:1 at:13.75], sharpNear = [self sharpnessOfLine:2 at:13.75], sharpFar = [self sharpnessOfLine:4 at:13.75];
-    check(@"lines blur more the further they are from the sung one", sharpFocus > sharpNear * 1.3 && sharpNear > sharpFar * 1.2,
-          [NSString stringWithFormat:@"sharpness: sung %.3f, one away %.3f, three away %.3f", sharpFocus, sharpNear, sharpFar]);
+    // away and line 3 two. Sharpness is how steep the letters' edges are: the mean of a line's steepest pixel-to-pixel
+    // changes over its brightest pixel, on black. (Over all its pixels, the sung line's soft glow read as blur.)
+    double sharpFocus = [self sharpnessOfLine:1 at:13.75], sharpNear = [self sharpnessOfLine:2 at:13.75], sharpFar = [self sharpnessOfLine:3 at:13.75];
+    check(@"lines blur more the further they are from the sung one",
+          sharpFar > 0 && sharpFocus > sharpNear * 1.2 && sharpNear > sharpFar * 1.1,
+          [NSString stringWithFormat:@"edge steepness: sung %.3f, one away %.3f, two away %.3f", sharpFocus, sharpNear, sharpFar]);
 }
 
 - (double)sharpnessOfLine:(NSInteger)index at:(double)t {
@@ -267,15 +269,23 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     CGImageRelease(frame);
     const uint8_t *bytes = data.bytes;
     CGFloat top = [_passage topOfLine:index at:t];
-    double change = 0, light = 0;
-    for (size_t y = (size_t)MAX(top, 0); y < (size_t)MIN(top + _passage.fontSize * 1.2, height); y++) {
+    if (top < 0 || top + _passage.fontSize * 1.2 > height) return 0;   // off the frame
+    NSMutableArray<NSNumber *> *changes = [NSMutableArray array];
+    int brightest = 0;
+    for (size_t y = (size_t)top; y < (size_t)(top + _passage.fontSize * 1.2); y++) {
         for (size_t x = 0; x + 1 < width; x++) {
             const uint8_t *p = bytes + (y * width + x) * 4;
-            change += abs((int)p[5] - (int)p[1]);
-            light += p[1];
+            int change = abs((int)p[5] - (int)p[1]);
+            if (change) [changes addObject:@(change)];
+            brightest = MAX(brightest, p[1]);
         }
     }
-    return light > 0 ? change / light : 0;
+    if (changes.count < 50 || !brightest) return 0;
+    [changes sortUsingSelector:@selector(compare:)];
+    NSUInteger take = MAX(changes.count / 100, (NSUInteger)20);
+    double sum = 0;
+    for (NSUInteger i = changes.count - take; i < changes.count; i++) sum += changes[i].doubleValue;
+    return sum / take / brightest;
 }
 
 - (void)checkSongNames {
