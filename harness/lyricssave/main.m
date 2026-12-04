@@ -78,6 +78,7 @@ static NSString *textsIn(UIView *root) {
     [self.window makeKeyAndVisible];
 
     [self checkPureParts];
+    [self checkEmptyPage];
     // Saved before: t1 from an earlier run, p1 as it played.
     SGLyricsSavedTrackIDs();
     [HarnessSaved addObjectsFromArray:@[@"t1", @"p1"]];
@@ -155,6 +156,28 @@ static NSString *textsIn(UIView *root) {
               [NSString stringWithFormat:@"saved now %@", [[HarnessSaved.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","]]);
         [self stopRun];
     }];
+}
+
+// With nothing saved yet, the Saved Lyrics page shows Vesper's pixel player above its note, in the page's middle.
+- (void)checkEmptyPage {
+    UIViewController *page = SGLyricsOfflineCacheSection().rows.firstObject.page();
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
+    navigation.view.frame = self.window.rootViewController.view.bounds;
+    [self.window.rootViewController.view addSubview:navigation.view];
+    [navigation.view layoutIfNeeded];
+    __block UIView *art = nil;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:navigation.view];
+    while (stack.count) {
+        UIView *view = stack.lastObject; [stack removeLastObject];
+        if ([view.accessibilityIdentifier isEqualToString:@"vesper.art"]) art = view;
+        [stack addObjectsFromArray:view.subviews];
+    }
+    CGRect frame = art ? [art convertRect:art.bounds toView:navigation.view] : CGRectZero;
+    NSString *texts = textsIn(navigation.view);
+    check(@"nothing saved: Vesper's pixel player above the note", art && [texts containsString:@"Nothing saved yet"] &&
+          CGRectIntersectsRect(frame, navigation.view.bounds) && fabs(CGRectGetMidX(frame) - CGRectGetMidX(navigation.view.bounds)) <= 1,
+          [NSString stringWithFormat:@"art %@ at %@ | %@", art ? @"shown" : @"missing", NSStringFromCGRect(frame), texts]);
+    [navigation.view removeFromSuperview];
 }
 
 - (void)showPageThen:(void (^)(void))then {

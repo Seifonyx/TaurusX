@@ -1,7 +1,8 @@
 // The update sheet (App/About/Update.m) as people see it: a release newer than this build (0.60.6.60) stored as the
 // update check stores one, with an earlier one between, and the sheet opened. Its screenshot is kept ("keep the
 // screenshot"). Checks: the notes parsed into sections, an unstructured note given the plain line, the sheet's name,
-// Test build badge, size and "You have", What's New with both versions and their sections, Update and Not Now.
+// Test build badge, size and "You have", What's New with both versions and their sections, Update and Not Now, and
+// Vesper's pixel player beside the name.
 // Logs "updatesheet checks: n of m right -- PASS".
 #import <UIKit/UIKit.h>
 #import "About.h"
@@ -82,6 +83,31 @@ static NSString *const kEarlier = @"### New\n- Tests wait in a card at the top."
           ![notes containsString:@"old"],
           [NSString stringWithFormat:@"What's New, both newer versions with their sections: %@", oneLine(notes)]);
     check([buttons containsObject:@"Update"] && [buttons containsObject:@"Not Now"], [NSString stringWithFormat:@"buttons: %@", oneLine(buttons)]);
+    // Vesper's pixel player with its mark on the screen, where the plain square was: whole, on screen, the name beside
+    // it, its screen's lit navy showing.
+    __block UIImageView *art = nil;
+    __block UILabel *name = nil;
+    if (sheet) eachView(sheet.view, ^(UIView *view) {
+        if ([view.accessibilityIdentifier isEqualToString:@"vesper.art.update"]) art = (UIImageView *)view;
+        if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:@"Vesper 0.60.6.62"]) name = (UILabel *)view;
+    });
+    CGRect artFrame = art ? [art convertRect:art.bounds toView:sheet.view] : CGRectZero;
+    CGRect nameFrame = name ? [name convertRect:name.bounds toView:sheet.view] : CGRectZero;
+    NSUInteger lit = 0;
+    if (art.image) {
+        CGImageRef image = art.image.CGImage;
+        size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+        uint8_t *bytes = calloc(w * h * 4, 1);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(bytes, w, h, 8, w * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+        for (size_t i = 0; i < w * h; i++) if (bytes[i * 4 + 3] > 200 && bytes[i * 4 + 2] > 200 && bytes[i * 4] < 100) lit++;
+        CGContextRelease(context); CGColorSpaceRelease(space); free(bytes);
+    }
+    check(art && !art.hidden && art.alpha > 0.9 && CGRectContainsRect(sheet.view.bounds, artFrame) && artFrame.size.height >= 60 &&
+          artFrame.size.height <= 90 && CGRectGetMinX(nameFrame) >= CGRectGetMaxX(artFrame) && lit > 20,
+          [NSString stringWithFormat:@"Vesper's pixel player: %@ at %@, the name from x %.0f, %lu lit navy pixels",
+           art ? @"shown" : @"missing", NSStringFromCGRect(artFrame), CGRectGetMinX(nameFrame), (unsigned long)lit]);
     NSLog(@"[harness] keep the screenshot");
 
     // Settings' Update row (the one-page Settings' only way to update, 3 December): the newer build to install; with

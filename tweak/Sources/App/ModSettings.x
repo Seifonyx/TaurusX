@@ -5,6 +5,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGGlowSwitch.h"
+#import "Settings/SGVesperArt.h"
 #import "App/SettingsMerge.h"
 #import "Native/Home/Home.h"
 #import "Shared/AdBlock/AdBlock.h"
@@ -125,10 +126,9 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     _mark = [UIView new];
     _mark.layer.cornerRadius = 13;
     _mark.layer.cornerCurve = kCACornerCurveContinuous;
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.quarternote.3"
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]]];
+    // Vesper's mark (Settings/SGVesperArt.h), drawing itself while an update check runs.
+    SGVesperMarkView *glyph = [SGVesperMarkView new];
     glyph.tag = 1;
-    glyph.contentMode = UIViewContentModeCenter;
     [_mark addSubview:glyph];
     _name = [UILabel new];
     _name.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
@@ -152,7 +152,9 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
 - (void)refreshChecking:(BOOL)checking {
     UIColor *accent = SGGreen();
     _mark.backgroundColor = accent;
-    ((UIImageView *)[_mark viewWithTag:1]).tintColor = SGOnAccent();
+    SGVesperMarkView *glyph = (SGVesperMarkView *)[_mark viewWithTag:1];
+    glyph.tintColor = SGOnAccent();
+    glyph.drawing = checking;
     NSString *newer = SGUpdateVersion();
     if (newer) {
         _status.text = [NSString stringWithFormat:@"Vesper %@ is available", newer];
@@ -175,7 +177,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
     _mark.frame = CGRectMake(14, (height - 52) / 2, 52, 52);
-    [_mark viewWithTag:1].frame = _mark.bounds;
+    [_mark viewWithTag:1].frame = CGRectInset(_mark.bounds, 8, 13);
     CGFloat buttonWidth = MAX(72, ceil([_button.titleLabel sizeThatFits:CGSizeMake(200, 32)].width) + 28);
     _button.frame = CGRectMake(width - 14 - buttonWidth, (height - 32) / 2, buttonWidth, 32);
     CGFloat textX = 80, textWidth = CGRectGetMinX(_button.frame) - 10 - textX;
@@ -197,6 +199,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     NSArray<SGModRow *> *_quickRows;
     UIView *_masthead;
     UILabel *_mastheadTitle, *_compactTitle;
+    SGVesperMarkView *_mastheadMark;
     SGVersionCard *_versionCard;
     NSArray<SGQuickCard *> *_quickCards;
     UISearchTextField *_searchField;
@@ -222,6 +225,10 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
     _mastheadTitle.font = [SGRDisplayFont(UIFontTextStyleLargeTitle, UIFontWeightHeavy, nil) fontWithSize:34];
     _mastheadTitle.textColor = UIColor.whiteColor;
     _mastheadTitle.accessibilityTraits = UIAccessibilityTraitHeader;
+    // Vesper's mark before its name, in white, as its sign wherever its page shows.
+    _mastheadMark = [SGVesperMarkView new];
+    _mastheadMark.tintColor = UIColor.whiteColor;
+    _mastheadMark.isAccessibilityElement = NO;
     _versionCard = [SGVersionCard new];
     __weak SGTaurusSettingsPage *weakSelf = self;
     _versionCard.onButton = ^{ [weakSelf versionButton]; };
@@ -241,7 +248,7 @@ static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^
         [_masthead addSubview:card];
     }
     _quickCards = cards;
-    for (UIView *view in @[_mastheadTitle, _versionCard, _searchField]) [_masthead addSubview:view];
+    for (UIView *view in @[_mastheadMark, _mastheadTitle, _versionCard, _searchField]) [_masthead addSubview:view];
     self.tableView.tableHeaderView = _masthead;
 
     if (self.embedded) {
@@ -404,7 +411,16 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
     // Inside Spotify's Settings: its 12pt sides and its font for the TaurusX heading between the two lists.
     CGFloat side = self.embedded ? 12 : 16, y = self.embedded ? 28 : 4;
     if (self.embedded) _mastheadTitle.font = [SGSpotifyHeadingFont() fontWithSize:28];
-    _mastheadTitle.frame = CGRectMake(side + (self.embedded ? 0 : 4), y, width - 2 * side, 41);
+    // The mark before the name, as tall as its capitals and a little over (Settings/SGVesperArt.h).
+    SGVesperPlaceMarkBeforeTitle(_mastheadMark, _mastheadTitle, CGRectMake(side + (self.embedded ? 0 : 4), y, width - 2 * side - (self.embedded ? 0 : 4), 41));
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        SGLog(@"identity: Vesper's mark before its title, %.0fx%.0f pt at %.0f,%.0f, the title from x %.0f%@",
+              _mastheadMark.frame.size.width, _mastheadMark.frame.size.height, _mastheadMark.frame.origin.x,
+              _mastheadMark.frame.origin.y, _mastheadTitle.frame.origin.x,
+              self.embedded ? @" (in Spotify's Settings)" : @"");
+    }
     y += 41 + 14;
     if (self.embedded) {
         y -= 6;

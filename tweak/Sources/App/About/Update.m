@@ -2,6 +2,7 @@
 // result; a newer release is installed from there, file by file: spotifyglass.dylib (this) and TaurusFixes.dylib,
 // put in place of the loaded ones, so an update needs no IPA and no Files app.
 #import <dlfcn.h>
+#import "Settings/SGVesperArt.h"
 #import <mach-o/dyld.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
@@ -393,16 +394,12 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
     _scroll.alwaysBounceVertical = YES;
     [self.view addSubview:_scroll];
 
-    _mark = [UIView new];
-    _mark.backgroundColor = accent;
-    _mark.layer.cornerRadius = 16;
-    _mark.layer.cornerCurve = kCACornerCurveContinuous;
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.quarternote.3"
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28 weight:UIImageSymbolWeightBold]]];
-    glyph.tintColor = SGOnAccent();
-    glyph.contentMode = UIViewContentModeCenter;
-    glyph.tag = 1;
-    [_mark addSubview:glyph];
+    // Vesper's pixel player with its mark on the screen (Settings/SGVesperArt.h), as tall as the header's text.
+    UIImageView *art = [[UIImageView alloc] initWithImage:SGVesperArtImage(SGVesperArtUpdate, 72 / SGVesperArtPixels(SGVesperArtUpdate).height)];
+    art.layer.magnificationFilter = kCAFilterNearest;
+    art.accessibilityIdentifier = @"vesper.art.update";
+    _mark = art;
+    SGLog(@"identity: the update sheet shows Vesper's pixel player, %.0fx%.0f pt", art.image.size.width, art.image.size.height);
     _kicker = sheetLabel([UIFont systemFontOfSize:13 weight:UIFontWeightSemibold], accent);
     _kicker.text = @"Update available";
     _name = sheetLabel([UIFont systemFontOfSize:22 weight:UIFontWeightBold], UIColor.whiteColor);
@@ -483,9 +480,9 @@ static UILabel *sheetLabel(UIFont *font, UIColor *color) {
 
     _scroll.frame = self.view.bounds;
     CGFloat y = 30;
-    _mark.frame = CGRectMake(side, y, 72, 72);
-    [_mark viewWithTag:1].frame = _mark.bounds;
-    CGFloat textX = side + 72 + 16, textWidth = width - side - textX;
+    CGSize art = ((UIImageView *)_mark).image.size;
+    _mark.frame = CGRectMake(side - 4, y + (72 - art.height) / 2, art.width, art.height);
+    CGFloat textX = CGRectGetMaxX(_mark.frame) + 12, textWidth = width - side - textX;
     _kicker.frame = CGRectMake(textX, y + 4, textWidth, 16);
     CGFloat badgeWidth = _badge.hidden ? 0 : ceil([_badge sizeThatFits:CGSizeMake(200, 20)].width) + 16;
     CGFloat nameWidth = MIN(ceil([_name sizeThatFits:CGSizeMake(CGFLOAT_MAX, 28)].width), textWidth - (badgeWidth ? badgeWidth + 8 : 0));

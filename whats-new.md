@@ -6,6 +6,11 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.62.0.1
+### New
+- Vesper's own mark: a brushed line of sound whose loudest swing is a V, leaning a little. It stands before Vesper's name at the top of its settings, and draws itself while Vesper checks for an update.
+- Vesper's pixel music player: the update screen shows it with Vesper's mark on its screen, and Saved Lyrics shows it while nothing is saved yet.
+
 ## 0.62
 Everything since 0.61, confirmed on a phone.
 ### New

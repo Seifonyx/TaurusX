@@ -9,7 +9,8 @@
     tweak/Sources/Headers/      reverse-engineered Spotify classes, one header each, only the selectors used
     tweak/Sources/Settings/     the Mod Settings framework: SGPage (a page on Spotify's stack), SGModPage (sections
                                 of rows: switches, choices, sliders, links, and rows shown only while a switch
-                                is on), SGPageStyle (Spotify's list look), SGGlowSwitch
+                                is on), SGPageStyle (Spotify's list look), SGGlowSwitch, SGVesperArt (Vesper's
+                                mark and pixel art, drawn from SGVesperArtData.h, which scripts/identity/ writes)
     tweak/Sources/Shared/       what works the same with either look, see Layers below
     tweak/Sources/Native/       tweaks on Spotify's own screens, running only while Redesigned UI is off
     tweak/Sources/Redesigned/   the redesign, running only while Redesigned UI is on
@@ -348,6 +349,23 @@ Without a Mac or USB log streaming, open **Mod Settings → Mod → Device logs*
 The page shows the recent local diagnostic log, refreshes when pulled down, and provides Copy and
 Share actions. The file is kept in the app's Application Support directory and capped at 256 KiB;
 logs are not shared unless the user explicitly chooses Copy or Share.
+
+## Vesper's mark and pixel art
+
+Vesper shows itself with two pieces of its own art (Settings/SGVesperArt.h), both drawn by the Python scripts in
+`scripts/identity/` and written into `Settings/SGVesperArtData.h` by `gen_data.py` (run it again after changing a
+drawing; never edit the data by hand):
+
+- **The mark**: a brushed line of sound whose loudest swing is a V, tilted 10 degrees. It is a list of brush stamps,
+  so it draws at any size and can be drawn part way: `SGVesperMarkView` shows it in its tint, and with `drawing` on
+  draws itself again and again as Vesper's sign of waiting (the version card while it checks for an update).
+  `SGVesperPlaceMarkBeforeTitle` sets it before a title on the middle of its capitals (Vesper's page heading).
+- **The pixel world**: an original pixel music player with earbuds in graphite greys with a navy screen, in three
+  scenes (listening, the mark on its screen, unplugged). `SGVesperArtImage` draws one with each art pixel snapped to
+  whole screen pixels, so none blurs; `SGVesperArtHeader` is an empty page's header (Saved Lyrics with nothing saved).
+  The update sheet shows the one with the mark on its screen.
+
+Neither copies another app's logo or art. `harness/vesperart` checks them as drawn.
 
 ## Mod Settings
 

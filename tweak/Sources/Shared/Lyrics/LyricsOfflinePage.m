@@ -4,6 +4,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
+#import "Settings/SGVesperArt.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Lyrics/LyricsDownload.h"
 
@@ -204,6 +205,13 @@ static UIViewController *songsPage(NSString *context, NSString *title) {
     } else if (!sections.count) {
         [sections addObject:SGNotedSection(@"Nothing saved yet", @[],
             @"Download a playlist or album with Spotify's Download button, or choose Save Lyrics in its ⋯ menu.")];
+    }
+    // Nothing saved and nothing saving: Vesper's pixel player above the note, so the page is not just a line of text.
+    BOOL empty = !saved.count && sections.count == 1 && [sections.firstObject.title isEqualToString:@"Nothing saved yet"];
+    if (self.isViewLoaded && empty != [self.tableView.tableHeaderView.subviews.firstObject.accessibilityIdentifier isEqualToString:@"vesper.art"]) {
+        CGFloat width = self.tableView.bounds.size.width ?: UIScreen.mainScreen.bounds.size.width;
+        self.tableView.tableHeaderView = empty ? SGVesperArtHeader(SGVesperArtListening, width) : nil;
+        if (empty) SGLog(@"identity: Saved Lyrics is empty, Vesper's pixel player shown above its note");
     }
     self.sections = sections;
 }
