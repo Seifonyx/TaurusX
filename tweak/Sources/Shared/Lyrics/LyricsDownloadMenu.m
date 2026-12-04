@@ -4,21 +4,22 @@
 #import "Shared/Lyrics/LyricsDownloadMenu.h"
 
 UIAction *SGLyricsDownloadAction(NSString *contextURI) {
-    NSString *kind = SGLyricsDownloadKind(contextURI);
-    if (!kind) return nil;
-    NSString *context = [contextURI copy];
+    NSString *context = SGLyricsDownloadContext(contextURI);
+    if (!context) return nil;
     NSString *status = SGLyricsDownloadStatusFor(context);
-    BOOL running = status && SGLyricsDownloading();
-    NSString *title = running ? @"Stop Saving Lyrics" : [kind isEqualToString:@"Liked Songs"] ? @"Save Lyrics of Liked Songs"
-                    : [NSString stringWithFormat:@"Save Lyrics of This %@", kind];
+    SGLyricsDownloadRun run;
+    BOOL busy = [SGLyricsDownloadWaiting() containsObject:context]
+             || (SGLyricsDownloadCurrent(&run) && [run.context isEqualToString:context]);
+    BOOL saved = SGLyricsSavedContext(context) != nil;
+    NSString *title = busy ? @"Stop Saving Lyrics" : saved ? @"Update Saved Lyrics" : @"Save Lyrics";
     UIAction *item = [UIAction actionWithTitle:title
-                                         image:[UIImage systemImageNamed:running ? @"stop.circle" : @"text.quote"]
+                                         image:[UIImage systemImageNamed:busy ? @"stop.circle" : @"text.quote"]
                                     identifier:nil
                                        handler:^(UIAction *action) {
-        if (running) SGLyricsDownloadCancel();
+        if (busy) SGLyricsDownloadStop(context);
         else SGLyricsDownloadStart(context);
     }];
-    item.subtitle = status ?: @"For offline and the lock screen";
+    item.subtitle = status ?: @"Keep them for offline and the lock screen";
     return item;
 }
 

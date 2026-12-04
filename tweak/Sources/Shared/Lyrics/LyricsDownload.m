@@ -5,114 +5,100 @@
 #import "Shared/PlaylistImport/PlaylistImport.h"
 
 NSNotificationName const SGLyricsDownloadDidChangeNotification = @"spotifyglass.lyrics.downloadDidChange";
-// How long a song's lyrics are waited for, and the pause between songs, so Spotify is not asked in a burst.
-static const NSTimeInterval kAnswerWait = 12, kBetween = 0.3;
+// How long a song's lyrics are waited for, and how many songs are asked for at once: a few, so a playlist goes
+// quickly without asking Spotify or a source in a burst.
+static const NSTimeInterval kAnswerWait = 12;
+static const NSUInteger kAtOnce = 3;
 // Past this many songs a context is cut: a 10,000-song Liked Songs would take an hour.
 static const NSUInteger kMostSongs = 2000;
 
-static NSString *sg_context, *sg_status;
-static NSArray<NSString *> *sg_tracks;
-static NSUInteger sg_run, sg_saved, sg_none;
+// The run going now.
+static NSString *sg_context, *sg_name;
+static NSArray<NSString *> *sg_tracks;            // nil while the songs are read
+static NSUInteger sg_run, sg_next, sg_done;
 static BOOL sg_running;
-// Contexts started while another ran, in order; each runs when the one before it ends (not when it is stopped).
+static NSMutableDictionary<NSString *, NSNumber *> *sg_asked;   // songs asked for and not answered, by the ask
+static NSUInteger sg_ask;
+static id sg_observer;
+// Contexts started while another ran, in order.
 static NSMutableArray<NSString *> *sg_queue;
-static id sg_waiting;   // the observer of the song being waited for
-// Counts the songs asked for, so a late timeout or answer for one song never moves the run on a second time.
-static NSUInteger sg_song;
+// How a run ended this session when it did not save every song ("Couldn't read the songs", "Stopped, ..."), by context.
+static NSMutableDictionary<NSString *, NSString *> *sg_outcome;
 
 static void changed(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsDownloadDidChangeNotification object:nil];
 }
 
-static void setStatus(NSString *status) {
-    sg_status = status;
-    changed();
-}
+static void startNext(void);
 
-static void stopWaiting(void) {
-    if (sg_waiting) [NSNotificationCenter.defaultCenter removeObserver:sg_waiting];
-    sg_waiting = nil;
-}
-
-// When each context's run last ended with every song looked at, for SGLyricsDownloadCatchUp.
-static NSString *const kDoneKey = @"spotifyglass.lyrics.savedContexts";
-
-static NSDate *lastDone(NSString *context) {
-    NSDictionary *done = [NSUserDefaults.standardUserDefaults dictionaryForKey:kDoneKey];
-    return context ? done[context] : nil;
-}
-
-static void markDone(NSString *context) {
-    if (!context) return;
-    NSMutableDictionary *done = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kDoneKey] mutableCopy] ?: [NSMutableDictionary dictionary];
-    done[context] = [NSDate date];
-    [NSUserDefaults.standardUserDefaults setObject:done forKey:kDoneKey];
-}
-
-static void finish(NSString *status) {
-    stopWaiting();
+// Ends the run: keeps the context's name and songs, and starts the one waiting next.
+static void finish(BOOL complete, NSString *outcome) {
+    if (sg_observer) [NSNotificationCenter.defaultCenter removeObserver:sg_observer];
+    sg_observer = nil;
+    [sg_asked removeAllObjects];
+    NSString *context = sg_context;
+    if (sg_tracks.count) SGLyricsRememberContext(context, sg_name, sg_tracks, complete);
+    if (!sg_outcome) sg_outcome = [NSMutableDictionary dictionary];
+    if (context) sg_outcome[context] = outcome;   // nil clears an older one
+    SGLog(@"lyrics download: %@ for %@ (%lu of %lu looked at)", outcome ?: @"done", context, (unsigned long)sg_done,
+          (unsigned long)sg_tracks.count);
     sg_running = NO;
-    SGLog(@"lyrics download: %@ for %@", status, sg_context);
-    setStatus(status);
-    if (sg_queue.count) {
-        NSString *following = sg_queue.firstObject;
-        [sg_queue removeObjectAtIndex:0];
-        dispatch_async(dispatch_get_main_queue(), ^{ SGLyricsDownloadStart(following); });
-    }
+    sg_context = sg_name = nil;
+    sg_tracks = nil;
+    changed();
+    startNext();
 }
 
-static void step(NSUInteger run, NSUInteger index);
+static void pump(NSUInteger run);
 
-static void next(NSUInteger run, NSUInteger index, BOOL saved) {
-    if (run != sg_run) return;
-    sg_song++;
-    stopWaiting();
-    if (saved) sg_saved++;
-    else sg_none++;
-    setStatus([NSString stringWithFormat:@"%lu of %lu", (unsigned long)(index + 1), (unsigned long)sg_tracks.count]);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kBetween * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        step(run, index + 1);
-    });
+// A song is over: answered, or waited for long enough. Whatever came is kept.
+static void settle(NSUInteger run, NSString *track) {
+    if (run != sg_run || !sg_asked[track]) return;
+    [sg_asked removeObjectForKey:track];
+    sg_done++;
+    if (SGKaraokeLinesForTrack(track).count) SGKaraokeSaveOffline(track);
+    pump(run);
 }
 
-static void step(NSUInteger run, NSUInteger index) {
-    if (run != sg_run) return;
-    if (index >= sg_tracks.count) {
-        NSString *status = [NSString stringWithFormat:@"Saved %lu of %lu", (unsigned long)sg_saved, (unsigned long)sg_tracks.count];
-        if (sg_none) status = [status stringByAppendingFormat:@" (%lu without lyrics)", (unsigned long)sg_none];
-        markDone(sg_context);
-        finish(status);
-        return;
+// Keeps kAtOnce songs asked for; songs already saved, or held from playing, count at once.
+static void pump(NSUInteger run) {
+    if (run != sg_run || !sg_running || !sg_tracks) return;
+    while (sg_asked.count < kAtOnce && sg_next < sg_tracks.count) {
+        NSString *track = sg_tracks[sg_next++];
+        if (SGKaraokeSavedOffline(track)) {
+            sg_done++;
+            continue;
+        }
+        if (SGKaraokeLinesForTrack(track).count) {
+            SGKaraokeSaveOffline(track);
+            sg_done++;
+            continue;
+        }
+        NSUInteger ask = ++sg_ask;
+        sg_asked[track] = @(ask);
+        SGKaraokeRequestLyrics(track);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAnswerWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([sg_asked[track] isEqual:@(ask)]) settle(run, track);
+        });
     }
-    NSString *track = sg_tracks[index];
-    if (SGKaraokeSavedOffline(track)) {
-        // Kept already, from a run before or from playing it: no need to ask again, and no pause.
-        sg_saved++;
-        step(run, index + 1);
-        return;
-    }
-    NSArray<SGKaraokeLine *> *lines = SGKaraokeLinesForTrack(track);
-    if (lines.count) {
-        next(run, index, SGKaraokeSaveOffline(track));
-        return;
-    }
-    // Waited for until the look for it is over: plain lines can come first, and the timed ones after them. Matched by
-    // the ID's text: the notice's object may be another string with the same ID.
-    NSUInteger song = sg_song;
-    sg_waiting = [NSNotificationCenter.defaultCenter addObserverForName:SGKaraokeLinesDidChangeNotification object:nil
-                                                                   queue:NSOperationQueue.mainQueue
-                                                              usingBlock:^(NSNotification *note) {
-        if (run != sg_run || song != sg_song || ![track isEqual:note.object]) return;
-        NSArray<SGKaraokeLine *> *found = SGKaraokeLinesForTrack(track);
-        BOOL timed = found.count && SGKaraokeLinesTiming(found) != SGKaraokeTimingNone;
-        if (timed || !SGKaraokeLooking(track)) next(run, index, found.count && SGKaraokeSaveOffline(track));
-    }];
-    SGKaraokeRequestLyrics(track);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAnswerWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (run != sg_run || song != sg_song || !sg_running) return;
-        // Not answered in time: whatever came is kept.
-        NSArray<SGKaraokeLine *> *found = SGKaraokeLinesForTrack(track);
-        next(run, index, found.count && SGKaraokeSaveOffline(track));
+    changed();
+    if (sg_next >= sg_tracks.count && !sg_asked.count) finish(YES, nil);
+}
+
+static void readName(NSUInteger run, NSString *context) {
+    NSString *address = SGLyricsDownloadNameAddress(context);
+    if (!address) return;
+    SGSpotifyWebAPI(@"GET", address, nil, 2, ^(id json, NSInteger status, NSString *error) {
+        NSString *name = [json isKindOfClass:NSDictionary.class] && [json[@"name"] isKindOfClass:NSString.class] ? json[@"name"] : nil;
+        if (!name.length || !(status >= 200 && status < 300)) return;
+        // A run that ended first has kept the context already: it takes the name there.
+        if (run == sg_run && sg_running) {
+            sg_name = name;
+            changed();
+        } else {
+            SGLyricsRememberContext(context, name, nil, NO);
+            changed();
+        }
     });
 }
 
@@ -127,8 +113,8 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
             return;
         }
         if (!ok) {
-            finish(status ? [NSString stringWithFormat:@"Could not read the songs (HTTP %ld)", (long)status]
-                          : error ?: @"Could not read the songs");
+            SGLog(@"lyrics download: songs not read (HTTP %ld %@)", (long)status, error ?: @"");
+            finish(NO, @"Couldn't read the songs. Try again later.");
             return;
         }
         NSString *following = nil;
@@ -136,7 +122,6 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
         for (NSString *track in SGLyricsDownloadTrackIDsIn(json, &following)) {
             if (![found containsObject:track]) [found addObject:track];
         }
-        setStatus([NSString stringWithFormat:@"Reading the songs: %lu", (unsigned long)found.count]);
         if (following.length && found.count < kMostSongs) {
             readPage(run, following, found, triedOld);
             return;
@@ -144,59 +129,118 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
         sg_tracks = found.count > kMostSongs ? [found subarrayWithRange:NSMakeRange(0, kMostSongs)] : [found copy];
         SGLog(@"lyrics download: %lu songs in %@", (unsigned long)sg_tracks.count, sg_context);
         if (!sg_tracks.count) {
-            finish(@"No songs to save lyrics for");
+            finish(NO, @"No songs to save lyrics for");
             return;
         }
-        step(run, 0);
+        pump(run);
+    });
+}
+
+static void begin(NSString *context) {
+    sg_run++;
+    sg_running = YES;
+    sg_context = context;
+    sg_name = SGLyricsContextName(context);
+    sg_tracks = nil;
+    sg_next = sg_done = 0;
+    if (!sg_asked) sg_asked = [NSMutableDictionary dictionary];
+    [sg_asked removeAllObjects];
+    [sg_outcome removeObjectForKey:context];
+    NSUInteger run = sg_run;
+    // Answers for the songs asked: timed lines end the look at once; plain ones wait until the look is over, as the
+    // timed ones can come after them. Matched by the ID's text: the notice's object may be another string.
+    sg_observer = [NSNotificationCenter.defaultCenter addObserverForName:SGKaraokeLinesDidChangeNotification object:nil
+                                                                    queue:NSOperationQueue.mainQueue
+                                                               usingBlock:^(NSNotification *note) {
+        NSString *track = [note.object isKindOfClass:NSString.class] ? note.object : nil;
+        if (run != sg_run || !track || !sg_asked[track]) return;
+        NSArray<SGKaraokeLine *> *found = SGKaraokeLinesForTrack(track);
+        BOOL timed = found.count && SGKaraokeLinesTiming(found) != SGKaraokeTimingNone;
+        if (timed || !SGKaraokeLooking(track)) settle(run, track);
+    }];
+    SGLog(@"lyrics download: started for %@", context);
+    changed();
+    readName(run, context);
+    readPage(run, SGLyricsDownloadFirstPage(context), [NSMutableArray array], NO);
+}
+
+static void startNext(void) {
+    if (sg_running || !sg_queue.count) return;
+    NSString *following = sg_queue.firstObject;
+    [sg_queue removeObjectAtIndex:0];
+    // After this run has told its end.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (sg_running) [sg_queue insertObject:following atIndex:0];
+        else begin(following);
     });
 }
 
 void SGLyricsDownloadStart(NSString *contextURI) {
-    NSString *first = SGLyricsDownloadFirstPage(contextURI);
-    if (!first) return;
+    NSString *context = SGLyricsDownloadContext(contextURI);
+    if (!context || !SGLyricsDownloadFirstPage(context)) return;
     if (sg_running) {
         if (!sg_queue) sg_queue = [NSMutableArray array];
-        if (![contextURI isEqualToString:sg_context] && ![sg_queue containsObject:contextURI]) {
-            [sg_queue addObject:[contextURI copy]];
-            SGLog(@"lyrics download: %@ waits for %@", contextURI, sg_context);
+        if (![context isEqualToString:sg_context] && ![sg_queue containsObject:context]) {
+            [sg_queue addObject:context];
+            SGLog(@"lyrics download: %@ waits for %@", context, sg_context);
             changed();
         }
         return;
     }
-    sg_run++;
-    sg_running = YES;
-    sg_context = [contextURI copy];
-    sg_tracks = nil;
-    sg_saved = sg_none = 0;
-    SGLog(@"lyrics download: started for %@", contextURI);
-    setStatus(@"Reading the songs");
-    readPage(sg_run, first, [NSMutableArray array], NO);
-}
-
-void SGLyricsDownloadForgetDone(void) {
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:kDoneKey];
+    begin(context);
 }
 
 void SGLyricsDownloadCatchUp(NSString *contextURI) {
-    if (!SGLyricsDownloadFirstPage(contextURI)) return;
-    if ([contextURI isEqualToString:sg_context] && sg_running) return;
-    if (!SGLyricsDownloadDue(lastDone(contextURI), [NSDate date])) return;
-    SGLog(@"lyrics download: %@ is downloaded, saving the lyrics it is missing", contextURI);
-    SGLyricsDownloadStart(contextURI);
+    NSString *context = SGLyricsDownloadContext(contextURI);
+    if (!context || [context isEqualToString:sg_context] || [sg_queue containsObject:context]) return;
+    NSDate *last = SGLyricsSavedContext(context)[@"date"];
+    if (!SGLyricsDownloadDue(last, [NSDate date])) return;
+    SGLog(@"lyrics download: %@ is downloaded, saving the lyrics it is missing", context);
+    SGLyricsDownloadStart(context);
 }
 
-void SGLyricsDownloadCancel(void) {
-    if (!sg_running) return;
-    [sg_queue removeAllObjects];
+void SGLyricsDownloadStop(NSString *contextURI) {
+    NSString *context = SGLyricsDownloadContext(contextURI);
+    if (!context) return;
+    if ([sg_queue containsObject:context]) {
+        [sg_queue removeObject:context];
+        changed();
+        return;
+    }
+    if (!sg_running || ![context isEqualToString:sg_context]) return;
+    NSUInteger done = sg_done, total = sg_tracks.count;
     sg_run++;
-    finish([NSString stringWithFormat:@"Stopped: saved %lu", (unsigned long)sg_saved]);
+    finish(NO, total ? [NSString stringWithFormat:@"Stopped at %@", SGLyricsDownloadCount(done, total)] : @"Stopped");
+}
+
+void SGLyricsDownloadStopAll(void) {
+    [sg_queue removeAllObjects];
+    if (sg_context) SGLyricsDownloadStop(sg_context);
+    else changed();
 }
 
 BOOL SGLyricsDownloading(void) {
     return sg_running;
 }
 
+BOOL SGLyricsDownloadCurrent(SGLyricsDownloadRun *run) {
+    if (!sg_running) return NO;
+    if (run) *run = (SGLyricsDownloadRun){sg_context, sg_name, sg_done, sg_tracks.count};
+    return YES;
+}
+
+NSArray<NSString *> *SGLyricsDownloadWaiting(void) {
+    return [sg_queue copy] ?: @[];
+}
+
 NSString *SGLyricsDownloadStatusFor(NSString *contextURI) {
-    if ([sg_queue containsObject:contextURI]) return @"Waiting";
-    return [contextURI isEqualToString:sg_context] ? sg_status : nil;
+    NSString *context = SGLyricsDownloadContext(contextURI);
+    if (!context) return nil;
+    if (sg_running && [context isEqualToString:sg_context])
+        return sg_tracks ? [@"Saving, " stringByAppendingString:SGLyricsDownloadCount(sg_done, sg_tracks.count)] : @"Reading the songs";
+    if ([sg_queue containsObject:context]) return @"Waiting";
+    if (sg_outcome[context]) return sg_outcome[context];
+    NSDictionary *saved = SGLyricsSavedContext(context);
+    NSUInteger total = [saved[@"songs"] count];
+    return total ? [@"Saved " stringByAppendingString:SGLyricsDownloadCount(SGLyricsSavedCountIn(saved), total)] : nil;
 }

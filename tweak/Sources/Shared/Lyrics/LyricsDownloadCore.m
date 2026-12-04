@@ -33,6 +33,26 @@ NSString *SGLyricsDownloadFirstPage(NSString *contextURI) {
     return nil;
 }
 
+NSString *SGLyricsDownloadContext(NSString *contextURI) {
+    if (!SGLyricsDownloadKind(contextURI)) return nil;
+    return isLiked(partsOf(contextURI)) ? @"spotify:collection:tracks" : [contextURI copy];
+}
+
+NSString *SGLyricsDownloadNameAddress(NSString *contextURI) {
+    NSArray<NSString *> *parts = partsOf(contextURI);
+    NSString *kind = SGLyricsDownloadKind(contextURI);
+    if ([kind isEqualToString:@"Playlist"])
+        return [NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@?fields=name", parts[2]];
+    if ([kind isEqualToString:@"Album"]) return [NSString stringWithFormat:@"https://api.spotify.com/v1/albums/%@", parts[2]];
+    return nil;
+}
+
+NSString *SGLyricsDownloadCount(NSUInteger done, NSUInteger total) {
+    if (total == 1 && done == 1) return @"1 song";
+    if (done == total) return [NSString stringWithFormat:@"%lu songs", (unsigned long)total];
+    return [NSString stringWithFormat:@"%lu of %lu %@", (unsigned long)done, (unsigned long)total, total == 1 ? @"song" : @"songs"];
+}
+
 NSString *SGLyricsDownloadContextForTap(NSString *identifier, NSString *pageURI) {
     static NSString *const prefix = @"DownloadButton.Granular.";
     if (![identifier isKindOfClass:NSString.class] || ![identifier hasPrefix:prefix]) return nil;

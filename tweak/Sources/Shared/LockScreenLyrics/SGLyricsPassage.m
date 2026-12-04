@@ -91,7 +91,7 @@ static CGFloat smoothStep(CGFloat u) {
 }
 
 // The system font at the page's weight (bold: the emphasized UI font is only semibold).
-static CTFontRef newLyricsFont(CGFloat fontSize) CF_RETURNS_RETAINED {
+static CTFontRef newLyricsFont(CGFloat fontSize) {
     CTFontRef system = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
     if (!system) return CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fontSize, NULL);
     CTFontDescriptorRef plain = CTFontCopyFontDescriptor(system);
@@ -596,7 +596,7 @@ static const CGFloat kFieldSide = 128, kFieldBlur = 10, kFieldSaturation = 1.5, 
 static const CGFloat kShadeFrom = 0.45, kShadeAlpha = 0.55;
 
 // The cover blurred small, each pixel's light held under the ceiling (linear), as the page's.
-static CGImageRef newField(CGImageRef cover) CF_RETURNS_RETAINED {
+static CGImageRef newField(CGImageRef cover) {
     CIImage *input = [CIImage imageWithCGImage:cover];
     CGFloat scale = kFieldSide / MAX(input.extent.size.width, input.extent.size.height);
     input = [input imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];

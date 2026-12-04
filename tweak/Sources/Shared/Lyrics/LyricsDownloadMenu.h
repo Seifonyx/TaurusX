@@ -2,8 +2,8 @@
 // is on. Main thread.
 #import <UIKit/UIKit.h>
 
-// "Save Lyrics of This Playlist" (Album, Liked Songs) for the context; "Stop Saving Lyrics" while it runs. nil for
-// a context that is none of them.
+// "Save Lyrics" for the context ("Update Saved Lyrics" once saved), with what it is doing under it; "Stop Saving
+// Lyrics" while it saves or waits. nil for a context that is not a playlist, album or Liked Songs.
 UIAction *SGLyricsDownloadAction(NSString *contextURI);
 // The Spotify link of the page `view` is on (spotify:playlist:…), from its controllers' spt_pageURI; nil for none.
 NSString *SGPageURIOf(UIView *view);
