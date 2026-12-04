@@ -3,12 +3,13 @@
 // artwork offered is asked for its video a tenth of a second later and "shown" 120 ms after the answer; with the screen
 // off it asks for nothing and the clip it shows stands still, as the phone's does. Spotify is in the background
 // throughout. On the phone, the screen coming on showed that paused clip, seconds behind the song, until the passage
-// ran out. Checks:
+// ran out. Passages are drawn as slowly as the phone draws them (build.sh): on 4 December the phone took 8 s to move
+// again, three stills in a row, each passage planned too soon and drawn late. Checks:
 //   1 a moving passage was up before the screen went off (the run itself works)
 //   2 nothing was offered while the screen was off (nothing drawn that no one sees)
 //   3 within 1.5 s of the screen coming on, something showing where the song is: a still of it, or a passage
 //     starting with it
-//   4 within 8 s, a moving passage again, starting within half a second of the song
+//   4 within 6 s, a moving passage again, starting within half a second of the song, with one still at most before it
 // The log ends with "lockwake checks: n of 4 right -- PASS".
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
@@ -160,16 +161,16 @@ static void at(double seconds, dispatch_block_t block) {
     [HarnessObserver playerStateDidChange:SGPlayerState()];
 
     __block NSInteger offAt = 0, onAt = 0;
-    at(8.0, ^{
+    at(11.0, ^{
         offAt = HarnessPositionMs();
         setScreen(YES);
     });
-    at(13.0, ^{
+    at(16.0, ^{
         onAt = HarnessPositionMs();
         setScreen(NO);
         // The lock screen shows what it had, paused, unless something new is offered.
     });
-    at(21.5, ^{
+    at(25.0, ^{
         NSUInteger checks = 0, failures = 0;
         NSMutableArray *wrong;
 
@@ -214,13 +215,17 @@ static void at(double seconds, dispatch_block_t block) {
         HarnessShown *moving = nil;
         for (HarnessShown *shown in sg_shown) if (shown.atMs >= onAt && passageStart(shown.artworkID) >= 0) { moving = shown; break; }
         NSInteger movingOff = moving ? moving.atMs - llround(passageStart(moving.artworkID) * 1000) : 0;
+        NSUInteger stills = 0;
+        for (HarnessShown *shown in sg_shown)
+            if (shown.atMs >= onAt && (!moving || shown.atMs < moving.atMs) && passageStart(shown.artworkID) < 0) stills++;
         if (!moving) [wrong addObject:@"no moving passage after the screen came on"];
-        else if (moving.atMs - onAt > 8000) [wrong addObject:[NSString stringWithFormat:@"moving again only %ld ms after", (long)(moving.atMs - onAt)]];
+        else if (moving.atMs - onAt > 6000) [wrong addObject:[NSString stringWithFormat:@"moving again only %ld ms after", (long)(moving.atMs - onAt)]];
         if (moving && labs(movingOff) > 500) [wrong addObject:[NSString stringWithFormat:@"started %ld ms off the song", (long)movingOff]];
+        if (stills > 1) [wrong addObject:[NSString stringWithFormat:@"%lu stills before it: passages planned too soon", (unsigned long)stills]];
         checks++;
         if (wrong.count) failures++;
-        NSLog(@"[harness] check 4 moving again: %@ %ld ms after, %ld ms off the song -- %@", moving.artworkID ?: @"nothing",
-              (long)(moving.atMs - onAt), (long)movingOff, wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
+        NSLog(@"[harness] check 4 moving again: %@ %ld ms after, %ld ms off the song, %lu still(s) before -- %@", moving.artworkID ?: @"nothing",
+              (long)(moving.atMs - onAt), (long)movingOff, (unsigned long)stills, wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
 
         NSLog(@"[harness] lockwake checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
               failures ? @"FAIL" : @"PASS");

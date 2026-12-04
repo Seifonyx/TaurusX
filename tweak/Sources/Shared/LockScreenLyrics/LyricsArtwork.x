@@ -646,6 +646,17 @@ static double sg_offeredSong;                        // where the song was (with
 static double sg_joinFrom = -1;                      // a passage being drawn to start at this song time
 static NSString *sg_resyncedPassage;                 // the passage last found running off, put right once
 static double sg_passageCost = 0.12;                 // seconds of drawing per second of clip, on average
+// The same at its slowest lately: up at once to a slow write, easing down after. The passage after a wake, a seek or a
+// launch is planned with it. On 4 December, on the phone, the average said 2.2 s, drawing took longer, and each passage
+// given up for a later start was drawn late again: the lyrics stood on stills for 8 s after the screen came on.
+static double sg_passageCostHigh = 0.2;
+static NSUInteger sg_toldWrites;                     // writes logged; counted again from each time the screen comes on
+
+static void notePassageCost(double sample) {
+    if (sample <= 0) return;
+    sg_passageCost = sg_passageCost * 0.6 + sample * 0.4;
+    sg_passageCostHigh = MAX(sample, sg_passageCostHigh * 0.85 + sample * 0.15);
+}
 
 static void forgetPassages(void) {
     sg_shownFrom = sg_shownTo = -1;
@@ -753,19 +764,24 @@ static NSURL *writePassage(NSString *artworkID, SGLockPassage *passage) {
         ok = picture && SGLyricsClipWriteStill(file, picture.CGImage, 4);
     } else {
         CGImageRef backdrop = copyPassageBackdropFor(passage.cover, passage.model.size);
-        ok = SGLyricsPassageWrite(file, passage.model, backdrop, passage.from, passage.to, kPassageTail);
+        // Stopped once no longer wanted (a later start planned instead), so the queue is free for the one that is.
+        ok = SGLyricsPassageWriteUnless(file, passage.model, backdrop, passage.from, passage.to, kPassageTail, ^BOOL {
+            @synchronized (sg_lock) {
+                return ![sg_wanted containsObject:artworkID];
+            }
+        });
         CGImageRelease(backdrop);
     }
     double took = CFAbsoluteTimeGetCurrent() - start;
-    static NSUInteger told;
-    if (!ok || told++ < 8)
+    if (!ok || sg_toldWrites++ < 8)
         SGLog(@"lock lyrics: passage %@ (%.1f to %.1f s) %@ in %.0f ms, %lu frames", artworkID, passage.from, passage.to,
               ok ? @"written" : !passage.still && SGLyricsPassageLastWrite.failed
                    ? [NSString stringWithFormat:@"not written (%s)", SGLyricsPassageLastWrite.failed] : @"not written",
               took * 1000, (unsigned long)(passage.still ? 1 : SGLyricsPassageLastWrite.frames));
+    // A write stopped partway still tells how fast drawing goes, as far as it got.
+    if (!passage.still && SGLyricsPassageLastWrite.clipSeconds > 0.5)
+        notePassageCost(SGLyricsPassageLastWrite.seconds / SGLyricsPassageLastWrite.clipSeconds);
     if (!ok) return nil;
-    if (!passage.still && SGLyricsPassageLastWrite.clipSeconds > 0)
-        sg_passageCost = sg_passageCost * 0.6 + took / SGLyricsPassageLastWrite.clipSeconds * 0.4;
     [sg_clips setObject:file forKey:artworkID];
     return file;
 }
@@ -849,7 +865,9 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
     }
     if (sg_wasDark) {
         sg_wasDark = NO;
-        SGLog(@"lock lyrics: the screen is on, the clip it paused is behind; drawn again from %.1f s", song);
+        SGLog(@"lock lyrics: the screen is on, the clip it paused is behind; drawn again from %.1f s (drawing %.2f s a second of clip, %.2f at the slowest)",
+              song, sg_passageCost, sg_passageCostHigh);
+        sg_toldWrites = 0;
         forgetPassages();
     }
     SGLockPassage *offer = nil, *bridge = nil;
@@ -881,7 +899,8 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         } else {
             // A passage from where the song will be once it is drawn.
             if (sg_joinFrom < 0 || song > sg_joinFrom + 0.3) {
-                double drawing = sg_passageCost * (kPassageFirst + kPassageTail) + 0.3;
+                // At the slowest drawing lately, with a margin: a start missed costs a whole passage more.
+                double drawing = sg_passageCostHigh * (kPassageFirst + kPassageTail) * 1.25 + 0.4;
                 sg_joinFrom = ceil((song + drawing) * 10) / 10;
             }
             // Short (6 to 8 s), so it is ready in time even when drawing runs slow: a long last line once made it 14 s,

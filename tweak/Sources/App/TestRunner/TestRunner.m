@@ -71,7 +71,8 @@ static void fail(NSString *format, ...) {
 }
 
 // Runs `block` on main from the runner's queue and hands back its result; an exception inside comes back out here.
-static id onMain(id (^block)(void)) {
+// No answer within `wait` seconds: nil, and *late set (the block still runs when main gets to it, its result unused).
+static id onMainWithin(id (^block)(void), NSTimeInterval wait, BOOL *late) {
     __block id result = nil;
     __block NSException *raised = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -83,8 +84,17 @@ static id onMain(id (^block)(void)) {
         }
         dispatch_semaphore_signal(done);
     });
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) != 0) fail(@"the main thread did not answer in 5 s");
+    BOOL slow = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC))) != 0;
+    if (late) *late = slow;
+    if (slow) return nil;
     if (raised) @throw raised;
+    return result;
+}
+
+static id onMain(id (^block)(void)) {
+    BOOL late = NO;
+    id result = onMainWithin(block, 5, &late);
+    if (late) fail(@"the main thread did not answer in 5 s");
     return result;
 }
 
@@ -440,9 +450,14 @@ static NSArray<NSString *> *ask(NSDictionary *step) {
     NSTimeInterval limit = step[@"s"] ? MAX([step[@"s"] doubleValue], 1) : 60;
     CFTimeInterval start = CACurrentMediaTime();
     askBanner(text, limit);
+    NSMutableArray<NSString *> *notes = [NSMutableArray array];
     while (CACurrentMediaTime() - start < limit) {
         if (until) {
-            NSNumber *seen = onMain(^id {
+            // A wait outlasts the app being busy for a while: on 4 December, back from the lock screen, opening a
+            // settings page held the main thread over 5 s and the run ended there, the owner's part done.
+            BOOL late = NO;
+            CFTimeInterval asked = CACurrentMediaTime();
+            NSNumber *seen = onMainWithin(^id {
                 __block BOOL found = NO;
                 for (UIWindow *window in windows()) {
                     SGForEachView(window, ^(UIView *view) {
@@ -451,11 +466,17 @@ static NSArray<NSString *> *ask(NSDictionary *step) {
                     if (found) break;
                 }
                 return @(found);
-            });
+            }, 5, &late);
+            if (late) {
+                // Answered once it can; how long it took goes in the results.
+                onMainWithin(^id { return nil; }, 60, NULL);
+                [notes addObject:[NSString stringWithFormat:@"  the app was busy %.1f s, %.0f s in", CACurrentMediaTime() - asked, asked - start]];
+                continue;
+            }
             if (seen.boolValue) {
                 askBanner(nil, 0);
                 usleep(600000);   // what was opened settles
-                return @[[NSString stringWithFormat:@"  done after %.1f s", CACurrentMediaTime() - start]];
+                return [notes arrayByAddingObject:[NSString stringWithFormat:@"  done after %.1f s", CACurrentMediaTime() - start]];
             }
         }
         usleep(250000);
@@ -487,7 +508,9 @@ static NSArray<NSString *> *ownRecording(NSDictionary *step) {
     askBanner(text, limit);
     BOOL done = NO;
     while (CACurrentMediaTime() - start < limit) {
-        BOOL front = [onMain(^id { return @(UIApplication.sharedApplication.applicationState == UIApplicationStateActive); }) boolValue];
+        BOOL late = NO;
+        BOOL front = [onMainWithin(^id { return @(UIApplication.sharedApplication.applicationState == UIApplicationStateActive); }, 5, &late) boolValue];
+        if (late) continue;   // busy a moment (see ask)
         BOOL captured = front && SGTestVideoScreenCaptured();
         if (captured && began < 0) {
             began = CACurrentMediaTime();

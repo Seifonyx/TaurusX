@@ -62,12 +62,16 @@ CGImageRef SGLyricsPassageFrame(SGLyricsPassage *passage, CGImageRef backdrop, d
 // Writes song time `from` to `to`, and `tail` seconds more (shown should the next passage come late), as a QuickTime
 // movie of JPEG frames to `file` (a .mov name), replacing it. NO if it could not be written.
 BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef backdrop, double from, double to, double tail);
+// The same, stopping between frames once `stop` says so (the passage no longer wanted): a passage given up kept the
+// queue drawing it for seconds, and the next one waited behind it (4 December, on the phone after the screen came on).
+BOOL SGLyricsPassageWriteUnless(NSURL *file, SGLyricsPassage *passage, CGImageRef backdrop, double from, double to, double tail,
+                                BOOL (^stop)(void));
 
 // How the last write went, for the log and the harness.
 typedef struct {
-    double seconds;       // the write's wall time
+    double seconds;       // the write's wall time (to where it stopped, when it did)
     NSUInteger frames;    // frames stored
-    double clipSeconds;   // the movie's length
+    double clipSeconds;   // the movie's length (stopped: the song time drawn)
     const char *failed;   // why a write failed, for the harness; NULL when it did not
 } SGLyricsPassageWriteStats;
 extern SGLyricsPassageWriteStats SGLyricsPassageLastWrite;

@@ -11,7 +11,9 @@
 //     a shot is the moment in it and no picture, and the results end naming the video
 //   8 a lockclips step sends the lock screen's newest clips (Caches/spoti.pw/Lyrics/*.mov), oldest first, as
 //     <id>-lock-<k>.mp4, and nothing else from that folder
-// The log ends with "testrunner checks: n of 8 right -- PASS".
+//   9 an ask outlasts the app being busy: the main thread held 6.5 s while it waits, the run goes on and finishes,
+//     saying how long the app was busy (on the phone it ended the run)
+// The log ends with "testrunner checks: n of 9 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
@@ -214,6 +216,25 @@ static void check(BOOL right, NSString *what) {
         && [out containsString:@"lock 1: lock-1-lock-1.mp4 from t-p200-w.mov"] && [out containsString:@"lock 2: lock-1-lock-2.mp4 from t-pb300-w.mov"]
         && [first isEqualToString:@"t-p200-w.mov"] && [second isEqualToString:@"t-pb300-w.mov"] && !third && [out containsString:@"== done"];
     check(right, [NSString stringWithFormat:@"lockclips sends the newest clips, oldest first: %@, %@, a third %d", first ?: @"none", second ?: @"none", third]);
+    // The app busy while an ask waits: main held 6.5 s, then what it waits for shown.
+    [self put:@{@"id": @"busy-1", @"video": @NO, @"steps": @[@{@"do": @"ask", @"text": @"Open the other box", @"until": @{@"id": @"harness.box2"}, @"s": @30},
+                                                            @{@"do": @"wait", @"s": @0.1}]}];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        usleep(6500000);
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(40, 600, 120, 80)];
+        box.backgroundColor = UIColor.grayColor;
+        box.accessibilityIdentifier = @"harness.box2";
+        [self.window.rootViewController.view addSubview:box];
+    });
+    [self performSelector:@selector(ninth) withObject:nil afterDelay:13];
+}
+
+- (void)ninth {
+    NSString *out = [self results:@"busy-1.txt"] ?: @"";
+    NSLog(@"[harness] busy-1 results:\n%@", out);
+    BOOL right = [out containsString:@"  the app was busy "] && [out containsString:@"  done after "] && [out containsString:@"step 2: wait"]
+        && [out containsString:@"== done"] && ![out containsString:@"did not answer"];
+    check(right, @"an ask outlasts the app being busy 6.5 s: the run goes on, saying so");
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

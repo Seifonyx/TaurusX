@@ -744,6 +744,11 @@ static BOOL append(AVAssetWriter *writer, AVAssetWriterInput *input, CMVideoForm
 }
 
 BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef backdrop, double from, double to, double tail) {
+    return SGLyricsPassageWriteUnless(file, passage, backdrop, from, to, tail, nil);
+}
+
+BOOL SGLyricsPassageWriteUnless(NSURL *file, SGLyricsPassage *passage, CGImageRef backdrop, double from, double to, double tail,
+                                BOOL (^stop)(void)) {
     CFAbsoluteTime began = CFAbsoluteTimeGetCurrent();
     SGLyricsPassageLastWrite = (SGLyricsPassageWriteStats){0};
     if (!file || !passage || to <= from) return NO;
@@ -777,9 +782,20 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
     const int32_t timescale = 600;
     int32_t clipEnd = (int32_t)lround((end - from) * timescale);
     NSUInteger stored = 0;
+    double drawnTo = from;
     for (NSUInteger k = 0; ok && k < times.count; k++) {
+        if (stop && stop()) {
+            failed = "no longer wanted";
+            ok = NO;
+            break;
+        }
         @autoreleasepool {
             double t = times[k].doubleValue;
+            drawnTo = t;
+#ifdef SG_PASSAGE_FRAME_DELAY_MS
+            // The harness (lockwake): a frame as slow as the phone's (about 12 ms on 4 December, where a Mac takes 3).
+            usleep(SG_PASSAGE_FRAME_DELAY_MS * 1000);
+#endif
             int32_t at = (int32_t)lround((t - from) * timescale);
             int32_t next = k + 1 < times.count ? (int32_t)lround((times[k + 1].doubleValue - from) * timescale) : clipEnd;
             if (next <= at) continue;
@@ -794,6 +810,10 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
     if (context) CGContextRelease(context);
     CFRelease(format);
     if (!ok || !stored) {
+        // How far it got, so a stopped write still tells how fast drawing is going.
+        SGLyricsPassageLastWrite.seconds = CFAbsoluteTimeGetCurrent() - began;
+        SGLyricsPassageLastWrite.frames = stored;
+        SGLyricsPassageLastWrite.clipSeconds = drawnTo - from;
         SGLyricsPassageLastWrite.failed = failed ?: "no frames";
         if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
         return NO;
