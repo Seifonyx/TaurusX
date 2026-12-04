@@ -418,7 +418,11 @@ static CGFloat alphaOf(UIColor *color) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             NSString *noted = nil;
             @synchronized (HarnessLog) {
-                for (NSString *message in HarnessLog) if ([message hasPrefix:@"stutter: "] && [message containsString:@"ms;"]) noted = message;
+                // The stutter that names the slow view, else the last: a slow runner can stall again after it, elsewhere.
+                for (NSString *message in HarnessLog) {
+                    if (![message hasPrefix:@"stutter: "] || ![message containsString:@"ms;"]) continue;
+                    if (![noted containsString:@"SlowLayoutView"]) noted = message;
+                }
             }
             NSUInteger count = SGStutterCount();
             SGStutterLogSetOn(NO);
