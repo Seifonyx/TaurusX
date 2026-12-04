@@ -6,6 +6,33 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.62
+Everything since 0.61, confirmed on a phone.
+### New
+- Vesper's own look: graphite instead of glass on Home's shortcuts and top picks, a deep navy at the top of Home, Search and Your Library, and the tab bar, the playing bar and the round buttons beside them in graphite. The tab you're on has a navy plate, and the Home shortcut that's playing has a navy outline.
+- A navy Lyrics card at the bottom of the player shows the line being sung; tap it for the lyrics. Turn it off under Player > Lyrics card.
+- Page titles, Home's headings and the Vesper title in Settings in Vesper's own typeface, Schibsted Grotesk.
+- The player's progress line draws the part you've heard as bars, as loud as it played. Turn it off under Player > Loudness progress line.
+- Lyrics on the lock screen, looking like the Lyrics page: the same bold lines, the sung words filling and glowing white, the other lines blurring more the further they are from the one being sung, over the cover's colours.
+- Lyrics offline: downloading a playlist, album or Liked Songs with Spotify's Download button saves their lyrics too, so they show with no connection, lock screen included. Save Lyrics is also in the ⋯ menu of any playlist, album or the player, for songs you haven't downloaded.
+- Saved lyrics (Lyrics > Offline): what's saving now with a progress bar, what's waiting, and every playlist and album saved by name. Open one to save the songs still missing or delete its lyrics. Three songs are saved at a time.
+- Last.fm scrobbling, under Player > Last.fm with your own Last.fm API account.
+- Bring a playlist over: paste an Apple Music, YouTube Music or Deezer link under Listen > Import a playlist.
+- Listening this week on Home: your listening time so far against last week, with a bar for each day.
+- Slowed + reverb and Nightcore in one tap, at the top of Speed, pitch and reverb in the player's menu.
+- Lyrics timing for each song: nudge a song's lyrics earlier or later from the player's menu; Vesper remembers it.
+- The line being sung shows in the playing bar in place of the artist's name (Playing bar > Sung line in the bar).
+- Lyrics can light up whole words at a time, and the lines can scroll faster or slower: Lyrics look > Word fill and Line scroll.
+- Sing works over AirPlay.
+- If Vesper closes unexpectedly or freezes, the next time it opens it offers the log from just before, including where it was stuck.
+### Improved
+- Lock screen lyrics start moving about a second after the screen comes on, and stay in time with the song after the screen has been off.
+- Covers and your player background picture use far less memory.
+### Fixed
+- Opening Settings could freeze the app until iOS closed it.
+- Lock screen lyrics no longer stand still for the first seconds of a song, or fall behind after the screen turns off mid-song.
+- Deleting saved lyrics asks first.
+
 ## 0.61.0.9
 ### Improved
 - Lock screen lyrics start moving about a second after the screen comes on, instead of three: the first bit is drawn very short so it's ready almost at once, and the next ones get longer.
