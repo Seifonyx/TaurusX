@@ -13,19 +13,23 @@
 //     <id>-lock-<k>.mp4, and nothing else from that folder
 //   9 an ask outlasts the app being busy: the main thread held 6.5 s while it waits, the run goes on and finishes,
 //     saying how long the app was busy (on the phone it ended the run), and the freeze watch logs where main was stuck
-// The log ends with "testrunner checks: n of 9 right -- PASS".
+//  10 an ask's seconds go on while the phone sleeps: 40 s of sleep in an ask of 30 ends it at once, the results sent
+//     (the phone locked through an ask of 300 s ended it 17 minutes on)
+// The log ends with "testrunner checks: n of 10 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
 extern NSString *const SGKeyUpdateTestBuilds;
 extern BOOL HarnessVideoAllowed;
 extern NSMutableArray<NSString *> *HarnessLongLogs;
+extern double SGTestRunnerSlept;
 
 @interface HarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic) NSUInteger taps;
 @property (nonatomic) BOOL askShown, askWent;
 @property (nonatomic, strong) NSTimer *watch;
+@property (nonatomic) CFAbsoluteTime putAt;
 @end
 
 static NSUInteger checks, failures;
@@ -241,6 +245,24 @@ static void check(BOOL right, NSString *what) {
         && [out containsString:@"== done"] && ![out containsString:@"did not answer"] && samples > 0;
     check(right, [NSString stringWithFormat:@"an ask outlasts the app being busy 6.5 s: the run goes on, saying so; the freeze sampled %lu time(s)",
                   (unsigned long)samples]);
+    // The phone asleep 40 s, a second into an ask of 30: the ask is over as it wakes.
+    [self put:@{@"id": @"asleep-1", @"video": @NO, @"steps": @[@{@"do": @"ask", @"text": @"Lock the phone", @"until": @{@"text": @"Never shown"}, @"s": @30}]}];
+    self.putAt = CFAbsoluteTimeGetCurrent();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SGTestRunnerSlept = 40; });
+    [self asleepTries:40];
+}
+
+// Looked for every quarter second, for 10 s at most.
+- (void)asleepTries:(int)tries {
+    NSString *out = [self results:@"asleep-1.txt"] ?: @"";
+    if (![out containsString:@"== failed"] && tries > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self asleepTries:tries - 1]; });
+        return;
+    }
+    NSLog(@"[harness] asleep-1 results:\n%@", out);
+    double took = CFAbsoluteTimeGetCurrent() - self.putAt;
+    BOOL right = [out containsString:@"was not done in 30 s"] && took < 10;
+    check(right, [NSString stringWithFormat:@"an ask's seconds go on in sleep: 40 s asleep in an ask of 30, over %.1f s after it was put", took]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

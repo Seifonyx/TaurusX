@@ -9,6 +9,7 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 ## 0.61.0.8
 ### Fixed
 - A test's instructions now show in full: the bar at the top wraps them over as many lines as they need, instead of cutting out the middle.
+- A test's results no longer come late when the phone is locked during it: its timers kept stopping while the phone slept, so a 5-minute wait could take 17.
 
 ## 0.61.0.7
 ### New

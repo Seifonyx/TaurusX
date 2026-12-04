@@ -27,6 +27,7 @@
 //
 // Touches are made as Diagnostics/Driver.m makes them (a UITouch with the IOHIDEvent UIKit's recognizers read, sent
 // through -[UIApplication sendEvent:]); that file is compiled only with SG_DRIVER, so the part needed is here.
+#import <time.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
@@ -69,6 +70,19 @@ static void fail(NSString *format, ...) {
     NSString *reason = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     @throw [NSException exceptionWithName:@"SGTestRunner" reason:reason userInfo:nil];
+}
+
+// The runner's clock: seconds that go on while the phone sleeps. CACurrentMediaTime stops then: on 4 December an ask of
+// 300 s, the phone locked through it as asked, ended 17 minutes on, and the results came that late.
+#ifdef SG_TESTRUNNER_CLOCK_HOOK
+double SGTestRunnerSlept;   // the harness's stand-in for the phone asleep: seconds added to the clock
+#endif
+static double runnerNow(void) {
+    double now = clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9;
+#ifdef SG_TESTRUNNER_CLOCK_HOOK
+    now += SGTestRunnerSlept;
+#endif
+    return now;
 }
 
 // Runs `block` on main from the runner's queue and hands back its result; an exception inside comes back out here.
@@ -348,7 +362,7 @@ static NSString *screenNow(void) {
     NSString *line = [NSString stringWithFormat:@"playing '%@' || %@", track, now];
     if ([line isEqualToString:self.last]) return;
     self.last = line;
-    [self.lines addObject:[NSString stringWithFormat:@"  %6.0f ms f%-4lu %@", (CACurrentMediaTime() - self.started) * 1000, (unsigned long)self.frames, line]];
+    [self.lines addObject:[NSString stringWithFormat:@"  %6.0f ms f%-4lu %@", (runnerNow() - self.started) * 1000, (unsigned long)self.frames, line]];
 }
 @end
 
@@ -357,7 +371,7 @@ static NSArray<NSString *> *record(NSTimeInterval seconds) {
     recorder.lines = [NSMutableArray array];
     __block CADisplayLink *link = nil;
     onMain(^id {
-        recorder.started = CACurrentMediaTime();
+        recorder.started = runnerNow();
         link = [CADisplayLink displayLinkWithTarget:recorder selector:@selector(tick:)];
         [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         [recorder tick:link];
@@ -449,15 +463,15 @@ static NSArray<NSString *> *ask(NSDictionary *step) {
     NSDictionary *until = [step[@"until"] isKindOfClass:NSDictionary.class] ? step[@"until"] : nil;
     if (until && !until[@"text"] && !until[@"id"] && !until[@"label"] && !until[@"class"]) fail(@"until takes text, id, label or class");
     NSTimeInterval limit = step[@"s"] ? MAX([step[@"s"] doubleValue], 1) : 60;
-    CFTimeInterval start = CACurrentMediaTime();
+    CFTimeInterval start = runnerNow();
     askBanner(text, limit);
     NSMutableArray<NSString *> *notes = [NSMutableArray array];
-    while (CACurrentMediaTime() - start < limit) {
+    while (runnerNow() - start < limit) {
         if (until) {
             // A wait outlasts the app being busy for a while: on 4 December, back from the lock screen, opening a
             // settings page held the main thread over 5 s and the run ended there, the owner's part done.
             BOOL late = NO;
-            CFTimeInterval asked = CACurrentMediaTime();
+            CFTimeInterval asked = runnerNow();
             NSNumber *seen = onMainWithin(^id {
                 __block BOOL found = NO;
                 for (UIWindow *window in windows()) {
@@ -471,13 +485,13 @@ static NSArray<NSString *> *ask(NSDictionary *step) {
             if (late) {
                 // Answered once it can; how long it took goes in the results.
                 onMainWithin(^id { return nil; }, 60, NULL);
-                [notes addObject:[NSString stringWithFormat:@"  the app was busy %.1f s, %.0f s in", CACurrentMediaTime() - asked, asked - start]];
+                [notes addObject:[NSString stringWithFormat:@"  the app was busy %.1f s, %.0f s in", runnerNow() - asked, asked - start]];
                 continue;
             }
             if (seen.boolValue) {
                 askBanner(nil, 0);
                 usleep(600000);   // what was opened settles
-                return [notes arrayByAddingObject:[NSString stringWithFormat:@"  done after %.1f s", CACurrentMediaTime() - start]];
+                return [notes arrayByAddingObject:[NSString stringWithFormat:@"  done after %.1f s", runnerNow() - start]];
             }
         }
         usleep(250000);
@@ -505,16 +519,16 @@ static NSArray<NSString *> *ownRecording(NSDictionary *step) {
         return [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
                                                                  queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { away = YES; }];
     });
-    CFTimeInterval start = CACurrentMediaTime(), began = -1;
+    CFTimeInterval start = runnerNow(), began = -1;
     askBanner(text, limit);
     BOOL done = NO;
-    while (CACurrentMediaTime() - start < limit) {
+    while (runnerNow() - start < limit) {
         BOOL late = NO;
         BOOL front = [onMainWithin(^id { return @(UIApplication.sharedApplication.applicationState == UIApplicationStateActive); }, 5, &late) boolValue];
         if (late) continue;   // busy a moment (see ask)
         BOOL captured = front && SGTestVideoScreenCaptured();
         if (captured && began < 0) {
-            began = CACurrentMediaTime();
+            began = runnerNow();
             askBanner(then, limit - (began - start));
             [lines addObject:[NSString stringWithFormat:@"  the screen recording started after %.1f s", began - start]];
         }
@@ -530,7 +544,7 @@ static NSArray<NSString *> *ownRecording(NSDictionary *step) {
         SGTestVideoPause(NO);
         fail(@"no screen recording was made in %.0f s", limit);
     }
-    [lines addObject:[NSString stringWithFormat:@"  done after %.1f s%@", CACurrentMediaTime() - start, away ? @" (Spotify was left)" : @""]];
+    [lines addObject:[NSString stringWithFormat:@"  done after %.1f s%@", runnerNow() - start, away ? @" (Spotify was left)" : @""]];
     askBanner(@"Pick the recording you just made", 180);
     usleep(800000);   // Control Center closed, the recording saved
     sg_recordings++;
@@ -607,7 +621,9 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
     if ([what isEqualToString:@"ask"]) return ask(step);
     if ([what isEqualToString:@"wait"]) {
-        usleep((useconds_t)([step[@"s"] doubleValue] * 1e6));
+        // By the clock that goes on in sleep, a quarter second at a time.
+        double until = runnerNow() + [step[@"s"] doubleValue];
+        for (double left = until - runnerNow(); left > 0; left = until - runnerNow()) usleep((useconds_t)(MIN(left, 0.25) * 1e6));
         return @[];
     }
     if ([what isEqualToString:@"tap"]) {
@@ -877,7 +893,7 @@ static void slideBanner(BOOL in) {
 
 static void updateBanner(void) {
     makeBanner();
-    CFTimeInterval spent = CACurrentMediaTime() - sg_runStarted;
+    CFTimeInterval spent = runnerNow() - sg_runStarted;
     NSTimeInterval left = MAX(0, sg_runEstimate - spent);
     // The ring fills by time (smooth) but never past the steps done, nor back.
     double byTime = sg_runEstimate > 0 ? MIN(1, spent / sg_runEstimate) : 0;
@@ -894,7 +910,7 @@ static void updateBanner(void) {
         sg_bannerMark.image = runnerSymbol(@"hand.point.up.left.fill", 17, UIFontWeightSemibold);
         sg_bannerMark.tintColor = runnerAccent();
         sg_bannerTitle.text = sg_askText;
-        sg_bannerCount.text = [NSString stringWithFormat:@"%.0f s", ceil(MAX(0, sg_askEnds - CACurrentMediaTime()))];
+        sg_bannerCount.text = [NSString stringWithFormat:@"%.0f s", ceil(MAX(0, sg_askEnds - runnerNow()))];
     } else {
         sg_bannerTrack.hidden = sg_bannerRing.hidden = NO;
         sg_bannerMark.image = nil;
@@ -908,7 +924,7 @@ static void updateBanner(void) {
 static void askBanner(NSString *text, NSTimeInterval limit) {
     dispatch_async(dispatch_get_main_queue(), ^{
         sg_askText = text;
-        sg_askEnds = CACurrentMediaTime() + limit;
+        sg_askEnds = runnerNow() + limit;
         if (text) [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning];
         if (sg_bannerTimer) updateBanner();
     });
@@ -919,7 +935,7 @@ static void startBanner(NSString *name, NSArray *steps) {
     for (id step in steps)
         if ([step isKindOfClass:NSDictionary.class]) estimate += estimateOf(step);
     dispatch_async(dispatch_get_main_queue(), ^{
-        sg_runStarted = CACurrentMediaTime();
+        sg_runStarted = runnerNow();
         sg_runEstimate = estimate;
         sg_runSteps = steps.count;
         sg_runStep = 1;
@@ -991,14 +1007,14 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
         writeLines(resultPath, @[recording ? @"   video: the run is recorded; times below are into it"
                                            : [NSString stringWithFormat:@"   video: not recorded (%@), shots are pictures", why ?: @"?"]]);
     }
-    CFTimeInterval started = CACurrentMediaTime();
+    CFTimeInterval started = runnerNow();
     for (NSUInteger i = 0; i < steps.count; i++) {
         NSDictionary *step = [steps[i] isKindOfClass:NSDictionary.class] ? steps[i] : @{};
         stepBanner(i + 1);
         NSString *label = step[@"label"] ? [NSString stringWithFormat:@" (%@)", step[@"label"]] : @"";
         double inVideo = SGTestVideoNow();
         NSString *when = inVideo >= 0 ? [NSString stringWithFormat:@" @ %.2f s of the video", inVideo] : @"";
-        writeLines(resultPath, @[[NSString stringWithFormat:@"%7.0f ms step %lu: %@%@%@", (CACurrentMediaTime() - started) * 1000,
+        writeLines(resultPath, @[[NSString stringWithFormat:@"%7.0f ms step %lu: %@%@%@", (runnerNow() - started) * 1000,
                                   (unsigned long)i + 1, step[@"do"] ?: @"?", label, when]]);
         @try {
             NSArray<NSString *> *lines = runStep(step);
@@ -1012,11 +1028,11 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
             return;
         }
     }
-    writeLines(resultPath, @[[NSString stringWithFormat:@"== done in %.1f s", CACurrentMediaTime() - started]]);
+    writeLines(resultPath, @[[NSString stringWithFormat:@"== done in %.1f s", runnerNow() - started]]);
     endVideo(resultPath);
     SGHangSamplerStopFreezes();
     SGLog(@"test runner: %@ done, %lu step(s)", run[@"id"] ?: @"?", (unsigned long)steps.count);
-    endBanner([NSString stringWithFormat:@"Test finished in %.0f s", CACurrentMediaTime() - started], YES);
+    endBanner([NSString stringWithFormat:@"Test finished in %.0f s", runnerNow() - started], YES);
 }
 
 #pragma mark - asking first
