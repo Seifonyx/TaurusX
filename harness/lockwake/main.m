@@ -9,8 +9,11 @@
 //   2 nothing was offered while the screen was off (nothing drawn that no one sees)
 //   3 within 1.5 s of the screen coming on, something showing where the song is: a still of it, or a passage
 //     starting with it
-//   4 within 6 s, a moving passage again, starting within half a second of the song, with one still at most before it
-// The log ends with "lockwake checks: n of 4 right -- PASS".
+//   4 within 2 s, a moving passage again, starting within half a second of the song, with one still at most before it
+//     (4 December, the phone: 3.2 s with a first passage of 6 to 8 s; now a short one, then longer ones)
+//   5 from then on it keeps moving: every passage after it on time (within half a second of the song) and no still,
+//     the short ones after the wake each handing over to the next
+// The log ends with "lockwake checks: n of 5 right -- PASS".
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
 #import <notify.h>
@@ -134,7 +137,7 @@ static void at(double seconds, dispatch_block_t block) {
     if (@available(iOS 26.0, *)) {
         [self performSelector:@selector(run) withObject:nil afterDelay:0.5];
     } else {
-        NSLog(@"[harness] lockwake checks: 0 of 4 right -- FAIL (needs iOS 26)");
+        NSLog(@"[harness] lockwake checks: 0 of 5 right -- FAIL (needs iOS 26)");
     }
     return YES;
 }
@@ -170,7 +173,7 @@ static void at(double seconds, dispatch_block_t block) {
         setScreen(NO);
         // The lock screen shows what it had, paused, unless something new is offered.
     });
-    at(25.0, ^{
+    at(30.0, ^{
         NSUInteger checks = 0, failures = 0;
         NSMutableArray *wrong;
 
@@ -219,13 +222,37 @@ static void at(double seconds, dispatch_block_t block) {
         for (HarnessShown *shown in sg_shown)
             if (shown.atMs >= onAt && (!moving || shown.atMs < moving.atMs) && passageStart(shown.artworkID) < 0) stills++;
         if (!moving) [wrong addObject:@"no moving passage after the screen came on"];
-        else if (moving.atMs - onAt > 6000) [wrong addObject:[NSString stringWithFormat:@"moving again only %ld ms after", (long)(moving.atMs - onAt)]];
+        else if (moving.atMs - onAt > 2000) [wrong addObject:[NSString stringWithFormat:@"moving again only %ld ms after", (long)(moving.atMs - onAt)]];
         if (moving && labs(movingOff) > 500) [wrong addObject:[NSString stringWithFormat:@"started %ld ms off the song", (long)movingOff]];
         if (stills > 1) [wrong addObject:[NSString stringWithFormat:@"%lu stills before it: passages planned too soon", (unsigned long)stills]];
         checks++;
         if (wrong.count) failures++;
         NSLog(@"[harness] check 4 moving again: %@ %ld ms after, %ld ms off the song, %lu still(s) before -- %@", moving.artworkID ?: @"nothing",
               (long)(moving.atMs - onAt), (long)movingOff, (unsigned long)stills, wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
+
+        // 5
+        wrong = [NSMutableArray array];
+        NSUInteger after = 0, stillsAfter = 0;
+        NSInteger worst = 0;
+        for (HarnessShown *shown in sg_shown) {
+            if (!moving || shown.atMs <= moving.atMs) continue;
+            double start = passageStart(shown.artworkID);
+            if (start < 0) {
+                stillsAfter++;
+                continue;
+            }
+            after++;
+            NSInteger off = shown.atMs - llround(start * 1000);
+            if (labs(off) > labs(worst)) worst = off;
+        }
+        if (after < 2) [wrong addObject:[NSString stringWithFormat:@"only %lu passage(s) after it in %ld ms", (unsigned long)after,
+                                         (long)(HarnessPositionMs() - moving.atMs)]];
+        if (stillsAfter) [wrong addObject:[NSString stringWithFormat:@"%lu still(s) after it: a passage came late", (unsigned long)stillsAfter]];
+        if (labs(worst) > 500) [wrong addObject:[NSString stringWithFormat:@"one started %ld ms off the song", (long)worst]];
+        checks++;
+        if (wrong.count) failures++;
+        NSLog(@"[harness] check 5 keeps moving: %lu passage(s) after, the furthest %ld ms off the song, %lu still(s) -- %@",
+              (unsigned long)after, (long)worst, (unsigned long)stillsAfter, wrong.count ? [wrong componentsJoinedByString:@"; "] : @"ok");
 
         NSLog(@"[harness] lockwake checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
               failures ? @"FAIL" : @"PASS");

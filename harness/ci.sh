@@ -52,6 +52,6 @@ fi
 
 if [ "$TESTS" = yes ]; then
     # shellcheck disable=SC2086
-    RESULTS="$HERE/build/results/timed" sh "$HERE/test.sh" $TIMED || status=1
+    LIMIT=60 RESULTS="$HERE/build/results/timed" sh "$HERE/test.sh" $TIMED || status=1
 fi
 exit $status

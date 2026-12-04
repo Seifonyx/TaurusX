@@ -6,6 +6,10 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.9
+### Improved
+- Lock screen lyrics start moving about a second after the screen comes on, instead of three: the first bit is drawn very short so it's ready almost at once, and the next ones get longer.
+
 ## 0.61.0.8
 ### Fixed
 - A test's instructions now show in full: the bar at the top wraps them over as many lines as they need, instead of cutting out the middle.

@@ -79,6 +79,8 @@ static NSObject *sg_lock;
 static dispatch_queue_t sg_queue;   // writes the clips, one at a time
 // Draws the previews, apart from the clips: one waiting behind a clip that takes seconds left the lock screen blank.
 static dispatch_queue_t sg_previewQueue;
+// Draws the second passage after a wake, a seek or a launch alongside the first (see kRampMost).
+static dispatch_queue_t sg_aheadQueue;
 
 // The lyrics clips' size. The lock screen enlarges a 3:4 clip to fill the screen's height, so at the moving
 // artwork's size (0.75 of the width) the words came out soft; the width of the screen and a little more keeps them
@@ -624,9 +626,14 @@ static void wakeAt(NSInteger inMs) {
 // chance for the lock screen to come late, flash the plain cover or not take it, made the lyrics run behind, blink
 // and stall. A passage is drawn from where the song will be when it starts showing, so after a launch, a skip, a seek
 // or a resume the first one is short (quick to draw) and the ones after it longer.
-static const double kPassageFirst = 6, kPassageLeast = 16, kPassageMost = 26;
+static const double kPassageLeast = 16, kPassageMost = 26;
 // Drawn on past its end, shown should the next passage come late, rather than the clip looping to its start.
 static const double kPassageTail = 4;
+// After a wake, a seek or a launch: a first passage of 1 to 1.6 s with 1 s of tail, drawn in about 0.7 s on the phone,
+// so the lyrics move about a second after the screen comes on (4 December: 3.2 s with a first passage of 6 to 8 s).
+// The one after it is drawn alongside it on a second queue, as long as fits before its start, and each after that
+// as long as fits, until they are the usual 16 to 26 s.
+static const double kRampLeast = 1.0, kRampMost = 1.6, kRampTail = 1.0;
 // The song further than this from where the passage up is showing (a seek, a stall) has a passage drawn from there.
 static const double kPassageOff = 0.6;
 
@@ -634,7 +641,9 @@ static const double kPassageOff = 0.6;
 @property (nonatomic) SGLyricsPassage *model;
 @property (nonatomic) UIImage *cover;
 @property (nonatomic) double from, to;
+@property (nonatomic) double tail;  // drawn on past `to` (kPassageTail; less for the short ones after a wake)
 @property (nonatomic) BOOL still;   // the paused song: one frame, held
+@property (nonatomic) BOOL ahead;   // drawn on sg_aheadQueue, alongside the passage before it
 @end
 
 @implementation SGLockPassage
@@ -643,6 +652,11 @@ static const double kPassageOff = 0.6;
 static SGLyricsPassage *sg_passageModel;
 static NSArray<SGKaraokeLine *> *sg_passageLines;   // the lines the model was made from
 static double sg_shownFrom = -1, sg_shownTo = -1;    // the passage up, in song seconds; -1 for none
+static double sg_shownTail = 4;                      // and how far it is drawn past its end (kPassageTail)
+static CFAbsoluteTime sg_wokeAt;                     // the screen came on, until the lyrics move again (for the log)
+// Each passage as first planned, by its ID: an ID names only where a passage starts, and its end and tail are worked out
+// from the time there was to draw it, so a passage planned again later would end elsewhere than the one drawn.
+static NSMutableDictionary<NSString *, SGLockPassage *> *sg_plans;
 static double sg_offeredSong;                        // where the song was (with the lead) when it went up
 static double sg_joinFrom = -1;                      // a passage being drawn to start at this song time
 static NSString *sg_resyncedPassage;                 // the passage last found running off, put right once
@@ -772,7 +786,7 @@ static NSURL *writePassage(NSString *artworkID, SGLockPassage *passage) {
     } else {
         CGImageRef backdrop = copyPassageBackdropFor(passage.cover, passage.model.size);
         // Stopped once no longer wanted (a later start planned instead), so the queue is free for the one that is.
-        ok = SGLyricsPassageWriteUnless(file, passage.model, backdrop, passage.from, passage.to, kPassageTail, ^BOOL {
+        ok = SGLyricsPassageWriteUnless(file, passage.model, backdrop, passage.from, passage.to, passage.tail, ^BOOL {
             @synchronized (sg_lock) {
                 return ![sg_wanted containsObject:artworkID];
             }
@@ -805,7 +819,7 @@ static void preparePassage(NSString *artworkID, SGLockPassage *passage, BOOL urg
             [sg_preparing addObject:key];
             if (video && urgent) sg_urgentWaiting++;
         }
-        dispatch_queue_t queue = video ? sg_queue : sg_previewQueue;
+        dispatch_queue_t queue = video ? (passage.ahead ? sg_aheadQueue : sg_queue) : sg_previewQueue;
         dispatch_async(queue, ^{
             BOOL wanted;
             @synchronized (sg_lock) {
@@ -854,7 +868,37 @@ static SGLockPassage *passageFrom(double from, double to, BOOL still) {
     passage.cover = sg_cover;
     passage.from = from;
     passage.to = to;
+    passage.tail = kPassageTail;
     passage.still = still;
+    return passage;
+}
+
+static NSString *passageID(NSString *trackID, double from, NSString *look) {
+    return [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(from * 10), look];
+}
+
+// The passage planned under this ID before, else `fresh`, kept as the plan.
+static SGLockPassage *planned(NSString *artworkID, SGLockPassage *fresh) {
+    if (!sg_plans || sg_plans.count > 64) sg_plans = [NSMutableDictionary dictionary];
+    SGLockPassage *plan = sg_plans[artworkID];
+    if (plan && plan.model == fresh.model && plan.cover == fresh.cover) return plan;
+    sg_plans[artworkID] = fresh;
+    return fresh;
+}
+
+// The passage from `from`, drawn from now (the song at `song`) and ready by its start: as long as can be drawn in that
+// time at the slowest drawing lately, up to the usual 16 to 26 s, so after a wake they grow from a few seconds.
+static SGLockPassage *passageThatFits(SGLyricsPassage *model, double from, double song, BOOL ahead) {
+    double fits = (from - song - 0.3) / (sg_passageCostHigh * 1.1);   // seconds of clip that can be drawn in time
+    double least = kPassageLeast, most = kPassageMost, tail = kPassageTail;
+    if (fits < kPassageMost + kPassageTail) {
+        tail = fits >= 14 ? kPassageTail : fits >= 6 ? 2 : kRampTail;
+        most = MAX(kRampMost, fits - tail);
+        least = MIN(kPassageLeast, MAX(kRampLeast, most * 0.6));
+    }
+    SGLockPassage *passage = passageFrom(from, [model endFrom:from least:least most:most], NO);
+    passage.tail = tail;
+    passage.ahead = ahead;
     return passage;
 }
 
@@ -876,9 +920,10 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         SGLog(@"lock lyrics: the screen is on, the clip it paused is behind; drawn again from %.1f s (drawing %.2f s a second of clip, %.2f at the slowest)",
               song, sg_passageCost, sg_passageCostHigh);
         sg_toldWrites = 0;
+        sg_wokeAt = now;
         forgetPassages();
     }
-    SGLockPassage *offer = nil, *bridge = nil;
+    SGLockPassage *offer = nil, *bridge = nil, *ahead = nil;
     BOOL urgent = YES;
     if (state.isPaused) {
         // Held where the song stopped; playing again draws a passage from there.
@@ -899,23 +944,26 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
             SGLog(@"lock lyrics: the song is at %.1f s, %.1f s from where %@ shows it; drawn again from there", song,
                   song - showing, sg_shownID);
         }
-        if (up && !off && !stale && !resync && song < sg_shownTo + kPassageTail - 0.3) {
+        if (up && !off && !stale && !resync && song < sg_shownTo + sg_shownTail - 0.3) {
             // The next passage, drawn ahead and offered as the song reaches its start.
             double from = sg_shownTo;
-            offer = passageFrom(from, [model endFrom:from least:kPassageLeast most:kPassageMost], NO);
+            offer = planned(passageID(trackID, from, look), passageThatFits(model, from, song, NO));
             urgent = song > from - 3;
+            // A short one (just after a wake) drawn: the one after it too, at once, so it has all the time there is.
+            if (offer.to - offer.from < kPassageLeast && [sg_clips objectForKey:passageID(trackID, from, look)])
+                ahead = planned(passageID(trackID, offer.to, look), passageThatFits(model, offer.to, song, NO));
         } else {
             // A passage from where the song will be once it is drawn.
             // At the slowest drawing lately, for the longest such passage, with a margin: a start missed costs a whole
             // passage more.
-            double drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4;
+            double drawing = sg_passageCostHigh * (kRampMost + kRampTail) * 1.1 + 0.3;
             BOOL warm = atomic_load(&sg_passageWarm);
             BOOL missed = sg_joinFrom >= 0 && song > sg_joinFrom + 0.3;
             // Not begun yet, drawing set up, and too little time left for it: planned again from now, nothing drawn
             // lost. The first passage waits for its still (below), whose setup took 1.6 s on one test Mac and 2.9 s on
             // a busier one, so the time it leaves is known before the passage is begun.
             BOOL behind = NO;
-            if (sg_joinFrom >= 0 && !missed && warm && sg_joinFrom - song < drawing - 0.6) {
+            if (sg_joinFrom >= 0 && !missed && warm && sg_joinFrom - song < drawing - 0.5) {
                 NSString *joinID = [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(sg_joinFrom * 10), look];
                 @synchronized (sg_lock) {
                     behind = ![sg_clips objectForKey:joinID] && ![sg_preparing containsObject:[joinID stringByAppendingString:@"-video"]];
@@ -926,7 +974,7 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
                 // stopped for it tells how slow, so the plan after it is made slower at once; else it missed too.
                 if (missed && song < sg_joinFrom + 2) {
                     sg_passageCostHigh = MIN(1.0, sg_passageCostHigh * 1.25);
-                    drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4;
+                    drawing = sg_passageCostHigh * (kRampMost + kRampTail) * 1.1 + 0.3;
                     SGLog(@"lock lyrics: the passage from %.1f s was not drawn in time, planned slower (%.2f s a second of clip)",
                           sg_joinFrom, sg_passageCostHigh);
                 } else if (behind) {
@@ -935,9 +983,11 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
                 }
                 sg_joinFrom = ceil((song + drawing + (warm ? 0 : kPassageColdStart)) * 10) / 10;
             }
-            // Short (6 to 8 s), so it is ready in time even when drawing runs slow: a long last line once made it 14 s,
-            // drawn in 6.8 s on a busy test Mac, after its start, and the lyrics stood still 7 s after the screen came on.
-            offer = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kPassageFirst most:kPassageFirst + 2], NO);
+            // Short (1 to 1.6 s), so it is drawn in well under a second, and the one after it drawn alongside.
+            SGLockPassage *first = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kRampLeast most:kRampMost], NO);
+            first.tail = kRampTail;
+            offer = planned(passageID(trackID, sg_joinFrom, look), first);
+            ahead = planned(passageID(trackID, offer.to, look), passageThatFits(model, offer.to, song, YES));
             // Until it is drawn and its start comes, a still of where the song is: the lock screen otherwise kept
             // showing lines from elsewhere (a clip the screen's sleep paused, a seek, a passage run out) for the
             // second or two a passage takes to draw. A still takes a few hundredths of a second.
@@ -948,10 +998,12 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
                                     : [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(offer.from * 10), look];
     // One still per passage awaited, drawn where the song was when it was first wanted.
     NSString *bridgeID = bridge ? [NSString stringWithFormat:@"%@-pb%ld-%@", trackID, (long)llround(offer.from * 10), look] : nil;
+    NSString *aheadID = ahead ? passageID(trackID, ahead.from, look) : nil;
     // Listed before anything is drawn: a queue finding it unlisted skips it.
     @synchronized (sg_lock) {
         NSMutableSet<NSString *> *wanted = [NSMutableSet setWithObject:offerID];
         if (bridgeID) [wanted addObject:bridgeID];
+        if (aheadID) [wanted addObject:aheadID];
         if (sg_shownID) [wanted addObject:sg_shownID];
         sg_wanted = wanted;
     }
@@ -971,6 +1023,7 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         preparePassage(bridgeID, bridge, YES);
         if (![sg_previews objectForKey:bridgeID] || ![sg_clips objectForKey:bridgeID]) return;
         preparePassage(offerID, offer, urgent);
+        if (ahead) preparePassage(aheadID, ahead, YES);
         static NSUInteger told;
         if (told++ < 20) SGLog(@"lock lyrics: a still of %.1f s up while %@ is drawn (%.1f s on)", song, offerID, offer.from - song);
         setShown(bridgeID);
@@ -985,6 +1038,7 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         return;
     }
     preparePassage(offerID, offer, urgent);
+    if (ahead) preparePassage(aheadID, ahead, NO);
     if ([offerID isEqualToString:sg_shownID]) return;
     if (!offer.still) {
         wakeAt((NSInteger)((offer.from - song) * 1000));
@@ -1009,7 +1063,13 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
     } else {
         sg_shownFrom = offer.from;
         sg_shownTo = offer.to;
+        sg_shownTail = offer.tail;
         sg_joinFrom = -1;
+        if (sg_wokeAt > 0) {
+            SGLog(@"lock lyrics: moving again %.1f s after the screen came on (%@, %.1f s long)", now - sg_wokeAt, offerID,
+                  offer.to - offer.from);
+            sg_wokeAt = 0;
+        }
     }
     SGLockMotionShowPlain(NO);
     SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: passageArtworkFor(offerID, offer)},
@@ -1267,6 +1327,7 @@ static void setTicking(BOOL on) {
         sg_lock = [NSObject new];
         sg_queue = dispatch_queue_create("spotifyglass.lockscreen.lyrics", DISPATCH_QUEUE_SERIAL);
         sg_previewQueue = dispatch_queue_create("spotifyglass.lockscreen.lyrics.preview", DISPATCH_QUEUE_SERIAL);
+        sg_aheadQueue = dispatch_queue_create("spotifyglass.lockscreen.lyrics.ahead", DISPATCH_QUEUE_SERIAL);
         sg_previews = [NSCache new];
         sg_clips = [NSCache new];
         sg_clips.countLimit = 8;
