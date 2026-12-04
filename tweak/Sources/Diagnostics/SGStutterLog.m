@@ -25,6 +25,10 @@ NSString *SGStutterDescribe(double gapSeconds, NSString *slowest, double slowest
 static BOOL sg_watching;
 static Class sg_lastClass, sg_slowClass;
 static double sg_slowSeconds = -1;
+// The frame before's slowest: the tick that sees a long gap can come a frame after the layout that made it (the
+// display link's timestamp is the frame shown, not the moment it fires), and that layout is reset by then.
+static Class sg_earlierClass;
+static double sg_earlierSeconds = -1;
 static void (*sg_originalLayout)(id, SEL, CALayer *);
 static void (*sg_originalLayerLayout)(CALayer *, SEL);
 
@@ -128,8 +132,11 @@ static void hookLayouts(void) {
     if (gap >= SGStutterThreshold && active) {
         self.count++;
         if (now - self.lastLine >= kQuietBetweenLines) {
-            NSString *line = SGStutterDescribe(gap, sg_slowClass ? NSStringFromClass(sg_slowClass) : nil,
-                                               sg_slowClass ? sg_slowSeconds * 1000 : -1, sg_lastClass ? NSStringFromClass(sg_lastClass) : nil);
+            BOOL earlier = sg_earlierClass && sg_earlierSeconds > sg_slowSeconds;
+            Class slow = earlier ? sg_earlierClass : sg_slowClass;
+            double seconds = earlier ? sg_earlierSeconds : sg_slowSeconds;
+            NSString *line = SGStutterDescribe(gap, slow ? NSStringFromClass(slow) : nil,
+                                               slow ? seconds * 1000 : -1, sg_lastClass ? NSStringFromClass(sg_lastClass) : nil);
             if (self.unlogged) line = [line stringByAppendingFormat:@" (+%lu more since the last line)", (unsigned long)self.unlogged];
             SGLog(@"%@", line);
             self.lastLine = now;
@@ -138,6 +145,10 @@ static void hookLayouts(void) {
             self.unlogged++;
         }
     }
+    // A gap logged uses up both; otherwise this frame's slowest is kept for one more.
+    BOOL logged = gap >= SGStutterThreshold && active;
+    sg_earlierClass = logged ? nil : sg_slowClass;
+    sg_earlierSeconds = logged ? -1 : sg_slowSeconds;
     sg_slowClass = nil;
     sg_slowSeconds = -1;
 }
