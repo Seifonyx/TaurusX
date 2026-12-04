@@ -430,9 +430,10 @@ static void collectSectionsFromPage(NSString *prefix, SGModPage *page, NSMutable
         self.tableView.tableHeaderView = _masthead;
     }
     [self updateCompactTitleForScrollView:self.tableView];
-    // Embedded, the page around it sizes it to its rows: a change in them (a search) has it measured again.
+    // Embedded, the page around it sizes it to its rows: a change in them (a search) has it measured again. Compared
+    // with the height it is given (its rows' rounded up), or a fraction under half a point asked for it again and again.
     UIView *host = self.tableView.superview;
-    if (self.embedded && host && fabs(self.tableView.bounds.size.height - self.tableView.contentSize.height) > 0.5) {
+    if (self.embedded && host && fabs(self.tableView.bounds.size.height - ceil(self.tableView.contentSize.height)) > 0.5) {
         [host setNeedsLayout];
     }
 }

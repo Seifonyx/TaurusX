@@ -190,9 +190,45 @@ static void readSpotifyLook(UICollectionView *list, UICollectionViewCell *cell) 
           label.font.fontName ?: @"-");
 }
 
+// Placed on every layout of the list, and a placement can have the list laid out again (Vesper's rows resized, measured
+// again, the list told to lay out): kept going, that never ends, iOS draws nothing meanwhile, and the app froze as
+// Settings opened (4 December: "it happened a lot"; once mid-test, closed by iOS). Past kMostPlacements in one turn of
+// the main loop, placing waits for the next turn, which ends the loop; what it saw is logged (a few times at most).
+static const NSUInteger kMostPlacements = 200;
+static NSUInteger sg_placements, sg_stops;
+static BOOL sg_resetQueued;
+static __weak UICollectionView *sg_stoppedList;
+
+NSUInteger SGSettingsMergeStops(void) { return sg_stops; }
+
+static BOOL placementAllowed(UICollectionView *list, UIView *vesper, CGFloat height) {
+    if (!sg_resetQueued) {
+        sg_resetQueued = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL stopped = sg_placements > kMostPlacements;
+            sg_resetQueued = NO;
+            sg_placements = 0;
+            // Placed once more now the loop is over, so the page is not left as the loop had it.
+            if (stopped) [sg_stoppedList setNeedsLayout];
+        });
+    }
+    if (++sg_placements <= kMostPlacements) return YES;
+    if (sg_placements == kMostPlacements + 1) {
+        sg_stops++;
+        sg_stoppedList = list;
+        if (sg_stops <= 3)
+            SGLog(@"settings: Spotify's list laid out %lu times in one go, a loop; Vesper's rows wait for the next turn (list %.0fx%.0f, "
+                  @"content %.1f, insets %.1f/%.1f; Vesper's at %.1f, %.1f tall, asked %.1f)", (unsigned long)kMostPlacements,
+                  list.bounds.size.width, list.bounds.size.height, list.contentSize.height, list.contentInset.top,
+                  list.contentInset.bottom, vesper.frame.origin.y, vesper.frame.size.height, height);
+    }
+    return NO;
+}
+
 CGRect SGSettingsMergePlace(UICollectionView *list, UIView *vesper, CGFloat height, UIFont *heading) {
     CGFloat width = list.bounds.size.width;
     if (width <= 0) return vesper.frame;
+    if (!placementAllowed(list, vesper, height)) return vesper.frame;
 
     // "Spotify" over Spotify's rows, in the space the top inset grows by.
     UILabel *title = objc_getAssociatedObject(list, &kHeadingKey);

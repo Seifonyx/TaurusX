@@ -5,7 +5,9 @@
 // Checks: the Spotify title over the first row and the room for it; Vesper's rows where the Log out row is, that row
 // hidden; Log out last, under Vesper's; the page scrolls to it; Log out pressed from the end presses Spotify's button
 // once and leaves the page where it was; taken apart, the list is Spotify's again; a list whose last row is not Log out
-// keeps it and gets Vesper's rows after it. Logs "settingsmerge checks: n of m right -- PASS".
+// keeps it and gets Vesper's rows after it; a list laid out over and over in one go, each placement changing what the
+// next one is given (as froze the app on the phone as Settings opened), stops being placed after 200 and is placed
+// again on the next turn. Logs "settingsmerge checks: n of m right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "App/SettingsMerge.h"
@@ -41,6 +43,8 @@ static Class logOutElementClass(void) {
 @property (nonatomic) BOOL lastIsLogOut;
 @property (nonatomic, strong) UIView *vesper;
 @property (nonatomic) BOOL merged;
+@property (nonatomic) BOOL looping;          // each placement given another height, as a feedback loop does
+@property (nonatomic) NSUInteger placements;
 @end
 
 @implementation MockSettingsList
@@ -68,7 +72,10 @@ static Class logOutElementClass(void) {
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.merged) SGSettingsMergePlace(self, self.vesper, 1500, [UIFont boldSystemFontOfSize:28]);
+    if (!self.merged) return;
+    self.placements++;
+    CGFloat height = self.looping ? 1500 + (self.placements % 2) : 1500;
+    SGSettingsMergePlace(self, self.vesper, height, [UIFont boldSystemFontOfSize:28]);
 }
 @end
 
@@ -188,8 +195,36 @@ static CGFloat endOffset(UICollectionView *list) {
           [NSString stringWithFormat:@"no Log out row: the last row kept (%@), Vesper's rows after it at %.0f (list ends %.0f), no Log out added",
            last ? (last.hidden ? @"hidden" : @"shown") : @"none", other.vesper.frame.origin.y, other.contentSize.height]);
 
-    NSLog(@"[harness] settingsmerge checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
-          failures ? @"FAIL" : @"PASS");
+    [other removeFromSuperview];
+
+    // A loop: laid out 1000 times in one go, each placement given another height. Placing stops after 200, so the
+    // loop ends (on the phone it never did, and iOS closed the app); the next turn places the rows once more.
+    MockSettingsList *loop = makeList(root.bounds, YES);
+    [root addSubview:loop];
+    settle(loop);
+    loop.merged = YES;
+    loop.looping = YES;
+    NSUInteger stopsBefore = SGSettingsMergeStops();
+    NSUInteger changes = 0;
+    CGFloat lastHeight = -1;
+    for (int i = 0; i < 1000; i++) {
+        [loop setNeedsLayout];
+        [loop layoutIfNeeded];
+        if (loop.vesper.frame.size.height != lastHeight) changes++;
+        lastHeight = loop.vesper.frame.size.height;
+    }
+    NSUInteger stops = SGSettingsMergeStops() - stopsBefore;
+    loop.looping = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [loop layoutIfNeeded];
+            check(stops == 1 && changes <= 201 && loop.vesper.frame.size.height == 1500,
+                  [NSString stringWithFormat:@"a loop in one go stops being placed: stopped %lu time(s), Vesper's rows resized %lu times in 1000 "
+                   @"layouts, placed again after it %.0f tall", (unsigned long)stops, (unsigned long)changes, loop.vesper.frame.size.height]);
+            NSLog(@"[harness] settingsmerge checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
+                  failures ? @"FAIL" : @"PASS");
+        });
+    });
 }
 @end
 

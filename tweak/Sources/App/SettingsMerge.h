@@ -20,6 +20,8 @@ void SGSettingsMergeRemove(UICollectionView *list);
 BOOL SGSettingsMergeLogOut(UICollectionView *list);
 // Where Spotify's Log out row is: the item holding its button once seen, else the list's last item.
 NSIndexPath *SGSettingsLogOutPath(UICollectionView *list);
+// How many times placing was stopped for laying the list out over and over in one go (a loop), for checks.
+NSUInteger SGSettingsMergeStops(void);
 // The views this adds, for checks: the "Spotify" title and the Log out button.
 UILabel *SGSettingsMergeHeading(UICollectionView *list);
 UIButton *SGSettingsMergeLogOutButton(UICollectionView *list);

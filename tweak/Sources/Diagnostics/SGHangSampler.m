@@ -9,6 +9,7 @@
 
 static const double kThreshold = 0.12, kInterval = 0.08;
 static const double kFreezeThreshold = 1.0;   // with only freezes watched (SGHangSamplerWatchFreezes)
+static const useconds_t kFreezeTick = 50000;   // looked at less often then: it runs whenever the app is on screen
 static const useconds_t kTick = 10000;
 enum { kMaxFrames = 40, kMaxSamplesPerStall = 12 };
 // Return addresses signed by pointer authentication keep their address in the low bits.
@@ -105,7 +106,7 @@ static void *watch(void *unused) {
                 }
             }
         }
-        usleep(kTick);
+        usleep(atomic_load(&sg_fine) > 0 ? kTick : kFreezeTick);
     }
     atomic_store(&sg_running, false);
     // A watch opened while this thread was on its way out finds it still marked running and starts none.
