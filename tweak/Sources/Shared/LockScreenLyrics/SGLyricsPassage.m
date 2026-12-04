@@ -203,7 +203,7 @@ static NSData *evenWords(NSString *text, double seconds) {
             // Top-down in the line's box, with room for the letters' overhang.
             CGRect place = CGRectMake(origins[r].x + x0 - _fontSize * 0.08, height - (baseline + ascent) - _fontSize * 0.15,
                                       x1 - x0 + _fontSize * 0.16, ascent + descent + _fontSize * 0.3);
-            [rects addObject:[NSValue valueWithCGRect:place]];
+            [rects addObject:[NSValue valueWithBytes:&place objCType:@encode(CGRect)]];   // no UIKit here
             [owners addObject:@(kept)];
         }
         [starts addObject:@(word.start)];
@@ -376,7 +376,8 @@ static CGFloat fadeAt(CGFloat centre, CGFloat height) {
                 if (word >= state.lit) continue;
                 BOOL fresh = t - (line.start + layout.wordStarts[word].doubleValue) < kWordLight;
                 if (fresh != (pass == 1)) continue;
-                CGRect box = layout.rects[r].CGRectValue;
+                CGRect box;
+                [layout.rects[r] getValue:&box size:sizeof box];
                 CGPathAddRect(clip, NULL, CGRectMake(_left + box.origin.x, height - top - CGRectGetMaxY(box), box.size.width, box.size.height));
                 any = YES;
             }

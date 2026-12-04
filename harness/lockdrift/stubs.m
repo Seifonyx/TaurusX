@@ -69,7 +69,11 @@ NSArray<SGKaraokeLine *> *HarnessLines(void) {
 }
 
 void SGLogMessage(NSString *message) { NSLog(@"[harness] tweak: %@", message); }
-NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
+// The poster look: its clips are a line each, the handovers this harness measures. The words look (the default) runs
+// as passages, which the lockpassage harness checks.
+NSInteger SGInt(NSString *key, NSInteger fallback) {
+    return [key isEqualToString:SGKeyLockScreenLyricsLook] ? SGLyricsClipPoster : fallback;
+}
 NSString *SGURIString(id uri) { return [uri description]; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) { HarnessObserver = observer; }
 
