@@ -34,6 +34,21 @@ static void stopWaiting(void) {
     sg_waiting = nil;
 }
 
+// When each context's run last ended with every song looked at, for SGLyricsDownloadCatchUp.
+static NSString *const kDoneKey = @"spotifyglass.lyrics.savedContexts";
+
+static NSDate *lastDone(NSString *context) {
+    NSDictionary *done = [NSUserDefaults.standardUserDefaults dictionaryForKey:kDoneKey];
+    return context ? done[context] : nil;
+}
+
+static void markDone(NSString *context) {
+    if (!context) return;
+    NSMutableDictionary *done = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kDoneKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+    done[context] = [NSDate date];
+    [NSUserDefaults.standardUserDefaults setObject:done forKey:kDoneKey];
+}
+
 static void finish(NSString *status) {
     stopWaiting();
     sg_running = NO;
@@ -65,6 +80,7 @@ static void step(NSUInteger run, NSUInteger index) {
     if (index >= sg_tracks.count) {
         NSString *status = [NSString stringWithFormat:@"Saved %lu of %lu", (unsigned long)sg_saved, (unsigned long)sg_tracks.count];
         if (sg_none) status = [status stringByAppendingFormat:@" (%lu without lyrics)", (unsigned long)sg_none];
+        markDone(sg_context);
         finish(status);
         return;
     }
@@ -154,6 +170,14 @@ void SGLyricsDownloadStart(NSString *contextURI) {
     SGLog(@"lyrics download: started for %@", contextURI);
     setStatus(@"Reading the songs");
     readPage(sg_run, first, [NSMutableArray array], NO);
+}
+
+void SGLyricsDownloadCatchUp(NSString *contextURI) {
+    if (!SGLyricsDownloadFirstPage(contextURI)) return;
+    if ([contextURI isEqualToString:sg_context] && sg_running) return;
+    if (!SGLyricsDownloadDue(lastDone(contextURI), [NSDate date])) return;
+    SGLog(@"lyrics download: %@ is downloaded, saving the lyrics it is missing", contextURI);
+    SGLyricsDownloadStart(contextURI);
 }
 
 void SGLyricsDownloadCancel(void) {

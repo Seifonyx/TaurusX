@@ -21,6 +21,14 @@ NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next);
 // tapped on the page `pageURI`: the page, when the tap starts a download (the button said None or Error) of a playlist,
 // album or Liked Songs; nil for a tap that removes one, or anything else.
 NSString *SGLyricsDownloadContextForTap(NSString *identifier, NSString *pageURI);
+// The context whose missing lyrics to save when a page shows Spotify's download button as `identifier`: the page, when
+// the button says Downloaded (songs downloaded before Vesper saved lyrics with them), for a playlist, album or Liked Songs.
+NSString *SGLyricsDownloadContextShown(NSString *identifier, NSString *pageURI);
+// Whether a downloaded page's lyrics are looked over again, last done at `last` (nil for never): twice a day at most, so
+// opening a page often does not read its songs from Spotify each time.
+BOOL SGLyricsDownloadDue(NSDate *last, NSDate *now);
+// Saves the context's missing lyrics, unless it was done lately (SGLyricsDownloadDue).
+void SGLyricsDownloadCatchUp(NSString *contextURI);
 #define SGKeyLyricsWithDownloads @"spotifyglass.lyrics.withDownloads"
 
 // Saves the lyrics of every song in the context, one context at a time: a start while another runs waits its turn.

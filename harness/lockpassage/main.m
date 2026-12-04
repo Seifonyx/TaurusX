@@ -133,6 +133,7 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     [self checkLook];
     [self checkDownloadPages];
     [self checkDownloadTaps];
+    [self checkDownloadedPages];
     [self showLockScreenIn:root.view];
     NSLog(@"[harness] keep the screenshot");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -229,6 +230,24 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     CGImageRelease(veiled);
     check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
           [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+}
+
+- (void)checkDownloadedPages {
+    // A page that shows the button as Downloaded (from before) catches up its lyrics, twice a day at most.
+    NSString *done = @"DownloadButton.Granular.Downloaded";
+    NSDate *now = [NSDate dateWithTimeIntervalSince1970:1800000000];
+    BOOL pages = [SGLyricsDownloadContextShown(done, @"spotify:playlist:PL1") isEqualToString:@"spotify:playlist:PL1"]
+        && [SGLyricsDownloadContextShown(done, @"spotify:collection") isEqualToString:@"spotify:collection:tracks"]
+        && !SGLyricsDownloadContextShown(@"DownloadButton.Granular.None", @"spotify:playlist:PL1")
+        && !SGLyricsDownloadContextShown(@"DownloadButton.Granular.Downloading", @"spotify:album:AL1")
+        && !SGLyricsDownloadContextShown(done, @"spotify:collection:podcasts:episodes")
+        && !SGLyricsDownloadContextShown(done, @"spotify:artist:0OdUWJ0sBjDrqHygGUXeCF");
+    BOOL due = SGLyricsDownloadDue(nil, now) && !SGLyricsDownloadDue([now dateByAddingTimeInterval:-3600], now)
+        && SGLyricsDownloadDue([now dateByAddingTimeInterval:-13 * 3600], now) && SGLyricsDownloadDue([now dateByAddingTimeInterval:600], now);
+    check(@"a downloaded page saves its missing lyrics, twice a day at most", pages && due,
+          [NSString stringWithFormat:@"pages %d (Downloaded playlist gives %@), due %d (1 h ago %d, 13 h ago %d)", pages,
+           SGLyricsDownloadContextShown(done, @"spotify:playlist:PL1"), due,
+           SGLyricsDownloadDue([now dateByAddingTimeInterval:-3600], now), SGLyricsDownloadDue([now dateByAddingTimeInterval:-13 * 3600], now)]);
 }
 
 - (void)checkDownloadTaps {

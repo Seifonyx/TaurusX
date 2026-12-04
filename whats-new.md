@@ -8,7 +8,7 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
 ## 0.61.0.3
 ### New
-- Lyrics offline: downloading a playlist, album or Liked Songs with Spotify's Download button saves their lyrics too, so they show with no connection, on the lock screen too. Turn it off under Lyrics > Offline > Save with downloads.
+- Lyrics offline: downloading a playlist, album or Liked Songs with Spotify's Download button saves their lyrics too, so they show with no connection, on the lock screen too. Playlists you downloaded before save the lyrics they're missing when you open them. Turn it off under Lyrics > Offline > Save with downloads.
 - Lyrics for songs you haven't downloaded: in the player's menu, Save Lyrics of This Playlist (or album, or Liked Songs). Lyrics > Offline shows what's saved.
 ### Improved
 - Lyrics on the lock screen, in the Lyrics look: a stretch of the song at a time, the lines scrolling up as they're sung and each word lighting as it starts, over the cover blurred under dark navy. The lock screen changes picture a few times a minute instead of every line, so it no longer flashes the plain cover, falls behind or stops.

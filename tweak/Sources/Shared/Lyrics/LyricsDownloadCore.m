@@ -43,6 +43,19 @@ NSString *SGLyricsDownloadContextForTap(NSString *identifier, NSString *pageURI)
     return isLiked(partsOf(pageURI)) ? @"spotify:collection:tracks" : pageURI;
 }
 
+NSString *SGLyricsDownloadContextShown(NSString *identifier, NSString *pageURI) {
+    if (![identifier isKindOfClass:NSString.class] || ![identifier isEqualToString:@"DownloadButton.Granular.Downloaded"]) return nil;
+    if (!SGLyricsDownloadKind(pageURI)) return nil;
+    return isLiked(partsOf(pageURI)) ? @"spotify:collection:tracks" : pageURI;
+}
+
+BOOL SGLyricsDownloadDue(NSDate *last, NSDate *now) {
+    if (![last isKindOfClass:NSDate.class]) return YES;
+    NSTimeInterval since = [now timeIntervalSinceDate:last];
+    // A clock set back reads as due.
+    return since < 0 || since >= 12 * 60 * 60;
+}
+
 NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next) {
     if (next) *next = nil;
     if (![json isKindOfClass:NSDictionary.class]) return @[];
