@@ -177,8 +177,7 @@ static void check(BOOL right, NSString *what) {
 
 - (void)seventh {
     NSString *out = [self results:@"video-1.txt"] ?: @"";
-    NSLog(@"[harness] video-1 results:
-%@", out);
+    NSLog(@"[harness] video-1 results:\n%@", out);
     NSString *picture = [[SGTestRunFolder() stringByAppendingPathComponent:@"test-results"] stringByAppendingPathComponent:@"video-1-shot-1.jpg"];
     NSRange at = [out rangeOfString:@"shot 1: at "];
     double moment = at.location != NSNotFound ? [[out substringFromIndex:NSMaxRange(at)] doubleValue] : -1;

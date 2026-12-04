@@ -884,7 +884,9 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
                 double drawing = sg_passageCost * (kPassageFirst + kPassageTail) + 0.3;
                 sg_joinFrom = ceil((song + drawing) * 10) / 10;
             }
-            offer = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kPassageFirst most:kPassageMost], NO);
+            // Short (6 to 8 s), so it is ready in time even when drawing runs slow: a long last line once made it 14 s,
+            // drawn in 6.8 s on a busy test Mac, after its start, and the lyrics stood still 7 s after the screen came on.
+            offer = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kPassageFirst most:kPassageFirst + 2], NO);
             // Until it is drawn and its start comes, a still of where the song is: the lock screen otherwise kept
             // showing lines from elsewhere (a clip the screen's sleep paused, a seek, a passage run out) for the
             // second or two a passage takes to draw. A still takes a few hundredths of a second.

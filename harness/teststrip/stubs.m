@@ -34,3 +34,17 @@ void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) { glass.layer.cor
 UIColor *SGRAccentColor(void) { return nil; }
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
+
+// The run's video (App/TestRunner/TestVideo.m, which needs a person to allow it): refused here, as when the owner says
+// no, so the card and banner are seen as they are without it.
+BOOL SGTestVideoStart(NSString *path, NSString **why) {
+    if (why) *why = @"not allowed";
+    return NO;
+}
+double SGTestVideoNow(void) { return -1; }
+BOOL SGTestVideoRecording(void) { return NO; }
+void SGTestVideoPause(BOOL paused) {}
+BOOL SGTestVideoStop(double *seconds, unsigned long long *bytes) { return NO; }
+BOOL SGTestVideoShrink(NSURL *from, NSURL *to, unsigned long long bytesAtMost, double *seconds) { return NO; }
+BOOL SGTestVideoPickRecording(NSURL *to, NSTimeInterval limit) { return NO; }
+BOOL SGTestVideoScreenCaptured(void) { return NO; }

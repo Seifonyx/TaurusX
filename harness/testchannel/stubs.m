@@ -45,7 +45,7 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     [text writeToFile:resultPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
     // A run with {"video": true} leaves its video beside its results, as the runner does.
     if ([run[@"video"] boolValue])
-        [[NSData dataWithBytes:"\0\0\0\x18ftypmp42" length:12] writeToFile:[resultPath.stringByDeletingPathExtension stringByAppendingString:@"-video.mp4"]
+        [[NSData dataWithBytes:"\0\0\0\x18" "ftypmp42" length:12] writeToFile:[resultPath.stringByDeletingPathExtension stringByAppendingString:@"-video.mp4"]
                                                               atomically:YES];
     // A run with {"shots": n} leaves n pictures beside its results, as the runner's shot step does.
     NSInteger shots = [run[@"shots"] integerValue];
