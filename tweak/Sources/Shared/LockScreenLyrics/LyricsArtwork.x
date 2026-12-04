@@ -760,7 +760,9 @@ static NSURL *writePassage(NSString *artworkID, SGLockPassage *passage) {
     static NSUInteger told;
     if (!ok || told++ < 8)
         SGLog(@"lock lyrics: passage %@ (%.1f to %.1f s) %@ in %.0f ms, %lu frames", artworkID, passage.from, passage.to,
-              ok ? @"written" : @"not written", took * 1000, (unsigned long)(passage.still ? 1 : SGLyricsPassageLastWrite.frames));
+              ok ? @"written" : !passage.still && SGLyricsPassageLastWrite.failed
+                   ? [NSString stringWithFormat:@"not written (%s)", SGLyricsPassageLastWrite.failed] : @"not written",
+              took * 1000, (unsigned long)(passage.still ? 1 : SGLyricsPassageLastWrite.frames));
     if (!ok) return nil;
     if (!passage.still && SGLyricsPassageLastWrite.clipSeconds > 0)
         sg_passageCost = sg_passageCost * 0.6 + took / SGLyricsPassageLastWrite.clipSeconds * 0.4;

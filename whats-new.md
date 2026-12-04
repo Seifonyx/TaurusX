@@ -7,6 +7,8 @@ A release (0.61, 0.62, ...) is the one everyone gets, so its section covers ever
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
 ## 0.61.0.5
+### New
+- Test runs (with Test builds on) are recorded as video instead of pictures, and a test can ask you for your own screen recording, lock screen included, which is sent with its results. iOS asks once to allow the recording.
 ### Improved
 - Lock screen lyrics now look like the Lyrics page: the same bold lines and spacing, the sung words glowing white, the other lines blurring more the further they are from the one being sung, and the cover's colours behind them instead of a dark blue veil. The words fill and the lines move more smoothly.
 - Saving lyrics, simpler: Lyrics > Offline > Saved lyrics shows what's saving now (with a progress bar, and a tap stops it), what's waiting, and every playlist and album saved by name with how many of its songs have lyrics. Open one to see its songs, save the ones still missing, or delete its lyrics. Songs saved as you played are listed on their own.

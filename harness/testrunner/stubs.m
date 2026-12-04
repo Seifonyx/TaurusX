@@ -34,3 +34,28 @@ void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) { glass.layer.cor
 UIColor *SGRAccentColor(void) { return nil; }
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
+
+// The run's video (App/TestRunner/TestVideo.m, which needs a person to allow it): refused, as when the owner says no,
+// unless HarnessVideoAllowed; allowed, it "records" on the clock from its start.
+BOOL HarnessVideoAllowed;
+static CFTimeInterval sg_videoFrom = -1;
+BOOL SGTestVideoStart(NSString *path, NSString **why) {
+    if (!HarnessVideoAllowed) {
+        if (why) *why = @"not allowed";
+        return NO;
+    }
+    sg_videoFrom = CACurrentMediaTime();
+    return YES;
+}
+double SGTestVideoNow(void) { return sg_videoFrom >= 0 ? CACurrentMediaTime() - sg_videoFrom : -1; }
+BOOL SGTestVideoRecording(void) { return sg_videoFrom >= 0; }
+void SGTestVideoPause(BOOL paused) {}
+BOOL SGTestVideoStop(double *seconds, unsigned long long *bytes) {
+    if (seconds) *seconds = CACurrentMediaTime() - sg_videoFrom;
+    if (bytes) *bytes = 1048576;
+    sg_videoFrom = -1;
+    return YES;
+}
+BOOL SGTestVideoShrink(NSURL *from, NSURL *to, unsigned long long bytesAtMost, double *seconds) { return NO; }
+BOOL SGTestVideoPickRecording(NSURL *to, NSTimeInterval limit) { return NO; }
+BOOL SGTestVideoScreenCaptured(void) { return NO; }

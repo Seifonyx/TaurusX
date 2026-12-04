@@ -119,8 +119,15 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
         }
         NSString *following = nil;
         SGLyricsRememberNames(SGLyricsDownloadNamesIn(json));
+        NSUInteger before = found.count;
         for (NSString *track in SGLyricsDownloadTrackIDsIn(json, &following)) {
             if (![found containsObject:track]) [found addObject:track];
+        }
+        // A page with no new songs, or one that names itself as the next, ends the reading: else it went round forever.
+        if (following.length && (found.count == before || [following isEqualToString:address])) {
+            SGLog(@"lyrics download: the next page (%@) brought nothing new, reading stopped at %lu songs", following,
+                  (unsigned long)found.count);
+            following = nil;
         }
         if (following.length && found.count < kMostSongs) {
             readPage(run, following, found, triedOld);

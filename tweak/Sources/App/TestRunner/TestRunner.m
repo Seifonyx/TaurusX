@@ -16,7 +16,12 @@
 // and the run goes on once what until names is on the screen (or fails after s, 60 by default); wait {s}; tap {text|id|label|class [index] | at "x,y"}; swipe {from "x,y" | a view, by "dx,dy" [duration]};
 // open (the player, as the pill's tap opens it); next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
 // run began that hold filter, the last n; shot {label}: a picture of the screen, saved beside the results as
-// <id>-shot-<n>.jpg and sent with them (3 December: to see Vesper's own screens, and as proof of a fix).
+// <id>-shot-<n>.jpg and sent with them (3 December: to see Vesper's own screens, and as proof of a fix); recording
+// {text, then, s}: the owner's own screen recording, picked once made and sent as <id>-recording-<n>.mp4.
+//
+// A run is on video unless it says "video": false (4 December: videos instead of pictures): the app's screen from the
+// first step to the end, <id>-video.mp4 beside the results (TestVideo.m), each step's line saying where in it it began,
+// and a shot only the moment in it. When iOS's "Allow screen recording" is refused, shots are pictures as before.
 //
 // Touches are made as Diagnostics/Driver.m makes them (a UITouch with the IOHIDEvent UIKit's recognizers read, sent
 // through -[UIApplication sendEvent:]); that file is compiled only with SG_DRIVER, so the part needed is here.
@@ -383,6 +388,12 @@ static NSUInteger sg_shots;
 
 // The app's windows as the screen shows them, bottom to top, at the screen's scale (at most 2x), as a JPEG.
 static NSArray<NSString *> *shot(void) {
+    // On video, a shot is the moment in it: the video shows that and what came before and after.
+    double inVideo = SGTestVideoNow();
+    if (inVideo >= 0) {
+        sg_shots++;
+        return @[[NSString stringWithFormat:@"  shot %lu: at %.2f s of the video", (unsigned long)sg_shots, inVideo]];
+    }
     NSData *jpeg = onMain(^id {
         UIWindowScene *scene = nil;
         for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
@@ -452,6 +463,74 @@ static NSArray<NSString *> *ask(NSDictionary *step) {
     return @[];
 }
 
+// The owner's own screen recording, which sees the lock screen and everything the app's video cannot: the banner says to
+// start one (Control Center) and what to do; once it has been made and stopped and Spotify is in front again, the photo
+// picker shows the screen recordings and the one picked is made small and sent with the results.
+static NSUInteger sg_recordings;
+static NSArray<NSString *> *ownRecording(NSDictionary *step) {
+    NSString *text = [step[@"text"] isKindOfClass:NSString.class] ? step[@"text"]
+                   : @"Start a screen recording in Control Center, do what the test asks, then stop it and come back";
+    NSString *then = [step[@"then"] isKindOfClass:NSString.class] ? step[@"then"]
+                   : @"Recording. When you're done, stop the recording and come back to Spotify";
+    NSTimeInterval limit = step[@"s"] ? MAX([step[@"s"] doubleValue], 10) : 600;
+    if (!sg_resultPath) fail(@"no run to keep the recording with");
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    SGTestVideoPause(YES);
+    __block BOOL away = NO;
+    id observer = onMain(^id {
+        return [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                                                                 queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { away = YES; }];
+    });
+    CFTimeInterval start = CACurrentMediaTime(), began = -1;
+    askBanner(text, limit);
+    BOOL done = NO;
+    while (CACurrentMediaTime() - start < limit) {
+        BOOL front = [onMain(^id { return @(UIApplication.sharedApplication.applicationState == UIApplicationStateActive); }) boolValue];
+        BOOL captured = front && SGTestVideoScreenCaptured();
+        if (captured && began < 0) {
+            began = CACurrentMediaTime();
+            askBanner(then, limit - (began - start));
+            [lines addObject:[NSString stringWithFormat:@"  the screen recording started after %.1f s", began - start]];
+        }
+        if (front && !captured && (began >= 0 || away)) {
+            done = YES;
+            break;
+        }
+        usleep(250000);
+    }
+    onMain(^id { [NSNotificationCenter.defaultCenter removeObserver:observer]; return nil; });
+    if (!done) {
+        askBanner(nil, 0);
+        SGTestVideoPause(NO);
+        fail(@"no screen recording was made in %.0f s", limit);
+    }
+    [lines addObject:[NSString stringWithFormat:@"  done after %.1f s%@", CACurrentMediaTime() - start, away ? @" (Spotify was left)" : @""]];
+    askBanner(@"Pick the recording you just made", 180);
+    usleep(800000);   // Control Center closed, the recording saved
+    sg_recordings++;
+    NSString *base = [sg_resultPath.stringByDeletingPathExtension stringByAppendingFormat:@"-recording-%lu", (unsigned long)sg_recordings];
+    NSURL *picked = [NSURL fileURLWithPath:[base stringByAppendingPathExtension:@"original"]];
+    NSURL *small = [NSURL fileURLWithPath:[base stringByAppendingPathExtension:@"mp4"]];
+    BOOL got = SGTestVideoPickRecording(picked, 180);
+    askBanner(nil, 0);
+    if (!got) {
+        SGTestVideoPause(NO);
+        [lines addObject:@"  no recording picked"];
+        return lines;
+    }
+    unsigned long long original = [NSFileManager.defaultManager attributesOfItemAtPath:picked.path error:nil].fileSize;
+    double seconds = 0;
+    BOOL shrunk = SGTestVideoShrink(picked, small, 30ull * 1024 * 1024, &seconds);
+    [NSFileManager.defaultManager removeItemAtURL:picked error:nil];
+    SGTestVideoPause(NO);
+    if (!shrunk) fail(@"the recording picked (%.1f MB) could not be made smaller", original / 1048576.0);
+    unsigned long long bytes = [NSFileManager.defaultManager attributesOfItemAtPath:small.path error:nil].fileSize;
+    [lines addObject:[NSString stringWithFormat:@"  recording %lu: %@, %.1f s, %.1f MB (from %.1f MB)", (unsigned long)sg_recordings,
+                      small.lastPathComponent, seconds, bytes / 1048576.0, original / 1048576.0]];
+    SGLog(@"test runner: the owner's recording %lu kept, %.1f s", (unsigned long)sg_recordings, seconds);
+    return lines;
+}
+
 static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
     if ([what isEqualToString:@"ask"]) return ask(step);
@@ -501,6 +580,7 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
         return logLines(filter, step[@"n"] ? [step[@"n"] unsignedIntegerValue] : 40);
     }
     if ([what isEqualToString:@"shot"]) return shot();
+    if ([what isEqualToString:@"recording"]) return ownRecording(step);
     if ([what isEqualToString:@"dump"]) {
         NSString *tree = onMain(^id { return SGScreenTree(); });
         return [@[@"  --- screen ---"] arrayByAddingObjectsFromArray:[tree componentsSeparatedByString:@"\n"]];
@@ -779,22 +859,44 @@ static void endBanner(NSString *text, BOOL ok) {
     });
 }
 
+// The run's video ended: its line, the last of the results.
+static void endVideo(NSString *resultPath) {
+    if (!SGTestVideoRecording()) return;
+    double seconds = 0;
+    unsigned long long bytes = 0;
+    BOOL written = SGTestVideoStop(&seconds, &bytes);
+    NSString *file = [resultPath.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@"-video.mp4"];
+    writeLines(resultPath, @[written ? [NSString stringWithFormat:@"== video: %@, %.1f s, %.1f MB", file, seconds, bytes / 1048576.0]
+                                     : @"== video: not written"]);
+}
+
 void SGTestRun(NSDictionary *run, NSString *resultPath) {
     NSArray *steps = [run[@"steps"] isKindOfClass:NSArray.class] ? run[@"steps"] : @[];
     [NSFileManager.defaultManager createFileAtPath:resultPath contents:nil attributes:nil];
     sg_resultPath = resultPath;
     sg_shots = 0;
+    sg_recordings = 0;
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
     startBanner([run[@"id"] description] ?: @"A test", steps);
+    // The run on video unless it says {"video": false}; without it (not allowed), its shots are pictures again.
+    if (![run[@"video"] isEqual:@NO]) {
+        NSString *video = [resultPath.stringByDeletingPathExtension stringByAppendingString:@"-video.mp4"];
+        NSString *why = nil;
+        BOOL recording = SGTestVideoStart(video, &why);
+        writeLines(resultPath, @[recording ? @"   video: the run is recorded; times below are into it"
+                                           : [NSString stringWithFormat:@"   video: not recorded (%@), shots are pictures", why ?: @"?"]]);
+    }
     CFTimeInterval started = CACurrentMediaTime();
     for (NSUInteger i = 0; i < steps.count; i++) {
         NSDictionary *step = [steps[i] isKindOfClass:NSDictionary.class] ? steps[i] : @{};
         stepBanner(i + 1);
         NSString *label = step[@"label"] ? [NSString stringWithFormat:@" (%@)", step[@"label"]] : @"";
-        writeLines(resultPath, @[[NSString stringWithFormat:@"%7.0f ms step %lu: %@%@", (CACurrentMediaTime() - started) * 1000,
-                                  (unsigned long)i + 1, step[@"do"] ?: @"?", label]]);
+        double inVideo = SGTestVideoNow();
+        NSString *when = inVideo >= 0 ? [NSString stringWithFormat:@" @ %.2f s of the video", inVideo] : @"";
+        writeLines(resultPath, @[[NSString stringWithFormat:@"%7.0f ms step %lu: %@%@%@", (CACurrentMediaTime() - started) * 1000,
+                                  (unsigned long)i + 1, step[@"do"] ?: @"?", label, when]]);
         @try {
             NSArray<NSString *> *lines = runStep(step);
             if (lines.count) writeLines(resultPath, lines);
@@ -802,10 +904,12 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
             writeLines(resultPath, @[[NSString stringWithFormat:@"== failed at step %lu: %@", (unsigned long)i + 1, exception.reason ?: exception.name]]);
             SGLog(@"test runner: %@ failed at step %lu: %@", run[@"id"] ?: @"?", (unsigned long)i + 1, exception.reason);
             endBanner([NSString stringWithFormat:@"Test stopped at step %lu of %lu", (unsigned long)i + 1, (unsigned long)steps.count], NO);
+            endVideo(resultPath);
             return;
         }
     }
     writeLines(resultPath, @[[NSString stringWithFormat:@"== done in %.1f s", CACurrentMediaTime() - started]]);
+    endVideo(resultPath);
     SGLog(@"test runner: %@ done, %lu step(s)", run[@"id"] ?: @"?", (unsigned long)steps.count);
     endBanner([NSString stringWithFormat:@"Test finished in %.0f s", CACurrentMediaTime() - started], YES);
 }

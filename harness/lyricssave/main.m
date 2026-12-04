@@ -8,6 +8,7 @@
 //   - a song kept as it played belongs to no playlist and is listed on its own;
 //   - deleting an album's lyrics keeps the songs a saved playlist has too;
 //   - stopping a run ends it at once and says where it stopped;
+//   - a playlist whose next page is the same page is read once, not forever;
 //   - the Saved Lyrics page lists what is saved, by name (its screenshot is kept).
 // The log ends with "lyricssave checks: n of n right -- PASS".
 #import <UIKit/UIKit.h>
@@ -196,9 +197,23 @@ static NSString *textsIn(UIView *root) {
             check(@"a late answer after stopping starts nothing", !SGLyricsDownloading()
                   && [SGLyricsDownloadStatusFor(@"spotify:playlist:PL2") isEqualToString:@"Stopped at 0 of 30 songs"],
                   SGLyricsDownloadStatusFor(@"spotify:playlist:PL2"));
-            NSLog(@"[harness] lyricssave checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures),
-                  (unsigned long)sg_checks, sg_failures ? @"FAIL" : @"PASS");
+            [self readLoop];
         });
+    });
+}
+
+// A playlist whose next page is the same page again (as the stand-in for a playlist's second page once answered): the
+// songs are read once and saved, not read forever with the run stuck on "Reading the songs".
+- (void)readLoop {
+    HarnessAnswerDelay = 0.05;
+    SGLyricsDownloadStart(@"spotify:playlist:PL3");
+    whenReady(^BOOL { return !SGLyricsDownloading(); }, 3, ^{
+        NSDictionary *kept = SGLyricsSavedContext(@"spotify:playlist:PL3");
+        check(@"a page that names itself as the next ends the reading", !SGLyricsDownloading() && [kept[@"songs"] count] == 1,
+              [NSString stringWithFormat:@"downloading %d; kept %lu songs; \"%@\"", SGLyricsDownloading(),
+               (unsigned long)[kept[@"songs"] count], SGLyricsDownloadStatusFor(@"spotify:playlist:PL3")]);
+        NSLog(@"[harness] lyricssave checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures),
+              (unsigned long)sg_checks, sg_failures ? @"FAIL" : @"PASS");
     });
 }
 

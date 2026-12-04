@@ -8,7 +8,8 @@
 //   4 the newest results of a build that remembered nothing are sent once, noted as such
 //   5 a run's pictures all arrive, one at a time and before its results, none refused as a clash (GitHub is played
 //     refusing an upload sent while another is still being made, as it does)
-// The log ends with "testchannel checks: n of 5 right -- PASS".
+//   6 a run's video goes to the "videos" release (made the first time), before its results, which say where it went
+// The log ends with "testchannel checks: n of 6 right -- PASS".
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
@@ -25,13 +26,15 @@ static NSMutableArray<NSDictionary *> *Requests;   // {method, path, status, bod
 static NSInteger PutsToFail = 1;
 static NSInteger PutsInFlight, Clashes;
 static NSDictionary *RunWaiting;
+static BOOL VideoRelease;                          // the "videos" release made
+static NSMutableArray<NSString *> *Assets;         // files uploaded to it
 
 @interface FakeGitHub : NSURLProtocol
 @end
 
 @implementation FakeGitHub
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
-    return [request.URL.host isEqualToString:@"api.github.com"];
+    return [request.URL.host isEqualToString:@"api.github.com"] || [request.URL.host isEqualToString:@"uploads.github.com"];
 }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
     return request;
@@ -58,6 +61,30 @@ static NSDictionary *RunWaiting;
     if ([method isEqualToString:@"PUT"] && [json[@"content"] isKindOfClass:NSString.class])
         uploaded = [[NSString alloc] initWithData:[[NSData alloc] initWithBase64EncodedString:json[@"content"] options:0]
                                          encoding:NSUTF8StringEncoding] ?: @"(binary)";
+    // The videos' release: looked for, made the first time, and its files uploaded at uploads.github.com.
+    if ([path containsString:@"/releases"]) {
+        NSInteger made = 404;
+        NSDictionary *reply = @{};
+        @synchronized (Requests) {
+            if ([method isEqualToString:@"GET"] && [path hasSuffix:@"/releases/tags/videos"]) {
+                if (VideoRelease) { made = 200; reply = @{@"id": @7}; }
+            } else if ([method isEqualToString:@"POST"] && [path hasSuffix:@"/releases"] && [json[@"tag_name"] isEqual:@"videos"]) {
+                VideoRelease = YES;
+                made = 201;
+                reply = @{@"id": @7};
+            } else if ([method isEqualToString:@"POST"] && [request.URL.host isEqualToString:@"uploads.github.com"]
+                       && [path hasSuffix:@"/releases/7/assets"]) {
+                NSString *name = nil;
+                for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO].queryItems)
+                    if ([item.name isEqualToString:@"name"]) name = item.value;
+                if (name) { made = 201; [Assets addObject:name]; }
+            }
+            [Requests addObject:@{@"method": method, @"path": [NSString stringWithFormat:@"%@?%@", path, request.URL.query ?: @""],
+                                  @"status": @(made), @"body": @""}];
+        }
+        [self answer:made with:reply];
+        return;
+    }
     // As GitHub does: an upload is a commit that takes a moment, and one sent while another is still being made is
     // refused (409), the branch having moved under it (3 December: 3 of 10 pictures sent at once arrived).
     if ([method isEqualToString:@"PUT"]) {
@@ -126,6 +153,7 @@ static NSString *resultsFolder(void) {
 // Before the channel's own constructor: GitHub played here, and the earlier launch's run left as the app's quitting left it.
 __attribute__((constructor(101))) static void setUp(void) {
     Requests = [NSMutableArray array];
+    Assets = [NSMutableArray array];
     Method ephemeral = class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration));
     originalEphemeral = (void *)method_setImplementation(ephemeral, (IMP)ephemeralThroughFake);
 
@@ -268,6 +296,31 @@ static NSUInteger count(NSString *text, NSString *part) {
           [NSString stringWithFormat:@"a run's pictures sent one at a time: arrived %@, results after them %d, refused as clashes %ld, "
            @"left on the phone %lu", [pictures componentsJoinedByString:@" "], resultsAt != NSNotFound && resultsAt > lastPictureAt,
            (long)Clashes, (unsigned long)leftHere]);
+
+    // A run on video: the video goes to the "videos" release (made now), then the results, which say where it went.
+    @synchronized (Requests) {
+        RunWaiting = @{@"id": @"vids", @"video": @YES, @"steps": @[@{@"do": @"wait", @"s": @0.1}]};
+    }
+    [self performSelector:@selector(fifth) withObject:nil afterDelay:9];
+}
+
+- (void)fifth {
+    NSString *asset = nil, *body = nil;
+    NSUInteger assetAt = NSNotFound, resultsAt = NSNotFound, i = 0;
+    for (NSDictionary *r in requestsNow()) {
+        BOOL made = [r[@"status"] integerValue] == 201;
+        if (made && [r[@"path"] containsString:@"/releases/7/assets?name=vids-"]) assetAt = i;
+        if (made && [r[@"path"] hasPrefix:@"results/vids-"] && [r[@"path"] hasSuffix:@".txt"]) { resultsAt = i; body = r[@"body"]; }
+        i++;
+    }
+    @synchronized (Requests) { asset = Assets.lastObject; }
+    BOOL named = [asset hasPrefix:@"vids-"] && [asset hasSuffix:@"-video.mp4"];
+    BOOL left = [NSFileManager.defaultManager fileExistsAtPath:[resultsFolder() stringByAppendingPathComponent:@"vids-video.mp4"]];
+    BOOL said = asset && [body containsString:[NSString stringWithFormat:@"== sent: %@ (release videos)", asset]];
+    check(VideoRelease && named && assetAt != NSNotFound && resultsAt != NSNotFound && resultsAt > assetAt && said && !left,
+          [NSString stringWithFormat:@"a run's video: the release made %d, sent as %@, before the results %d, the results say so %d, "
+           @"left on the phone %d", VideoRelease, asset ?: @"nothing", resultsAt != NSNotFound && assetAt != NSNotFound && resultsAt > assetAt,
+           said, left]);
     NSLog(@"[harness] testchannel checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

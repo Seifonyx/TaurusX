@@ -214,8 +214,9 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 200 && read < 480
         && bytes < 20e6;
     check(@"the movie written", right,
-          [NSString stringWithFormat:@"%.2f s long, %lu frames read (%lu buffers), %lu written, %lu planned, %.0f ms to write, %.1f MB",
-           seconds, (unsigned long)read, (unsigned long)buffers, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
+          [NSString stringWithFormat:@"%.2f s long, %lu frames read (%lu buffers), %lu written, %lu planned, %.0f ms to write, %.1f MB%@",
+           seconds, (unsigned long)read, (unsigned long)buffers, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6,
+           stats.failed ? [NSString stringWithFormat:@"; failed: %s", stats.failed] : @""]);
 }
 
 - (void)checkLook {

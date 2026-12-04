@@ -27,13 +27,18 @@ static NSDictionary *track(NSString *identifier, NSString *name) {
 void SGSpotifyWebAPI(NSString *method, NSString *address, id body, NSUInteger retries, SGWebAnswer done) {
     id json = nil;
     if ([address containsString:@"/playlists/PL1?fields=name"]) json = @{@"name": @"Night Drive"};
+    // The second page first: its address holds the first's.
+    else if ([address containsString:@"/playlists/PL1/items?offset=4"])
+        json = @{@"items": @[@{@"track": track(@"t5", @"Say It Slow")}, @{@"track": track(@"n6", @"Instrumental")},
+                             @{@"track": track(@"t7", @"One More Time")}], @"next": [NSNull null]};
     else if ([address containsString:@"/playlists/PL1/items?"])
         json = @{@"items": @[@{@"track": track(@"t1", @"City Lights")}, @{@"track": track(@"t2", @"Hold the Light")},
                              @{@"track": track(@"t3", @"Every Window")}, @{@"track": track(@"t4", @"Morning")}],
                  @"next": @"https://api.spotify.com/v1/playlists/PL1/items?offset=4"};
-    else if ([address containsString:@"/playlists/PL1/items?offset=4"])
-        json = @{@"items": @[@{@"track": track(@"t5", @"Say It Slow")}, @{@"track": track(@"n6", @"Instrumental")},
-                             @{@"track": track(@"t7", @"One More Time")}], @"next": [NSNull null]};
+    // A playlist whose pages name the same page again: read once, not forever.
+    else if ([address containsString:@"/playlists/PL3?fields=name"]) json = @{@"name": @"Loop"};
+    else if ([address containsString:@"/playlists/PL3/items?"])
+        json = @{@"items": @[@{@"track": track(@"t1", @"City Lights")}], @"next": @"https://api.spotify.com/v1/playlists/PL3/items?limit=100"};
     else if ([address hasSuffix:@"/albums/AL1"]) json = @{@"name": @"Lune"};
     else if ([address containsString:@"/albums/AL1/tracks?"])
         json = @{@"items": @[track(@"t7", @"One More Time"), track(@"a1", @"Tide"), track(@"a2", @"Harbour")], @"next": [NSNull null]};

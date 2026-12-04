@@ -7,11 +7,14 @@
 //   5 a shot step saves a JPEG picture of the screen beside the results
 //   6 an ask step says on the banner what to do, and the run goes on once that is on the screen; asked for something
 //     never done, the run stops saying so
-// The log ends with "testrunner checks: n of 6 right -- PASS".
+//   7 on video (allowed here; refused, as when the owner says no, for 1-6): each step says where in the video it began,
+//     a shot is the moment in it and no picture, and the results end naming the video
+// The log ends with "testrunner checks: n of 7 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
 extern NSString *const SGKeyUpdateTestBuilds;
+extern BOOL HarnessVideoAllowed;
 
 @interface HarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -166,6 +169,23 @@ static void check(BOOL right, NSString *what) {
     check(self.askShown && self.askWent && stopped,
           [NSString stringWithFormat:@"an ask: the banner said it %d, the run went on once it was done %d, never done it stopped %d",
            self.askShown, self.askWent, stopped]);
+    // On video: the run's steps say where in it they began, a shot is a moment in it (no picture), the end names it.
+    HarnessVideoAllowed = YES;
+    [self put:@{@"id": @"video-1", @"steps": @[@{@"do": @"wait", @"s": @0.3}, @{@"do": @"shot"}]}];
+    [self performSelector:@selector(seventh) withObject:nil afterDelay:3];
+}
+
+- (void)seventh {
+    NSString *out = [self results:@"video-1.txt"] ?: @"";
+    NSLog(@"[harness] video-1 results:
+%@", out);
+    NSString *picture = [[SGTestRunFolder() stringByAppendingPathComponent:@"test-results"] stringByAppendingPathComponent:@"video-1-shot-1.jpg"];
+    NSRange at = [out rangeOfString:@"shot 1: at "];
+    double moment = at.location != NSNotFound ? [[out substringFromIndex:NSMaxRange(at)] doubleValue] : -1;
+    BOOL right = [out containsString:@"video: the run is recorded"] && [out containsString:@"step 2: shot @ "]
+        && moment >= 0.25 && moment < 2 && ![NSFileManager.defaultManager fileExistsAtPath:picture]
+        && [out containsString:@"== done"] && [out containsString:@"== video: video-1-video.mp4, "];
+    check(right, [NSString stringWithFormat:@"on video, a shot is the moment in it (%.2f s), no picture, the video named at the end", moment]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

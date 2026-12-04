@@ -68,6 +68,7 @@ typedef struct {
     double seconds;       // the write's wall time
     NSUInteger frames;    // frames stored
     double clipSeconds;   // the movie's length
+    const char *failed;   // why a write failed, for the harness; NULL when it did not
 } SGLyricsPassageWriteStats;
 extern SGLyricsPassageWriteStats SGLyricsPassageLastWrite;
 

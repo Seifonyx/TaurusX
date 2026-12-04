@@ -753,8 +753,10 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
     NSArray<NSNumber *> *times = [passage frameTimesFrom:from to:end];
     CGSize size = passage.size;
     CMVideoFormatDescriptionRef format = NULL;
-    if (CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) != noErr)
+    if (CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_JPEG, (int32_t)size.width, (int32_t)size.height, NULL, &format) != noErr) {
+        SGLyricsPassageLastWrite.failed = "no format";
         return NO;
+    }
     NSURL *partial = [file URLByAppendingPathExtension:@"partial"];
     [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeQuickTimeMovie error:nil];
@@ -762,12 +764,15 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
                                                                  sourceFormatHint:format];
     input.expectsMediaDataInRealTime = NO;
     BOOL ok = writer && [writer canAddInput:input];
+    const char *failed = ok ? NULL : "no writer";
     if (ok) {
         [writer addInput:input];
         ok = [writer startWriting];
         if (ok) [writer startSessionAtSourceTime:kCMTimeZero];
+        else failed = "not started";
     }
     CGContextRef context = ok ? newFrameContext(passage) : NULL;
+    if (ok && !context) failed = "no frame to draw in";
     ok = ok && context;
     const int32_t timescale = 600;
     int32_t clipEnd = (int32_t)lround((end - from) * timescale);
@@ -780,13 +785,16 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
             if (next <= at) continue;
             paint(context, passage, backdrop, t);
             NSData *jpeg = jpegOf(context);
+            if (!jpeg) failed = "a frame not made a JPEG";
             ok = jpeg && append(writer, input, format, jpeg, CMTimeMake(at, timescale), CMTimeMake(next - at, timescale));
+            if (jpeg && !ok) failed = writer.status == AVAssetWriterStatusWriting ? "a frame not taken in time" : "a frame refused";
             stored++;
         }
     }
     if (context) CGContextRelease(context);
     CFRelease(format);
     if (!ok || !stored) {
+        SGLyricsPassageLastWrite.failed = failed ?: "no frames";
         if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
         return NO;
     }
@@ -795,12 +803,19 @@ BOOL SGLyricsPassageWrite(NSURL *file, SGLyricsPassage *passage, CGImageRef back
     dispatch_semaphore_t written = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(written); }];
     if (dispatch_semaphore_wait(written, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)))) {
+        SGLyricsPassageLastWrite.failed = "not finished in 10 s";
         [writer cancelWriting];
         return NO;
     }
-    if (writer.status != AVAssetWriterStatusCompleted) return NO;
+    if (writer.status != AVAssetWriterStatusCompleted) {
+        SGLyricsPassageLastWrite.failed = "not finished";
+        return NO;
+    }
     [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-    if (![NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil]) return NO;
+    if (![NSFileManager.defaultManager moveItemAtURL:partial toURL:file error:nil]) {
+        SGLyricsPassageLastWrite.failed = "not moved into place";
+        return NO;
+    }
     SGLyricsPassageLastWrite = (SGLyricsPassageWriteStats){
         .seconds = CFAbsoluteTimeGetCurrent() - began, .frames = stored, .clipSeconds = end - from,
     };

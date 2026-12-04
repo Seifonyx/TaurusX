@@ -83,6 +83,17 @@ static NSMutableURLRequest *requestFor(NSString *path, NSString *method, NSStrin
     return request;
 }
 
+// Any other GitHub address (the releases the videos go to): the same headers.
+static NSMutableURLRequest *requestAt(NSString *url, NSString *method, NSString *token, NSTimeInterval timeout) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];
+    request.HTTPMethod = method;
+    [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
+    return request;
+}
+
 static NSURLSession *session(void) {
     static NSURLSession *made;
     static dispatch_once_t once;
@@ -206,9 +217,58 @@ static void sendInTurn(NSArray<NSDictionary *> *uploads, NSUInteger index, BOOL 
     });
 }
 
+// The videos (the run's own, the owner's recordings) are too big for a file in the repository (sent as base64 in one
+// request): they go as files of a release, "videos", made the first time, each named results' way
+// (<name>-<time>-video.mp4). One sent is deleted here and noted at the end of the results; one not sent stays, to go
+// with the results next time.
+static void videoRelease(NSString *token, void (^done)(NSNumber *releaseID)) {
+    NSString *base = [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases", kRepo];
+    send(requestAt([base stringByAppendingString:@"/tags/videos"], @"GET", token, 20), nil, ^(NSInteger status, NSDictionary *json) {
+        if (status == 200 && [json[@"id"] isKindOfClass:NSNumber.class]) {
+            done(json[@"id"]);
+            return;
+        }
+        send(requestAt(base, @"POST", token, 20), @{@"tag_name": @"videos", @"name": @"Test videos", @"prerelease": @YES,
+                                                    @"body": @"Videos of the phone's test runs, beside their results in results/."},
+             ^(NSInteger made, NSDictionary *release) {
+            if (made != 201) SGLog(@"test channel: the videos release not made (HTTP %ld)", (long)made);
+            done(made == 201 && [release[@"id"] isKindOfClass:NSNumber.class] ? release[@"id"] : nil);
+        });
+    });
+}
+
+static void sendVideos(NSArray<NSDictionary *> *videos, NSUInteger index, NSNumber *releaseID, NSString *token, NSString *resultsPath,
+                       void (^then)(void)) {
+    if (index >= videos.count) { then(); return; }
+    NSDictionary *video = videos[index];
+    if (!releaseID) {
+        videoRelease(token, ^(NSNumber *found) {
+            if (!found) { then(); return; }
+            sendVideos(videos, index, found, token, resultsPath, then);
+        });
+        return;
+    }
+    NSString *url = [NSString stringWithFormat:@"https://uploads.github.com/repos/%@/releases/%@/assets?name=%@", kRepo, releaseID,
+                     [video[@"target"] stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet]];
+    NSMutableURLRequest *request = requestAt(url, @"POST", token, 300);
+    [request setValue:@"video/mp4" forHTTPHeaderField:@"Content-Type"];
+    unsigned long long bytes = [NSFileManager.defaultManager attributesOfItemAtPath:video[@"path"] error:nil].fileSize;
+    [[session() uploadTaskWithRequest:request fromFile:[NSURL fileURLWithPath:video[@"path"]]
+                    completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        BOOL sent = status == 201;
+        SGLog(@"test channel: %@ (%.1f MB) %@ (HTTP %ld%@)", video[@"file"], bytes / 1048576.0, sent ? @"uploaded" : @"not uploaded",
+              (long)status, error ? [@", " stringByAppendingString:error.localizedDescription] : @"");
+        if (sent) {
+            [NSFileManager.defaultManager removeItemAtPath:video[@"path"] error:nil];
+            appendText(resultsPath, [NSString stringWithFormat:@"== sent: %@ (release videos)\n", video[@"target"]]);
+        }
+        sendVideos(videos, index + 1, releaseID, token, resultsPath, then);
+    }] resume];
+}
+
 // Sent: the run is no longer remembered. Not sent: it stays, to be sent again.
 static void uploadResults(NSString *token, NSString *name, NSString *path) {
-    NSData *data = [NSData dataWithContentsOfFile:path] ?: [@"== no results file\n" dataUsingEncoding:NSUTF8StringEncoding];
     NSDateFormatter *format = [NSDateFormatter new];
     format.dateFormat = @"yyyyMMdd-HHmmss";
     format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
@@ -222,13 +282,22 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
     NSMutableArray<NSDictionary *> *uploads = [NSMutableArray array];
     NSArray<NSString *> *files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:path.stringByDeletingLastPathComponent error:nil]
         sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    NSString *runPrefix = [path.lastPathComponent.stringByDeletingPathExtension stringByAppendingString:@"-"];
+    NSMutableArray<NSDictionary *> *videos = [NSMutableArray array];
     for (NSString *file in files) {
+        NSString *filePath = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:file];
+        if ([file hasPrefix:runPrefix] && [file.pathExtension isEqualToString:@"mp4"]) {
+            // <run>-video.mp4, <run>-recording-1.mp4: <name>-<time>-video.mp4
+            [videos addObject:@{@"file": file, @"path": filePath,
+                                @"target": [NSString stringWithFormat:@"%@-%@-%@", name, stamp, [file substringFromIndex:runPrefix.length]]}];
+            continue;
+        }
         if (![file hasPrefix:shotPrefix] || ![file.pathExtension isEqualToString:@"jpg"]) continue;
-        NSString *shotPath = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:file];
         NSString *shotTarget = [NSString stringWithFormat:@"results/%@-%@-%@", name, stamp, [file substringFromIndex:shotPrefix.length - 5]];
-        [uploads addObject:@{@"file": file, @"path": shotPath, @"target": shotTarget}];
+        [uploads addObject:@{@"file": file, @"path": filePath, @"target": shotTarget}];
     }
-    sendInTurn(uploads, 0, NO, token, name, ^{
+    sendInTurn(uploads, 0, NO, token, name, ^{ sendVideos(videos, 0, nil, token, path, ^{
+        NSData *data = [NSData dataWithContentsOfFile:path] ?: [@"== no results file\n" dataUsingEncoding:NSUTF8StringEncoding];
         send(requestFor(target, @"PUT", token), @{@"message": [@"results of " stringByAppendingString:name],
                                                   @"content": [data base64EncodedStringWithOptions:0]}, ^(NSInteger status, NSDictionary *json) {
             BOOL sent = status == 201 || status == 200;
@@ -238,7 +307,7 @@ static void uploadResults(NSString *token, NSString *name, NSString *path) {
                 sg_busy = NO;
             });
         });
-    });
+    }); });
 }
 
 // Results not sent, sent: the first time with a note of what happened and the app's log from the run, then as they are.
