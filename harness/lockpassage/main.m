@@ -132,6 +132,7 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     [self checkMovie];
     [self checkLook];
     [self checkDownloadPages];
+    [self checkDownloadTaps];
     [self showLockScreenIn:root.view];
     NSLog(@"[harness] keep the screenshot");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -228,6 +229,28 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     CGImageRelease(veiled);
     check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
           [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+}
+
+- (void)checkDownloadTaps {
+    // A tap on Spotify's Download button saves the page's lyrics only when it starts a download, on a playlist, album
+    // or Liked Songs; removing a download, an artist's page or Your Episodes saves nothing.
+    NSString *none = @"DownloadButton.Granular.None";
+    BOOL right = [SGLyricsDownloadContextForTap(none, @"spotify:playlist:PL1") isEqualToString:@"spotify:playlist:PL1"]
+        && [SGLyricsDownloadContextForTap(@"DownloadButton.Granular.Error", @"spotify:album:AL1") isEqualToString:@"spotify:album:AL1"]
+        && [SGLyricsDownloadContextForTap(none, @"spotify:collection") isEqualToString:@"spotify:collection:tracks"]
+        && [SGLyricsDownloadContextForTap(none, @"spotify:user:someone:collection") isEqualToString:@"spotify:collection:tracks"]
+        && !SGLyricsDownloadContextForTap(@"DownloadButton.Granular.Downloaded", @"spotify:playlist:PL1")
+        && !SGLyricsDownloadContextForTap(@"DownloadButton.Granular.Downloading", @"spotify:playlist:PL1")
+        && !SGLyricsDownloadContextForTap(@"DownloadButton.Granular.Waiting", @"spotify:album:AL1")
+        && !SGLyricsDownloadContextForTap(none, @"spotify:collection:podcasts:episodes")
+        && !SGLyricsDownloadContextForTap(none, @"spotify:artist:0OdUWJ0sBjDrqHygGUXeCF")
+        && !SGLyricsDownloadContextForTap(none, nil)
+        && !SGLyricsDownloadContextForTap(@"Components.UI.AddToButton", @"spotify:playlist:PL1");
+    check(@"Spotify's Download saves lyrics only when it starts one", right,
+          [NSString stringWithFormat:@"None on a playlist gives %@, Downloaded gives %@, Your Episodes gives %@",
+           SGLyricsDownloadContextForTap(none, @"spotify:playlist:PL1"),
+           SGLyricsDownloadContextForTap(@"DownloadButton.Granular.Downloaded", @"spotify:playlist:PL1"),
+           SGLyricsDownloadContextForTap(none, @"spotify:collection:podcasts:episodes")]);
 }
 
 - (void)checkDownloadPages {

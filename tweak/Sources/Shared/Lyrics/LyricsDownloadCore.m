@@ -6,9 +6,11 @@ static NSArray<NSString *> *partsOf(NSString *uri) {
 }
 
 static BOOL isLiked(NSArray<NSString *> *parts) {
-    // spotify:collection:tracks, or the older spotify:user:<name>:collection.
-    return parts.count >= 2 && [parts[0] isEqualToString:@"spotify"]
-        && ([parts[1] isEqualToString:@"collection"] || (parts.count >= 4 && [parts[1] isEqualToString:@"user"] && [parts[3] isEqualToString:@"collection"]));
+    // spotify:collection:tracks (or spotify:collection), or the older spotify:user:<name>:collection; not Your Episodes'
+    // spotify:collection:podcasts:episodes or the other collections.
+    if (parts.count < 2 || ![parts[0] isEqualToString:@"spotify"]) return NO;
+    if ([parts[1] isEqualToString:@"collection"]) return parts.count == 2 || (parts.count == 3 && [parts[2] isEqualToString:@"tracks"]);
+    return parts.count == 4 && [parts[1] isEqualToString:@"user"] && [parts[3] isEqualToString:@"collection"];
 }
 
 NSString *SGLyricsDownloadKind(NSString *contextURI) {
@@ -29,6 +31,16 @@ NSString *SGLyricsDownloadFirstPage(NSString *contextURI) {
     if ([kind isEqualToString:@"Album"])
         return [NSString stringWithFormat:@"https://api.spotify.com/v1/albums/%@/tracks?limit=50", parts[2]];
     return nil;
+}
+
+NSString *SGLyricsDownloadContextForTap(NSString *identifier, NSString *pageURI) {
+    static NSString *const prefix = @"DownloadButton.Granular.";
+    if (![identifier isKindOfClass:NSString.class] || ![identifier hasPrefix:prefix]) return nil;
+    NSString *state = [identifier substringFromIndex:prefix.length];
+    // None or Error: the tap starts (or retries) a download. Waiting, Downloading or Downloaded: it stops or removes one.
+    if (![state isEqualToString:@"None"] && ![state isEqualToString:@"Error"]) return nil;
+    if (!SGLyricsDownloadKind(pageURI)) return nil;
+    return isLiked(partsOf(pageURI)) ? @"spotify:collection:tracks" : pageURI;
 }
 
 NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next) {

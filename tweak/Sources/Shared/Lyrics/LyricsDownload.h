@@ -3,7 +3,8 @@
 // the chosen sources), one song at a time, and written where saved lyrics are read from (KaraokeSource.x).
 //
 // The songs are read from Spotify's Web API as the signed-in app asks it (PlaylistImport.h's SGSpotifyWebAPI).
-// Started from the player's ⋯ (Save Lyrics Offline, for what is playing) or Settings > Lyrics > Offline.
+// Started from the player's ⋯ (Save Lyrics Offline, for what is playing), Settings > Lyrics > Offline, or by Spotify's own
+// Download button on a playlist, album or Liked Songs (LyricsWithDownloads.x, which only reads the tap).
 // Threading: main queue.
 #import <Foundation/Foundation.h>
 
@@ -16,9 +17,15 @@ NSString *SGLyricsDownloadFirstPage(NSString *contextURI);
 // The track IDs in one page of the Web API's answer (a playlist's, an album's or Liked Songs'), and its next page.
 NSArray<NSString *> *SGLyricsDownloadTrackIDsIn(id json, NSString **next);
 
-// Saves the lyrics of every song in the context; one run at a time (a second start while one runs is ignored).
+// The context whose lyrics to save when Spotify's download button `identifier` (DownloadButton.Granular.<state>) is
+// tapped on the page `pageURI`: the page, when the tap starts a download (the button said None or Error) of a playlist,
+// album or Liked Songs; nil for a tap that removes one, or anything else.
+NSString *SGLyricsDownloadContextForTap(NSString *identifier, NSString *pageURI);
+#define SGKeyLyricsWithDownloads @"spotifyglass.lyrics.withDownloads"
+
+// Saves the lyrics of every song in the context, one context at a time: a start while another runs waits its turn.
 void SGLyricsDownloadStart(NSString *contextURI);
 void SGLyricsDownloadCancel(void);
 BOOL SGLyricsDownloading(void);
-// The run's progress or outcome for this context ("12 of 80", "Saved 78 of 80"), nil for none.
+// The run's progress or outcome for this context ("12 of 80", "Saved 78 of 80", "Waiting"), nil for none.
 NSString *SGLyricsDownloadStatusFor(NSString *contextURI);

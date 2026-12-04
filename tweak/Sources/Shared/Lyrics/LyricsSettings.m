@@ -92,6 +92,7 @@ static void startOrStop(NSString *context) {
 
 SGModSection *SGLyricsOfflineCacheSection(void) {
     SGModRow *saveRow = SGOptionRow(@"Save as you play", @"Keep each song's lyrics on the phone once they load", SGKeyLyricsCache);
+    SGModRow *withDownloads = SGSwitchRow(@"Save with downloads", @"Spotify's Download button saves the lyrics too", SGKeyLyricsWithDownloads);
     SGModRow *playing = SGStatActionRow(@"Save what's playing", @"Every song of the playlist or album playing; tap again to stop", ^NSString *{
         NSString *context = SGURIString(SGPlayerState().contextURI);
         NSString *kind = SGLyricsDownloadKind(context);
@@ -114,8 +115,8 @@ SGModSection *SGLyricsOfflineCacheSection(void) {
         SGLyricsClearCache();
     });
     clearRow.refreshOn = SGLyricsDownloadDidChangeNotification;
-    return SGNotedSection(@"Offline", @[saveRow, playing, liked, clearRow],
-                          @"Saved lyrics show with no connection, on the lock screen too. The player's ⋯ saves the playlist or album playing.");
+    return SGNotedSection(@"Offline", @[saveRow, withDownloads, playing, liked, clearRow],
+                          @"Saved lyrics show with no connection, on the lock screen too. Songs you haven't downloaded: the player's ⋯ saves the playlist or album playing.");
 }
 
 // Read wherever lines are timed, so it applies as the thumb moves.

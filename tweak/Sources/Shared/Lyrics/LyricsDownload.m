@@ -14,6 +14,8 @@ static NSString *sg_context, *sg_status;
 static NSArray<NSString *> *sg_tracks;
 static NSUInteger sg_run, sg_saved, sg_none;
 static BOOL sg_running;
+// Contexts started while another ran, in order; each runs when the one before it ends (not when it is stopped).
+static NSMutableArray<NSString *> *sg_queue;
 static id sg_waiting;   // the observer of the song being waited for
 // Counts the songs asked for, so a late timeout or answer for one song never moves the run on a second time.
 static NSUInteger sg_song;
@@ -37,6 +39,11 @@ static void finish(NSString *status) {
     sg_running = NO;
     SGLog(@"lyrics download: %@ for %@", status, sg_context);
     setStatus(status);
+    if (sg_queue.count) {
+        NSString *following = sg_queue.firstObject;
+        [sg_queue removeObjectAtIndex:0];
+        dispatch_async(dispatch_get_main_queue(), ^{ SGLyricsDownloadStart(following); });
+    }
 }
 
 static void step(NSUInteger run, NSUInteger index);
@@ -129,7 +136,16 @@ static void readPage(NSUInteger run, NSString *address, NSMutableArray<NSString 
 
 void SGLyricsDownloadStart(NSString *contextURI) {
     NSString *first = SGLyricsDownloadFirstPage(contextURI);
-    if (!first || sg_running) return;
+    if (!first) return;
+    if (sg_running) {
+        if (!sg_queue) sg_queue = [NSMutableArray array];
+        if (![contextURI isEqualToString:sg_context] && ![sg_queue containsObject:contextURI]) {
+            [sg_queue addObject:[contextURI copy]];
+            SGLog(@"lyrics download: %@ waits for %@", contextURI, sg_context);
+            changed();
+        }
+        return;
+    }
     sg_run++;
     sg_running = YES;
     sg_context = [contextURI copy];
@@ -142,6 +158,7 @@ void SGLyricsDownloadStart(NSString *contextURI) {
 
 void SGLyricsDownloadCancel(void) {
     if (!sg_running) return;
+    [sg_queue removeAllObjects];
     sg_run++;
     finish([NSString stringWithFormat:@"Stopped: saved %lu", (unsigned long)sg_saved]);
 }
@@ -151,5 +168,6 @@ BOOL SGLyricsDownloading(void) {
 }
 
 NSString *SGLyricsDownloadStatusFor(NSString *contextURI) {
+    if ([sg_queue containsObject:contextURI]) return @"Waiting";
     return [contextURI isEqualToString:sg_context] ? sg_status : nil;
 }
