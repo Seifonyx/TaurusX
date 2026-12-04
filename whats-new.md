@@ -12,6 +12,7 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 ### Fixed
 - Opening Settings could freeze the app until iOS closed it: Vesper's rows being fitted into Spotify's list over and over. That is now stopped after a moment.
 - After the screen comes back on, lock screen lyrics start moving again sooner: the first moving part is planned for how fast your phone actually draws it, and one that would come too late is dropped at once instead of holding up the next.
+- When a song starts, lock screen lyrics no longer stand still for the first 10 seconds: the first moving part is planned for the extra time the very first one takes.
 - A test no longer stops when the app is busy for a few seconds.
 
 ## 0.61.0.6

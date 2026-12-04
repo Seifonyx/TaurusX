@@ -5,6 +5,7 @@
 // the moving artwork it takes the place of.
 #import <MediaPlayer/MediaPlayer.h>
 #import <notify.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "LockScreenLyrics.h"
 #import "SGLyricsClip.h"
@@ -649,7 +650,13 @@ static double sg_passageCost = 0.12;                 // seconds of drawing per s
 // The same at its slowest lately: up at once to a slow write, easing down after. The passage after a wake, a seek or a
 // launch is planned with it. On 4 December, on the phone, the average said 2.2 s, drawing took longer, and each passage
 // given up for a later start was drawn late again: the lyrics stood on stills for 8 s after the screen came on.
-static double sg_passageCostHigh = 0.2;
+// It starts at the phone's slowest seen (0.34 there, 0.27 on average): starting lower, the first passage after a launch
+// was planned too soon, given up, planned too soon again, and the lyrics stood on stills for 10 s.
+static double sg_passageCostHigh = 0.35;
+// Set once a passage has been written: the first write also makes the cover field and loads the fonts (1.6 s on the
+// test Mac), and is planned with that time more.
+static atomic_bool sg_passageWarm;
+static const double kPassageColdStart = 1.6;
 static NSUInteger sg_toldWrites;                     // writes logged; counted again from each time the screen comes on
 
 static void notePassageCost(double sample) {
@@ -773,6 +780,7 @@ static NSURL *writePassage(NSString *artworkID, SGLockPassage *passage) {
         CGImageRelease(backdrop);
     }
     double took = CFAbsoluteTimeGetCurrent() - start;
+    atomic_store(&sg_passageWarm, true);
     if (!ok || sg_toldWrites++ < 8)
         SGLog(@"lock lyrics: passage %@ (%.1f to %.1f s) %@ in %.0f ms, %lu frames", artworkID, passage.from, passage.to,
               ok ? @"written" : !passage.still && SGLyricsPassageLastWrite.failed
@@ -899,8 +907,17 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
         } else {
             // A passage from where the song will be once it is drawn.
             if (sg_joinFrom < 0 || song > sg_joinFrom + 0.3) {
-                // At the slowest drawing lately, with a margin: a start missed costs a whole passage more.
-                double drawing = sg_passageCostHigh * (kPassageFirst + kPassageTail) * 1.25 + 0.4;
+                // A start missed by a little: drawing runs slower than planned. The miss is seen before the write
+                // stopped for it tells how slow, so the plan after it is made slower at once; else it missed too.
+                if (sg_joinFrom >= 0 && song < sg_joinFrom + 2) {
+                    sg_passageCostHigh = MIN(1.0, sg_passageCostHigh * 1.4);
+                    SGLog(@"lock lyrics: the passage from %.1f s was not drawn in time, planned slower (%.2f s a second of clip)",
+                          sg_joinFrom, sg_passageCostHigh);
+                }
+                // At the slowest drawing lately, for the longest such passage, with a margin: a start missed costs a
+                // whole passage more.
+                double drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4 +
+                                 (atomic_load(&sg_passageWarm) ? 0 : kPassageColdStart);
                 sg_joinFrom = ceil((song + drawing) * 10) / 10;
             }
             // Short (6 to 8 s), so it is ready in time even when drawing runs slow: a long last line once made it 14 s,

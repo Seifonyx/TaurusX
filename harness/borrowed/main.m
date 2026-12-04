@@ -412,7 +412,14 @@ static CGFloat alphaOf(UIColor *color) {
     BOOL watching = SGStutterLogOn();
     SlowLayoutView *slow = [[SlowLayoutView alloc] initWithFrame:CGRectMake(0, _page.bounds.size.height - 40, 40, 40)];
     [_page addSubview:slow];
+    [self stutterWith:slow watching:watching tries:2 done:done];
+}
+
+// The slow layout, and the log read back after it. Tried twice when nothing at all was noted: once on the test Mac the
+// slow layout ran (its stack was kept) and no frame was seen late at all, the app most likely not in front for it.
+- (void)stutterWith:(SlowLayoutView *)slow watching:(BOOL)watching tries:(NSUInteger)tries done:(void (^)(void))done {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIApplicationState state = UIApplication.sharedApplication.applicationState;
         [slow setNeedsLayout];
         [slow layoutIfNeeded];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -425,10 +432,17 @@ static CGFloat alphaOf(UIColor *color) {
                 }
             }
             NSUInteger count = SGStutterCount();
+            if (count == 0 && tries > 1) {
+                NSLog(@"[harness] the stutter check saw no late frame (the app %@), tried again",
+                      state == UIApplicationStateActive ? @"in front" : @"not in front");
+                [self stutterWith:slow watching:watching tries:tries - 1 done:done];
+                return;
+            }
             SGStutterLogSetOn(NO);
             [slow removeFromSuperview];
             check(@"the stutter log names the slow view", watching && count >= 1 && [noted containsString:@"SlowLayoutView"],
-                  [NSString stringWithFormat:@"%lu noted: %@; laid out from %@", (unsigned long)count, noted ?: @"nothing logged",
+                  [NSString stringWithFormat:@"%lu noted: %@; the app %@; laid out from %@", (unsigned long)count,
+                   noted ?: @"nothing logged", state == UIApplicationStateActive ? @"in front" : @"not in front",
                    sg_slowStack ?: @"nowhere"]);
             done();
         });
