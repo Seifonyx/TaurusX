@@ -662,7 +662,7 @@ static NSUInteger sg_toldWrites;                     // writes logged; counted a
 static void notePassageCost(double sample) {
     if (sample <= 0) return;
     sg_passageCost = sg_passageCost * 0.6 + sample * 0.4;
-    sg_passageCostHigh = MAX(sample, sg_passageCostHigh * 0.85 + sample * 0.15);
+    sg_passageCostHigh = MAX(sample, sg_passageCostHigh * 0.75 + sample * 0.25);
 }
 
 static void forgetPassages(void) {
@@ -906,19 +906,34 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
             urgent = song > from - 3;
         } else {
             // A passage from where the song will be once it is drawn.
-            if (sg_joinFrom < 0 || song > sg_joinFrom + 0.3) {
+            // At the slowest drawing lately, for the longest such passage, with a margin: a start missed costs a whole
+            // passage more.
+            double drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4;
+            BOOL warm = atomic_load(&sg_passageWarm);
+            BOOL missed = sg_joinFrom >= 0 && song > sg_joinFrom + 0.3;
+            // Not begun yet, drawing set up, and too little time left for it: planned again from now, nothing drawn
+            // lost. The first passage waits for its still (below), whose setup took 1.6 s on one test Mac and 2.9 s on
+            // a busier one, so the time it leaves is known before the passage is begun.
+            BOOL behind = NO;
+            if (sg_joinFrom >= 0 && !missed && warm && sg_joinFrom - song < drawing - 0.6) {
+                NSString *joinID = [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(sg_joinFrom * 10), look];
+                @synchronized (sg_lock) {
+                    behind = ![sg_clips objectForKey:joinID] && ![sg_preparing containsObject:[joinID stringByAppendingString:@"-video"]];
+                }
+            }
+            if (sg_joinFrom < 0 || missed || behind) {
                 // A start missed by a little: drawing runs slower than planned. The miss is seen before the write
                 // stopped for it tells how slow, so the plan after it is made slower at once; else it missed too.
-                if (sg_joinFrom >= 0 && song < sg_joinFrom + 2) {
-                    sg_passageCostHigh = MIN(1.0, sg_passageCostHigh * 1.4);
+                if (missed && song < sg_joinFrom + 2) {
+                    sg_passageCostHigh = MIN(1.0, sg_passageCostHigh * 1.25);
+                    drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4;
                     SGLog(@"lock lyrics: the passage from %.1f s was not drawn in time, planned slower (%.2f s a second of clip)",
                           sg_joinFrom, sg_passageCostHigh);
+                } else if (behind) {
+                    SGLog(@"lock lyrics: the passage from %.1f s not begun with %.1f s left, planned from %.1f s", sg_joinFrom,
+                          sg_joinFrom - song, song + drawing);
                 }
-                // At the slowest drawing lately, for the longest such passage, with a margin: a start missed costs a
-                // whole passage more.
-                double drawing = sg_passageCostHigh * (kPassageFirst + 2 + kPassageTail) * 1.1 + 0.4 +
-                                 (atomic_load(&sg_passageWarm) ? 0 : kPassageColdStart);
-                sg_joinFrom = ceil((song + drawing) * 10) / 10;
+                sg_joinFrom = ceil((song + drawing + (warm ? 0 : kPassageColdStart)) * 10) / 10;
             }
             // Short (6 to 8 s), so it is ready in time even when drawing runs slow: a long last line once made it 14 s,
             // drawn in 6.8 s on a busy test Mac, after its start, and the lyrics stood still 7 s after the screen came on.
@@ -952,10 +967,10 @@ static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKar
     }
     BOOL moving = !offer.still && [sg_previews objectForKey:offerID] && [sg_clips objectForKey:offerID] && song >= offer.from;
     if (bridgeID && !moving && ![bridgeID isEqualToString:sg_shownID]) {
-        // Asked for first, so the still is written before the passage on the same queue.
+        // The still first, and the passage only once it is up: its time is then known (see behind, above).
         preparePassage(bridgeID, bridge, YES);
-        preparePassage(offerID, offer, urgent);
         if (![sg_previews objectForKey:bridgeID] || ![sg_clips objectForKey:bridgeID]) return;
+        preparePassage(offerID, offer, urgent);
         static NSUInteger told;
         if (told++ < 20) SGLog(@"lock lyrics: a still of %.1f s up while %@ is drawn (%.1f s on)", song, offerID, offer.from - song);
         setShown(bridgeID);
