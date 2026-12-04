@@ -6,8 +6,9 @@
 // every 2 to 5 s, and every take was a chance to come late, flash the plain cover or not be taken at all. A passage
 // is handed over a few times a minute, always at a line's start, where the picture changes anyway.
 //
-// The look is Vesper's: the cover blurred far and held under a dark navy veil, the lines large, bold and left-aligned
-// across most of the width, the line being sung sharp and filling white, the others dimmed and softly blurred.
+// The look is the Lyrics page's, so the lock screen reads like the app: its cover field (the cover's colours blurred
+// and held dark) behind 30 pt bold lines 24 pt apart, the sung words filling white with a soft glow, every other line
+// dim, a little smaller and blurred more the further it is from the one sung, moving with the page's spring.
 //
 // Core Graphics, Core Text, Core Image, ImageIO and AVFoundation only. Frames are stored as JPEG in a QuickTime movie,
 // so no video encoder is needed: the lock screen asks while the app is in the background, where iOS refuses one.
@@ -54,7 +55,7 @@ typedef struct {
 - (NSArray<NSNumber *> *)frameTimesFrom:(double)from to:(double)to;
 @end
 
-// The cover blurred and veiled for the passages' look; a navy-graphite field for a NULL cover.
+// The Lyrics page's cover field, still, for the passages' look; black for a NULL cover.
 CGImageRef SGLyricsPassageBackdrop(CGImageRef cover, CGSize size) CF_RETURNS_RETAINED;
 // The frame at song time `t`.
 CGImageRef SGLyricsPassageFrame(SGLyricsPassage *passage, CGImageRef backdrop, double t) CF_RETURNS_RETAINED;
@@ -69,6 +70,9 @@ typedef struct {
     double clipSeconds;   // the movie's length
 } SGLyricsPassageWriteStats;
 extern SGLyricsPassageWriteStats SGLyricsPassageLastWrite;
+
+// The weight of the font the lines are drawn in at `fontSize` (0.4 is bold), for the harness.
+CGFloat SGLyricsPassageFontWeight(CGFloat fontSize);
 
 // The scroll's length in seconds (it starts a little before the line), and the anchor: the focus line's top as a
 // share of the clip's height.

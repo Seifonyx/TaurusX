@@ -5,28 +5,34 @@
 #import <ImageIO/ImageIO.h>
 #import "SGLyricsPassage.h"
 
-const double SGLyricsPassageScrollSeconds = 0.55;
+// The look is the Lyrics page's own (Redesigned/Lyrics/SGRKaraokeView.m, its standard "Apple Music" look), in
+// points of a 390 pt wide screen turned into shares of the clip: the layers keep this file from reading the page's
+// values, so they are copied here, and a change there is made here too.
+// The page moves its lines with a 0.7 s spring (damping 0.86), each line below 0.04 s after the one above.
+const double SGLyricsPassageScrollSeconds = 0.7;
 // The line being sung sits at a third of the clip: the lock screen shows the 3:4 clip across the screen with its
 // middle at about 0.4 of the screen's height, so the clock ends near 0.08 of the clip and the player's controls
 // start near 0.87. A third leaves room for the line just sung above and three to come below.
 const CGFloat SGLyricsPassageAnchor = 0.34;
 
 // Measures, as shares of the clip's width or height.
-static const CGFloat kColumn = 0.86;       // the lines' width
-static const CGFloat kFont = 0.074;        // the lines' size: about 29 pt on the lock screen
-static const CGFloat kGap = 0.5;           // between lines, as a share of the font size
-static const CGFloat kDim = 0.32;          // lines not being sung
-static const CGFloat kWaiting = 0.42;      // the line up next, not yet started, at the anchor
-static const CGFloat kUnsung = 0.40;       // the words of the line being sung, still to come
-// A word fills white from its start to its end, behind a soft edge this share of the font size wide.
-static const CGFloat kEdge = 0.6;
-// The lines not being sung are blurred by this share of the font size, as Apple Music's are.
-static const CGFloat kBlur = 0.045;
-// The focus moves to a line this long before it is sung, so it has arrived as the singing starts; the lines below it
-// follow one after another, each this much later, the way Apple Music's lines ripple up.
-static const double kScrollLead = 0.22, kStagger = 0.035;
+static const CGFloat kColumn = 342.0 / 390;   // the page's lines: the width less 24 pt each side
+static const CGFloat kFont = 30.0 / 390;      // its 30 pt bold
+static const CGFloat kWeight = 0.4;           // UIFontWeightBold
+static const CGFloat kGap = 24.0 / 30;        // 24 pt between lines, as a share of the font size
+static const CGFloat kDim = 0.3;              // its dim words, on every line but what is sung
+static const CGFloat kDimScale = 0.97;        // lines not being sung, a little smaller, toward their text's edge
+// A word fills white from its start to its end, behind a soft edge 22 pt wide.
+static const CGFloat kEdge = 22.0 / 30;
+// Lines blur with their distance from the sung one: 1.4 pt a line, 6 pt at most, as shares of the font size.
+static const CGFloat kBlurPerLine = 1.4 / 30, kMaxBlur = 6.0 / 30;
+enum { kBlurLevels = 5 };                      // 1.4, 2.8, 4.2, 5.6, 6 pt
+// The sung words glow: an 8 pt halo at half strength, behind the letters.
+static const CGFloat kGlow = 8.0 / 30, kGlowAlpha = 0.5;
+// The focus moves to a line this long before it is sung, so it has arrived as the singing starts.
+static const double kScrollLead = 0.22, kStagger = 0.04, kDamping = 0.86;
 // Frames a second while a line fills and while the lines move. Between them the picture holds and nothing is stored.
-static const double kFillRate = 12, kScrollRate = 24;
+static const double kFillRate = 20, kScrollRate = 30;
 // Lines fade out toward the clock and the controls: over these bands of the clip's height.
 static const CGFloat kFadeTopFrom = 0.07, kFadeTopTo = 0.18, kFadeBottomFrom = 0.76, kFadeBottomTo = 0.88;
 // A break between lines longer than this (seconds from one line's end to the next's start) moves the focus on to
@@ -69,9 +75,14 @@ static CIContext *softwareRenderer(void) {
     return renderer;
 }
 
+// The page's spring, as UIKit runs one of this duration and damping: under damped, settled by the duration's end.
 static double easeOut(double u) {
-    u = MIN(MAX(u, 0.0), 1.0);
-    return 1 - pow(1 - u, 3);
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    // Settles to a thousandth by u = 1: e^(-ζω) = 0.001.
+    double omega = 6.9 / kDamping, damped = omega * sqrt(1 - kDamping * kDamping);
+    double moved = 1 - exp(-kDamping * omega * u) * (cos(damped * u) + kDamping * omega / damped * sin(damped * u));
+    return MIN(MAX(moved, 0.0), 1.0);
 }
 
 static CGFloat smoothStep(CGFloat u) {
@@ -79,8 +90,29 @@ static CGFloat smoothStep(CGFloat u) {
     return u * u * (3 - 2 * u);
 }
 
+// The system font at the page's weight (bold: the emphasized UI font is only semibold).
+static CTFontRef newLyricsFont(CGFloat fontSize) CF_RETURNS_RETAINED {
+    CTFontRef system = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
+    if (!system) return CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fontSize, NULL);
+    CTFontDescriptorRef plain = CTFontCopyFontDescriptor(system);
+    NSDictionary *weight = @{(__bridge id)kCTFontTraitsAttribute: @{(__bridge id)kCTFontWeightTrait: @(kWeight)}};
+    CTFontDescriptorRef bold = CTFontDescriptorCreateCopyWithAttributes(plain, (__bridge CFDictionaryRef)weight);
+    CTFontRef font = bold ? CTFontCreateWithFontDescriptor(bold, fontSize, NULL) : NULL;
+    if (bold) CFRelease(bold);
+    CFRelease(plain);
+    CFRelease(system);
+    return font ?: CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fontSize, NULL);
+}
+
+CGFloat SGLyricsPassageFontWeight(CGFloat fontSize) {
+    CTFontRef font = newLyricsFont(fontSize);
+    NSDictionary *traits = CFBridgingRelease(CTFontCopyTraits(font));
+    CFRelease(font);
+    return [traits[(__bridge id)kCTFontWeightTrait] doubleValue];
+}
+
 static NSAttributedString *styled(NSString *text, CGFloat fontSize) {
-    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fontSize, NULL);
+    CTFontRef font = newLyricsFont(fontSize);
     CTTextAlignment align = kCTTextAlignmentNatural;
     CGFloat lineHeight = 1.08;
     CTParagraphStyleSetting settings[] = {
@@ -128,7 +160,7 @@ static NSData *evenWords(NSString *text, double seconds) {
     NSArray<NSNumber *> *_changeLines;    // the focus each change moves to, beside focusChanges
     NSArray<NSNumber *> *_changeMoves;    // whether it moves the lines, beside focusChanges
     CGFloat _column, _left, _gap, _pad;
-    NSCache<NSNumber *, id> *_images, *_blurred;
+    NSCache<NSNumber *, id> *_images, *_glowing, *_blurred;
 }
 
 - (instancetype)initWithLines:(NSArray<SGLyricsPassageLine *> *)lines size:(CGSize)size {
@@ -139,11 +171,15 @@ static NSData *evenWords(NSString *text, double seconds) {
     _column = round(size.width * kColumn);
     _left = round((size.width - _column) / 2);
     _gap = round(_fontSize * kGap);
-    _pad = round(_fontSize * 0.35);
+    // Room around a line's box for the widest blur (three of its 6 pt) and the glow.
+    _pad = round(_fontSize * 0.6);
     _images = [NSCache new];
     _images.countLimit = 14;
+    _glowing = [NSCache new];
+    _glowing.countLimit = 4;
+    // Each line at each of its blurs; about ten lines show at once, most at one or two.
     _blurred = [NSCache new];
-    _blurred.countLimit = 14;
+    _blurred.countLimit = 36;
 
     NSMutableArray<SGPassageLayout *> *layouts = [NSMutableArray arrayWithCapacity:lines.count];
     NSMutableArray<NSNumber *> *tops = [NSMutableArray arrayWithCapacity:lines.count];
@@ -254,22 +290,29 @@ static NSData *evenWords(NSString *text, double seconds) {
     return layout;
 }
 
-// The line's words in white on a clear image the column's width and the line's height, `_pad` around, with a soft
-// shadow that keeps them readable over a light cover. Drawn once and kept for the next frames; the caller releases it
-// (another queue may drop it from the cache while this one draws it).
+// The line's words in white on a clear image the column's width and the line's height, `_pad` around: plain, as the
+// page draws them over its darkened cover, or glowing, for the words sung. Drawn once and kept for the next frames;
+// the caller releases it (another queue may drop it from the cache while this one draws it).
 - (CGImageRef)copyImageOfLine:(NSUInteger)index CF_RETURNS_RETAINED {
-    id kept = [_images objectForKey:@(index)];
+    return [self copyImageOfLine:index glowing:NO];
+}
+
+- (CGImageRef)copyImageOfLine:(NSUInteger)index glowing:(BOOL)glowing CF_RETURNS_RETAINED {
+    NSCache *cache = glowing ? _glowing : _images;
+    id kept = [cache objectForKey:@(index)];
     if (kept) return CGImageRetain((__bridge CGImageRef)kept);
     SGPassageLayout *layout = _layouts[index];
     size_t width = (size_t)(_column + 2 * _pad), height = (size_t)(layout.height + 2 * _pad);
     CGContextRef context = newContext(width, height);
     if (!context) return NULL;
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGFloat shade[] = {0, 0, 0, 0.32};
-    CGColorRef shadow = CGColorCreate(space, shade);
-    CGContextSetShadowWithColor(context, CGSizeMake(0, -_fontSize * 0.03), _fontSize * 0.14, shadow);
-    CGColorRelease(shadow);
-    CGColorSpaceRelease(space);
+    if (glowing) {
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGFloat halo[] = {1, 1, 1, kGlowAlpha};
+        CGColorRef glow = CGColorCreate(space, halo);
+        CGContextSetShadowWithColor(context, CGSizeZero, _fontSize * kGlow, glow);
+        CGColorRelease(glow);
+        CGColorSpaceRelease(space);
+    }
     NSAttributedString *attributed = styled(_lines[index].text, _fontSize);
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attributed);
     CGPathRef path = CGPathCreateWithRect(CGRectMake(_pad, _pad, _column, layout.height), NULL);
@@ -281,23 +324,30 @@ static NSData *evenWords(NSString *text, double seconds) {
     CGImageRef image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     if (!image) return NULL;
-    [_images setObject:(__bridge id)image forKey:@(index)];
+    [cache setObject:(__bridge id)image forKey:@(index)];
     return image;
 }
 
-// The line's image softly blurred, for the lines not being sung; kept like the sharp one, and released by the caller.
-- (CGImageRef)copyBlurredImageOfLine:(NSUInteger)index CF_RETURNS_RETAINED {
-    id kept = [_blurred objectForKey:@(index)];
+// The blur of level `level` (1 to kBlurLevels), as the page's: 1.4 pt a line away, 6 pt at most; in pixels.
+- (CGFloat)blurOfLevel:(NSUInteger)level {
+    return MIN(level * kBlurPerLine, kMaxBlur) * _fontSize;
+}
+
+// The line's image blurred to `level` (1 to kBlurLevels); kept like the sharp one, and released by the caller.
+- (CGImageRef)copyImageOfLine:(NSUInteger)index blur:(NSUInteger)level CF_RETURNS_RETAINED {
+    if (!level) return [self copyImageOfLine:index];
+    NSNumber *key = @(index * 8 + level);
+    id kept = [_blurred objectForKey:key];
     if (kept) return CGImageRetain((__bridge CGImageRef)kept);
     CGImageRef sharp = [self copyImageOfLine:index];
     if (!sharp) return NULL;
     CIImage *image = [CIImage imageWithCGImage:sharp];
     CGRect extent = image.extent;
-    CIImage *soft = [image imageByApplyingGaussianBlurWithSigma:MAX(_fontSize * kBlur, 0.5)];
+    CIImage *soft = [image imageByApplyingGaussianBlurWithSigma:MAX([self blurOfLevel:level], 0.5)];
     CGImageRef blurred = [softwareRenderer() createCGImage:soft fromRect:extent];
     CGImageRelease(sharp);
     if (!blurred) return NULL;
-    [_blurred setObject:(__bridge id)blurred forKey:@(index)];
+    [_blurred setObject:(__bridge id)blurred forKey:key];
     return blurred;
 }
 
@@ -417,36 +467,52 @@ static void drawImage(CGContextRef context, CGImageRef image, CGRect place, CGFl
     NSInteger first = MAX(MIN(state.focus, state.from) - 3, 0);
     NSInteger last = MIN(MAX(state.focus, state.from) + 7, (NSInteger)_lines.count - 1);
     BOOL moving = state.from != state.focus && state.scroll < 1;
+    // Where the focus is, in lines: between the line it leaves and the one it goes to while they move. A line's
+    // distance from it is what dims, shrinks and blurs it, as on the page, eased with the move.
+    double position = state.from + (state.focus - state.from) * state.scroll;
     for (NSInteger i = first; i <= last; i++) {
         SGPassageLayout *layout = _layouts[i];
         CGFloat top = [self topOfLine:i at:t];
         if (top > height || top + layout.height < 0) continue;
         CGFloat fade = fadeAt(top + layout.height / 2, height);
         if (fade <= 0.01) continue;
-        // Placed by its box: the image has _pad around the line's own box.
-        CGRect place = CGRectMake(_left - _pad, height - top - layout.height - _pad, _column + 2 * _pad, layout.height + 2 * _pad);
-        // How bright, and how sharp: the line coming up sharpens as it arrives, the one just sung softens as it goes.
-        CGFloat base = kDim, sharp = 0;
-        if (i == state.focus) {
-            CGFloat own = state.waiting ? kWaiting : kUnsung;
-            base = moving ? kDim + (own - kDim) * (CGFloat)state.scroll : own;
-            sharp = moving ? (CGFloat)state.scroll : 1;
-        } else if (i == state.from && moving) {
-            base = 1 - (1 - kDim) * (CGFloat)state.scroll;
-            sharp = 1 - (CGFloat)state.scroll;
-        }
-        if (sharp < 1) {
-            CGImageRef soft = [self copyBlurredImageOfLine:(NSUInteger)i];
-            drawImage(context, soft, place, base * fade * (1 - sharp));
-            CGImageRelease(soft);
-        }
-        if (sharp <= 0 && i != state.focus) continue;
-        CGImageRef image = [self copyImageOfLine:(NSUInteger)i];
-        if (!image) continue;
-        drawImage(context, image, place, base * fade * sharp);
-        if (i == state.focus && !state.waiting && state.lit) [self fill:layout image:image place:place top:top state:state fade:fade into:context];
-        CGImageRelease(image);
+        CGFloat distance = (CGFloat)fabs(i - position);
+        // The focus keeps its size, so its fill lies on its words.
+        CGFloat scale = i == state.focus ? 1 : 1 - (1 - kDimScale) * MIN(distance, 1);
+        // Placed by its box (the image has _pad around it), smaller toward the text's left edge.
+        CGFloat boxHeight = layout.height + 2 * _pad, middle = height - top - layout.height / 2;
+        CGRect place = CGRectMake(_left - _pad * scale, middle - boxHeight * scale / 2, (_column + 2 * _pad) * scale, boxHeight * scale);
+        // Dim but for what is sung; the line just sung goes from white to dim as the focus leaves it.
+        CGFloat base = kDim;
+        if (i == state.from && moving) base = kDim + (1 - kDim) * (1 - (CGFloat)state.scroll);
+        [self drawLine:(NSUInteger)i blur:MIN(distance * kBlurPerLine, kMaxBlur) * _fontSize place:place alpha:base * fade into:context];
+        if (i != state.focus || state.waiting || !state.lit) continue;
+        CGImageRef lit = [self copyImageOfLine:(NSUInteger)i glowing:YES];
+        if (lit) [self fill:layout image:lit place:place top:top state:state fade:fade into:context];
+        CGImageRelease(lit);
     }
+}
+
+// A line at a blur of `blur` pixels: the two kept blurs either side of it, crossfaded.
+- (void)drawLine:(NSUInteger)index blur:(CGFloat)blur place:(CGRect)place alpha:(CGFloat)alpha into:(CGContextRef)context {
+    NSUInteger lower = 0;
+    while (lower < kBlurLevels && [self blurOfLevel:lower + 1] <= blur) lower++;
+    CGFloat from = lower ? [self blurOfLevel:lower] : 0;
+    CGFloat share = 0;
+    if (lower < kBlurLevels) {
+        CGFloat to = [self blurOfLevel:lower + 1];
+        share = to > from ? MIN(MAX((blur - from) / (to - from), 0), 1) : 0;
+        // Close enough to one blur that the other would not show.
+        if (share < 0.06) share = 0;
+        if (share > 0.94) { lower++; share = 0; }
+    }
+    CGImageRef near = [self copyImageOfLine:index blur:lower];
+    drawImage(context, near, place, alpha * (1 - share));
+    CGImageRelease(near);
+    if (share <= 0) return;
+    CGImageRef far = [self copyImageOfLine:index blur:lower + 1];
+    drawImage(context, far, place, alpha * share);
+    CGImageRelease(far);
 }
 
 // The focus line's sung words white over it: the words before the last one started whole, that one as far as it has
@@ -516,41 +582,94 @@ static void drawImage(CGContextRef context, CGImageRef image, CGRect place, CGFl
 
 #pragma mark - the backdrop
 
+// The page's cover field (Redesigned/Kit/SGRFluid.m at its standard settings), held still: the cover made small,
+// blurred, its colour raised and each pixel held dark enough for white words, then four copies far larger than the
+// screen, turned, the last three at 0.7, and a shade over the bottom. The page turns its copies slowly; a clip that
+// changed every frame would be too big, so these stay at one turn.
+static const struct { CGFloat side, x, y, turn; float opacity; } kCopy[] = {
+    {2.2, 0.25, 0.20, 0.6, 1},
+    {2.0, 0.80, 0.35, -2.1, 0.7},
+    {2.4, 0.30, 0.75, 3.9, 0.7},
+    {1.8, 0.70, 0.85, -5.0, 0.7},
+};
+static const CGFloat kFieldSide = 128, kFieldBlur = 10, kFieldSaturation = 1.5, kFieldBrightness = -0.08, kFieldCeiling = 0.07;
+static const CGFloat kShadeFrom = 0.45, kShadeAlpha = 0.55;
+
+// The cover blurred small, each pixel's light held under the ceiling (linear), as the page's.
+static CGImageRef newField(CGImageRef cover) CF_RETURNS_RETAINED {
+    CIImage *input = [CIImage imageWithCGImage:cover];
+    CGFloat scale = kFieldSide / MAX(input.extent.size.width, input.extent.size.height);
+    input = [input imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+    CGRect extent = input.extent;
+    CIImage *output = [[[input imageByClampingToExtent]
+        imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey: @(kFieldBlur)}]
+        imageByApplyingFilter:@"CIColorControls" withInputParameters:@{kCIInputSaturationKey: @(kFieldSaturation),
+                                                                        kCIInputBrightnessKey: @(kFieldBrightness)}];
+    CGImageRef blurred = [softwareRenderer() createCGImage:[output imageByCroppingToRect:extent] fromRect:extent];
+    if (!blurred) return NULL;
+    size_t width = CGImageGetWidth(blurred), height = CGImageGetHeight(blurred);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, space,
+                                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!bitmap) {
+        CGImageRelease(blurred);
+        return NULL;
+    }
+    CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), blurred);
+    CGImageRelease(blurred);
+    unsigned char *pixels = CGBitmapContextGetData(bitmap);
+    for (size_t i = 0; i < width * height; i++) {
+        unsigned char *p = pixels + i * 4;
+        CGFloat rgb[3];
+        for (int c = 0; c < 3; c++) {
+            CGFloat v = p[c] / 255.0;
+            rgb[c] = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+        }
+        CGFloat light = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        CGFloat cap = light > kFieldCeiling ? kFieldCeiling / light : 1;
+        for (int c = 0; c < 3; c++) {
+            CGFloat v = MIN(1, rgb[c] * cap);
+            p[c] = (unsigned char)floor(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055));
+        }
+        p[3] = 255;
+    }
+    CGImageRef field = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return field;
+}
+
 CGImageRef SGLyricsPassageBackdrop(CGImageRef cover, CGSize size) {
     CGContextRef context = newContext((size_t)size.width, (size_t)size.height);
     if (!context) return NULL;
     CGRect bounds = {CGPointZero, size};
-    CGContextSetRGBFillColor(context, 0.055, 0.065, 0.105, 1);
+    // Black, as the page is under its field; a missing cover leaves it black with the shade.
+    CGContextSetRGBFillColor(context, 0, 0, 0, 1);
     CGContextFillRect(context, bounds);
-    if (cover) {
-        CIContext *renderer = softwareRenderer();
-        // Blurred small and drawn large: the blur is wide enough that it looks the same either way.
-        CGSize small = CGSizeMake(96, round(96 * size.height / size.width));
-        CIImage *image = [CIImage imageWithCGImage:cover];
-        CGFloat scale = MAX(small.width / image.extent.size.width, small.height / image.extent.size.height);
-        image = [image imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
-        image = [image imageByApplyingTransform:CGAffineTransformMakeTranslation((small.width - image.extent.size.width) / 2,
-                                                                                 (small.height - image.extent.size.height) / 2)];
-        image = [image imageByApplyingFilter:@"CIColorControls" withInputParameters:@{kCIInputSaturationKey: @0.85}];
-        image = [[image imageByClampingToExtent] imageByApplyingGaussianBlurWithSigma:small.width * 0.1];
-        CGImageRef blurred = [renderer createCGImage:image fromRect:(CGRect){CGPointZero, small}];
+    CGImageRef field = cover ? newField(cover) : NULL;
+    if (field) {
         CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-        if (blurred) CGContextDrawImage(context, bounds, blurred);
-        CGImageRelease(blurred);
+        CGFloat longer = MAX(size.width, size.height);
+        for (size_t k = 0; k < sizeof(kCopy) / sizeof(kCopy[0]); k++) {
+            CGFloat side = kCopy[k].side * longer;
+            CGContextSaveGState(context);
+            // Core Graphics counts up from the bottom.
+            CGContextTranslateCTM(context, kCopy[k].x * size.width, size.height - kCopy[k].y * size.height);
+            CGContextRotateCTM(context, kCopy[k].turn);
+            CGContextSetAlpha(context, kCopy[k].opacity);
+            CGContextDrawImage(context, CGRectMake(-side / 2, -side / 2, side, side), field);
+            CGContextRestoreGState(context);
+        }
+        CGImageRelease(field);
     }
-    // The veil: dark navy, deepest under the lines and toward the controls, so white words read over any cover.
+    // The shade over the bottom, where the lock screen's controls are.
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGFloat components[] = {
-        0.03, 0.04, 0.08, cover ? 0.50 : 0.0,
-        0.03, 0.04, 0.08, cover ? 0.62 : 0.15,
-        0.02, 0.03, 0.06, cover ? 0.74 : 0.35,
-    };
-    CGFloat locations[] = {0, 0.45, 1};
-    CGGradientRef veil = CGGradientCreateWithColorComponents(space, components, locations, 3);
+    CGFloat components[] = {0, 0, 0, 0, 0, 0, 0, kShadeAlpha};
+    CGFloat locations[] = {0, 1};
+    CGGradientRef shade = CGGradientCreateWithColorComponents(space, components, locations, 2);
     CGColorSpaceRelease(space);
-    // Core Graphics counts up from the bottom: the top of the clip is at its height.
-    CGContextDrawLinearGradient(context, veil, CGPointMake(0, size.height), CGPointZero, 0);
-    CGGradientRelease(veil);
+    CGContextDrawLinearGradient(context, shade, CGPointMake(0, size.height * (1 - kShadeFrom)), CGPointZero, kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(shade);
     CGImageRef backdrop = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     return backdrop;
@@ -567,7 +686,7 @@ static void paint(CGContextRef context, SGLyricsPassage *passage, CGImageRef bac
     if (backdrop) {
         CGContextDrawImage(context, bounds, backdrop);
     } else {
-        CGContextSetRGBFillColor(context, 0.055, 0.065, 0.105, 1);
+        CGContextSetRGBFillColor(context, 0, 0, 0, 1);
         CGContextFillRect(context, bounds);
     }
     [passage drawAt:t into:context];

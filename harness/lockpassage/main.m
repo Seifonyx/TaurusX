@@ -5,7 +5,8 @@
 //   - the stack's place: the line being sung settles at the anchor, the next one coming up from below;
 //   - where a passage ends: at a line's start at least so far on, never past the most;
 //   - the movie written: as long as asked, the frames planned (the fill's and the scroll's) and no more, a few MB;
-//   - the look: the words of a line lit white only once sung, the cover veiled dark navy even when it is white;
+//   - the look, the Lyrics page's: words lit white only once sung, the cover's colours held dark, bold type, blur growing
+//     with the distance from the sung line;
 //   - lyrics saved for offline (Shared/Lyrics/LyricsDownloadCore.m): which contexts, their Web API pages, and the
 //     songs read from each kind of answer.
 // The end photo is a frame on a mock of the lock screen: the clip across the screen, its middle at 0.4 of the height,
@@ -209,8 +210,9 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
         }
     }
     unsigned long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil] fileSize];
-    BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 100 && read < 320
-        && bytes < 14e6;
+    // The fill at 20 frames a second and the moves at 30, as smooth as a clip of a few MB a passage allows.
+    BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 200 && read < 480
+        && bytes < 20e6;
     check(@"the movie written", right,
           [NSString stringWithFormat:@"%.2f s long, %lu frames read (%lu buffers), %lu written, %lu planned, %.0f ms to write, %.1f MB",
            seconds, (unsigned long)read, (unsigned long)buffers, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
@@ -230,15 +232,50 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
           [NSString stringWithFormat:@"near-white pixels in the line: %lu waiting, %lu half sung, %lu sung", (unsigned long)none,
            (unsigned long)some, (unsigned long)all]);
 
+    // The page's field: a white cover held dark under the words (its light capped as the page's is), and a coloured
+    // one keeping its colour, not greyed under a veil.
     CGImageRef white = newCover(YES);
-    CGImageRef veiled = SGLyricsPassageBackdrop(white, _passage.size);
+    CGImageRef held = SGLyricsPassageBackdrop(white, _passage.size);
     CGImageRelease(white);
-    NSData *pixels = pixelsOf(veiled);
-    const uint8_t *middle = (const uint8_t *)pixels.bytes + ((size_t)(_passage.size.height * SGLyricsPassageAnchor) * (size_t)_passage.size.width
-                                                            + (size_t)_passage.size.width / 2) * 4;
-    CGImageRelease(veiled);
-    check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
-          [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+    NSData *pixels = pixelsOf(held);
+    size_t under = ((size_t)(_passage.size.height * SGLyricsPassageAnchor) * (size_t)_passage.size.width + (size_t)_passage.size.width / 2) * 4;
+    const uint8_t *middle = (const uint8_t *)pixels.bytes + under;
+    CGImageRelease(held);
+    NSData *warm = pixelsOf(_backdrop);
+    const uint8_t *tinted = (const uint8_t *)warm.bytes + under;
+    int spread = MAX(MAX(tinted[0], tinted[1]), tinted[2]) - MIN(MIN(tinted[0], tinted[1]), tinted[2]);
+    check(@"the cover's colours held dark, as the Lyrics page's", MAX(MAX(middle[0], middle[1]), middle[2]) < 100 && spread > 12
+          && MAX(MAX(tinted[0], tinted[1]), tinted[2]) < 120,
+          [NSString stringWithFormat:@"white cover under the line: rgb %d %d %d; warm cover: rgb %d %d %d", middle[0], middle[1], middle[2],
+           tinted[0], tinted[1], tinted[2]]);
+
+    // The page's type: bold, not the semibold the lock screen had.
+    CGFloat weight = SGLyricsPassageFontWeight(_passage.fontSize);
+    check(@"bold lines, as the Lyrics page's", weight > 0.35, [NSString stringWithFormat:@"weight %.2f (bold 0.40)", weight]);
+
+    // Blur that grows with the distance from the sung line, as the page's: at 13.75 s line 1 is sung, line 2 is one
+    // away and line 4 three. Sharpness is the change from one pixel to the next over the brightness, on black.
+    double sharpFocus = [self sharpnessOfLine:1 at:13.75], sharpNear = [self sharpnessOfLine:2 at:13.75], sharpFar = [self sharpnessOfLine:4 at:13.75];
+    check(@"lines blur more the further they are from the sung one", sharpFocus > sharpNear * 1.3 && sharpNear > sharpFar * 1.2,
+          [NSString stringWithFormat:@"sharpness: sung %.3f, one away %.3f, three away %.3f", sharpFocus, sharpNear, sharpFar]);
+}
+
+- (double)sharpnessOfLine:(NSInteger)index at:(double)t {
+    CGImageRef frame = SGLyricsPassageFrame(_passage, NULL, t);
+    NSData *data = pixelsOf(frame);
+    size_t width = CGImageGetWidth(frame), height = CGImageGetHeight(frame);
+    CGImageRelease(frame);
+    const uint8_t *bytes = data.bytes;
+    CGFloat top = [_passage topOfLine:index at:t];
+    double change = 0, light = 0;
+    for (size_t y = (size_t)MAX(top, 0); y < (size_t)MIN(top + _passage.fontSize * 1.2, height); y++) {
+        for (size_t x = 0; x + 1 < width; x++) {
+            const uint8_t *p = bytes + (y * width + x) * 4;
+            change += abs((int)p[5] - (int)p[1]);
+            light += p[1];
+        }
+    }
+    return light > 0 ? change / light : 0;
 }
 
 - (void)checkSongNames {
@@ -331,7 +368,7 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     clip.frame = CGRectMake(0, screen.height * 0.4 - height / 2, screen.width, height);
     [page addSubview:clip];
     UIView *below = [[UIView alloc] initWithFrame:CGRectMake(0, CGRectGetMaxY(clip.frame), screen.width, screen.height - CGRectGetMaxY(clip.frame))];
-    below.backgroundColor = [UIColor colorWithRed:0.02 green:0.03 blue:0.06 alpha:1];
+    below.backgroundColor = UIColor.blackColor;
     [page addSubview:below];
 
     UILabel *date = [UILabel new];
