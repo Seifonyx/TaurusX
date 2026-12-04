@@ -7,6 +7,7 @@
 #import "Core/SGCore.h"
 #import "LockScreenLyrics.h"
 #import "SGLyricsClip.h"
+#import "SGLyricsPassage.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -345,7 +346,9 @@ static void clipHandedOver(NSString *artworkID) {
     SPTPlayerState *state = SGPlayerState();
     NSInteger position = SGKaraokePositionMs();
     if (!start || !state || state.isPaused || position < 0 || !stillShown(artworkID)) return;
-    NSInteger drift = position - SGKaraokeDelayMs() + kShowMs - start.integerValue;
+    // In the lines' own time: a song's own timing (LyricsShift.h) moves them as it moves the clips.
+    position = SGLyricsShiftedPositionMs(position - SGKaraokeDelayMs(), SGKaraokePlayingTrack());
+    NSInteger drift = position + kShowMs - start.integerValue;
     static NSUInteger told;
     if (labs(drift) > kDriftMs || told < 6) {
         told++;
@@ -399,7 +402,10 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
         }];
 }
 
+static void forgetPassages(void);
+
 static void clear(void) {
+    forgetPassages();
     if (!sg_shownID) return;
     setShown(nil);
     @synchronized (sg_lock) { sg_wanted = nil; }
@@ -609,6 +615,291 @@ static void wakeAt(NSInteger inMs) {
     });
 }
 
+#pragma mark - passages: the words look, a clip for a stretch of the song
+
+// The full-screen words look runs on passages (SGLyricsPassage.h): one clip for some 20 s of the song, its lines
+// scrolling up inside it, handed over at a line's start. Lines handed over one by one, every 2 to 5 s, each one a
+// chance for the lock screen to come late, flash the plain cover or not take it, made the lyrics run behind, blink
+// and stall. A passage is drawn from where the song will be when it starts showing, so after a launch, a skip, a seek
+// or a resume the first one is short (quick to draw) and the ones after it longer.
+static const double kPassageFirst = 6, kPassageLeast = 16, kPassageMost = 26;
+// Drawn on past its end, shown should the next passage come late, rather than the clip looping to its start.
+static const double kPassageTail = 4;
+// The song further than this from where the passage up is showing (a seek, a stall) has a passage drawn from there.
+static const double kPassageOff = 0.6;
+
+@interface SGLockPassage : NSObject
+@property (nonatomic) SGLyricsPassage *model;
+@property (nonatomic) UIImage *cover;
+@property (nonatomic) double from, to;
+@property (nonatomic) BOOL still;   // the paused song: one frame, held
+@end
+
+@implementation SGLockPassage
+@end
+
+static SGLyricsPassage *sg_passageModel;
+static NSArray<SGKaraokeLine *> *sg_passageLines;   // the lines the model was made from
+static double sg_shownFrom = -1, sg_shownTo = -1;    // the passage up, in song seconds; -1 for none
+static double sg_offeredSong;                        // where the song was (with the lead) when it went up
+static double sg_joinFrom = -1;                      // a passage being drawn to start at this song time
+static NSString *sg_resyncedPassage;                 // the passage last found running off, put right once
+static double sg_passageCost = 0.12;                 // seconds of drawing per second of clip, on average
+
+static void forgetPassages(void) {
+    sg_shownFrom = sg_shownTo = -1;
+    sg_joinFrom = -1;
+}
+
+static SGLyricsPassage *passageModelFor(NSArray<SGKaraokeLine *> *lines) {
+    if (sg_passageModel && sg_passageLines == lines) return sg_passageModel;
+    NSMutableArray<SGLyricsPassageLine *> *made = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) {
+        SGLyricsPassageLine *one = [SGLyricsPassageLine new];
+        one.text = SGKaraokeLineText(line);
+        one.start = line.start / 1000.0;
+        one.end = SGKaraokeSungEnd(line) / 1000.0;
+        if (line.words.count) {
+            NSMutableData *data = [NSMutableData dataWithCapacity:line.words.count * sizeof(SGLyricsClipWord)];
+            NSUInteger cursor = 0;
+            for (SGKaraokeWord *word in line.words) {
+                NSString *piece = word.text ?: @"";
+                if (cursor > 0 && !word.joined) cursor += 1;
+                if (piece.length) {
+                    SGLyricsClipWord spot = {
+                        .location = cursor, .length = piece.length,
+                        .start = MAX(0.0, (word.start - line.start) / 1000.0),
+                        .end = MAX(0.06, (MAX(word.end, word.start + 60) - line.start) / 1000.0),
+                    };
+                    [data appendBytes:&spot length:sizeof(spot)];
+                }
+                cursor += piece.length;
+            }
+            one.words = data;
+        }
+        [made addObject:one];
+    }
+    sg_passageModel = [[SGLyricsPassage alloc] initWithLines:made size:lyricsClipSize()];
+    sg_passageLines = lines;
+    return sg_passageModel;
+}
+
+// The passages' blurred and veiled cover, made once per cover and shared by both queues; the caller releases it.
+static CGImageRef copyPassageBackdropFor(UIImage *cover, CGSize size) {
+    static id made;
+    static CGImageRef backdrop;
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    @synchronized (lock) {
+        id key = cover ?: NSNull.null;
+        if (!backdrop || made != key) {
+            CGImageRelease(backdrop);
+            backdrop = SGLyricsPassageBackdrop(cover.CGImage, size);
+            made = key;
+        }
+        return CGImageRetain(backdrop);
+    }
+}
+
+// On sg_previewQueue: the passage's first frame.
+static UIImage *passagePreviewFor(NSString *artworkID, SGLockPassage *passage) {
+    UIImage *preview = [sg_previews objectForKey:artworkID];
+    if (preview) return preview;
+    CGImageRef backdrop = copyPassageBackdropFor(passage.cover, passage.model.size);
+    CGImageRef frame = SGLyricsPassageFrame(passage.model, backdrop, passage.from);
+    CGImageRelease(backdrop);
+    if (frame) [sg_previews setObject:(preview = [UIImage imageWithCGImage:frame]) forKey:artworkID];
+    CGImageRelease(frame);
+    return preview;
+}
+
+// On sg_queue: the passage's clip, nil when it could not be written. No encoder: it is written the same way in the
+// background as in front.
+static NSURL *writePassage(NSString *artworkID, SGLockPassage *passage) {
+    NSURL *file = stillFile(artworkID);
+    if ([NSFileManager.defaultManager fileExistsAtPath:file.path]) {
+        [sg_clips setObject:file forKey:artworkID];
+        return file;
+    }
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    BOOL ok;
+    if (passage.still) {
+        UIImage *picture = passagePreviewFor(artworkID, passage);
+        ok = picture && SGLyricsClipWriteStill(file, picture.CGImage, 4);
+    } else {
+        CGImageRef backdrop = copyPassageBackdropFor(passage.cover, passage.model.size);
+        ok = SGLyricsPassageWrite(file, passage.model, backdrop, passage.from, passage.to, kPassageTail);
+        CGImageRelease(backdrop);
+    }
+    double took = CFAbsoluteTimeGetCurrent() - start;
+    static NSUInteger told;
+    if (!ok || told++ < 8)
+        SGLog(@"lock lyrics: passage %@ (%.1f to %.1f s) %@ in %.0f ms, %lu frames", artworkID, passage.from, passage.to,
+              ok ? @"written" : @"not written", took * 1000, (unsigned long)(passage.still ? 1 : SGLyricsPassageLastWrite.frames));
+    if (!ok) return nil;
+    if (!passage.still && SGLyricsPassageLastWrite.clipSeconds > 0)
+        sg_passageCost = sg_passageCost * 0.6 + took / SGLyricsPassageLastWrite.clipSeconds * 0.4;
+    [sg_clips setObject:file forKey:artworkID];
+    return file;
+}
+
+// The preview and the clip drawn ahead of the offer, the clip on sg_queue (the one the lock screen waits on first).
+static void preparePassage(NSString *artworkID, SGLockPassage *passage, BOOL urgent) {
+    for (NSUInteger kind = 0; kind < 2; kind++) {
+        BOOL video = kind == 1;
+        if (video ? [sg_clips objectForKey:artworkID] != nil : [sg_previews objectForKey:artworkID] != nil) continue;
+        NSString *key = [artworkID stringByAppendingString:video ? @"-video" : @"-preview"];
+        @synchronized (sg_lock) {
+            if ([sg_preparing containsObject:key]) continue;
+            [sg_preparing addObject:key];
+            if (video && urgent) sg_urgentWaiting++;
+        }
+        dispatch_queue_t queue = video ? sg_queue : sg_previewQueue;
+        dispatch_async(queue, ^{
+            BOOL wanted;
+            @synchronized (sg_lock) {
+                if (video && urgent) sg_urgentWaiting--;
+                wanted = [sg_wanted containsObject:artworkID];
+            }
+            BOOL ready = wanted && (video ? writePassage(artworkID, passage) != nil : passagePreviewFor(artworkID, passage) != nil);
+            @synchronized (sg_lock) { [sg_preparing removeObject:key]; }
+            if (ready) dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
+        });
+    }
+}
+
+API_AVAILABLE(ios(26.0))
+static MPMediaItemAnimatedArtwork *passageArtworkFor(NSString *artworkID, SGLockPassage *passage) {
+    sg_clipStarts[artworkID] = @((NSInteger)llround(passage.from * 1000));
+    return [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:artworkID
+        previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
+            requestedAsset(NO);
+            UIImage *ready = [sg_previews objectForKey:artworkID];
+            if (ready) {
+                completion(ready);
+                return;
+            }
+            dispatch_async(sg_previewQueue, ^{ completion(passagePreviewFor(artworkID, passage)); });
+        }
+        videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
+            requestedAsset(YES);
+            // Every ask is answered with a clip: one answered with nothing and the lock screen gave the lyrics up.
+            NSURL *ready = [sg_clips objectForKey:artworkID];
+            if (ready && [NSFileManager.defaultManager fileExistsAtPath:ready.path]) {
+                completion(ready);
+                dispatch_async(dispatch_get_main_queue(), ^{ clipHandedOver(artworkID); });
+                return;
+            }
+            dispatch_async(sg_queue, ^{
+                completion(writePassage(artworkID, passage));
+                dispatch_async(dispatch_get_main_queue(), ^{ clipHandedOver(artworkID); });
+            });
+        }];
+}
+
+static SGLockPassage *passageFrom(double from, double to, BOOL still) {
+    SGLockPassage *passage = [SGLockPassage new];
+    passage.model = sg_passageModel;
+    passage.cover = sg_cover;
+    passage.from = from;
+    passage.to = to;
+    passage.still = still;
+    return passage;
+}
+
+// Main thread, from tick: the words look's passages. `position` is in ms, where the song will be once an artwork
+// offered now shows (the lead taken in while playing).
+API_AVAILABLE(ios(26.0))
+static void tickPassages(SPTPlayerState *state, NSString *trackID, NSArray<SGKaraokeLine *> *lines, NSInteger position, NSString *look) {
+    SGLyricsPassage *model = passageModelFor(lines);
+    double song = position / 1000.0;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    SGLockPassage *offer = nil;
+    BOOL urgent = YES;
+    if (state.isPaused) {
+        // Held where the song stopped; playing again draws a passage from there.
+        forgetPassages();
+        offer = passageFrom(song, song, YES);
+    } else {
+        BOOL up = sg_shownFrom >= 0 && [sg_shownID hasPrefix:trackID];
+        // Where the passage up shows the song now, from where it was when it went up.
+        double showing = sg_offeredSong + (now - sg_offeredAt);
+        BOOL off = up && fabs(song - showing) > kPassageOff;
+        BOOL stale = up && ![sg_shownID hasSuffix:[@"-" stringByAppendingString:look]];
+        BOOL resync = up && [sg_resyncID isEqualToString:sg_shownID] && ![sg_resyncedPassage isEqualToString:sg_shownID];
+        sg_resyncID = nil;
+        if (resync) {
+            sg_resyncedPassage = sg_shownID;
+            SGLog(@"lock lyrics: %@ ran off the song, drawn again from %.1f s", sg_shownID, song);
+        } else if (off) {
+            SGLog(@"lock lyrics: the song is at %.1f s, %.1f s from where %@ shows it; drawn again from there", song,
+                  song - showing, sg_shownID);
+        }
+        if (up && !off && !stale && !resync && song < sg_shownTo + kPassageTail - 0.3) {
+            // The next passage, drawn ahead and offered as the song reaches its start.
+            double from = sg_shownTo;
+            offer = passageFrom(from, [model endFrom:from least:kPassageLeast most:kPassageMost], NO);
+            urgent = song > from - 3;
+        } else {
+            // A passage from where the song will be once it is drawn.
+            if (sg_joinFrom < 0 || song > sg_joinFrom + 0.3) {
+                double drawing = sg_passageCost * (kPassageFirst + kPassageTail) + 0.3;
+                sg_joinFrom = ceil((song + drawing) * 10) / 10;
+            }
+            offer = passageFrom(sg_joinFrom, [model endFrom:sg_joinFrom least:kPassageFirst most:kPassageMost], NO);
+        }
+    }
+    NSString *offerID = offer.still ? [NSString stringWithFormat:@"%@-ps%ld-%@", trackID, (long)llround(song * 10), look]
+                                    : [NSString stringWithFormat:@"%@-p%ld-%@", trackID, (long)llround(offer.from * 10), look];
+    // Listed before anything is drawn: a queue finding it unlisted skips it.
+    @synchronized (sg_lock) {
+        NSMutableSet<NSString *> *wanted = [NSMutableSet setWithObject:offerID];
+        if (sg_shownID) [wanted addObject:sg_shownID];
+        sg_wanted = wanted;
+    }
+    // Checked on every tick: a passage up for 20 s is a long time for the lock screen to ignore it.
+    if (lockScreenMissedOffer(now)) {
+        SGLog(@"lock lyrics: the lock screen did not ask for %@ in %.0f s, offered again", sg_shownID,
+              now - MAX(sg_offeredAt, sg_awayAt));
+        sg_reoffers++;
+        sg_generation++;
+        clear();
+        dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
+        return;
+    }
+    preparePassage(offerID, offer, urgent);
+    if ([offerID isEqualToString:sg_shownID]) return;
+    if (!offer.still) {
+        wakeAt((NSInteger)((offer.from - song) * 1000));
+        if (song < offer.from) return;
+    }
+    // Both ready first, so the lock screen switches in one go without the plain cover between.
+    if (![sg_previews objectForKey:offerID] || ![sg_clips objectForKey:offerID]) return;
+    if (!offer.still && song - offer.from > 0.4) {
+        // Drawn too late to start where the song is: one is drawn from where it will be instead.
+        SGLog(@"lock lyrics: %@ was ready %.1f s after its start, drawn again", offerID, song - offer.from);
+        sg_shownFrom = -1;
+        sg_joinFrom = -1;
+        return;
+    }
+    if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: passages offered for %@", trackID);
+    setShown(offerID);
+    sg_offeredAt = now;
+    sg_offeredSong = offer.still ? song : offer.from;
+    sg_leadMeasured = NO;
+    if (offer.still) {
+        forgetPassages();
+    } else {
+        sg_shownFrom = offer.from;
+        sg_shownTo = offer.to;
+        sg_joinFrom = -1;
+    }
+    SGLockMotionShowPlain(NO);
+    SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: passageArtworkFor(offerID, offer)},
+                          state.track.trackTitle);
+}
+
 static void tick(void) {
     if (@available(iOS 26.0, *)) {
         SPTPlayerState *state = SGPlayerState();
@@ -633,6 +924,9 @@ static void tick(void) {
             [sg_previews removeAllObjects];
             [sg_clipStarts removeAllObjects];
             sg_resyncID = nil;
+            forgetPassages();
+            sg_passageModel = nil;
+            sg_passageLines = nil;
             // The IDs name the track, so the last track's clips are never asked for again.
             dispatch_async(sg_queue, ^{
                 [NSFileManager.defaultManager removeItemAtURL:folder() error:nil];
@@ -683,6 +977,10 @@ static void tick(void) {
         if (!sg_cover) considerNowPlayingCover(state, trackID);
         if (!sg_cover) sg_drawnBare = YES;
 
+        if (composition == SGLyricsClipWords && !motion) {
+            tickPassages(state, trackID, lines, position, look);
+            return;
+        }
         double elapsedInLine = (!resting && index >= 0) ? MAX(0.0, (double)(position - lines[index].start) / 1000.0) : 0.0;
         NSString *artworkID = nil;
         SGLockLine *currentLine = nil;

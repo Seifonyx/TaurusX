@@ -1,0 +1,299 @@
+// The lock screen's lyrics as passages (Shared/LockScreenLyrics/SGLyricsPassage.m), checked for what the lock screen
+// shows:
+//   - where the song is: the line at the anchor, the scroll to the next one, a long break moving on to the next line
+//     unlit, and the words lit as they start;
+//   - the stack's place: the line being sung settles at the anchor, the next one coming up from below;
+//   - where a passage ends: at a line's start at least so far on, never past the most;
+//   - the movie written: as long as asked, one frame per change and no more;
+//   - the look: the words of a line lit white only once sung, the cover veiled dark navy even when it is white.
+// The end photo is a frame on a mock of the lock screen: the clip across the screen, its middle at 0.4 of the height,
+// under the clock and over the player's controls, as iOS 26 shows it.
+// The log ends with "lockpassage checks: n of n right -- PASS".
+#import <AVFoundation/AVFoundation.h>
+#import <UIKit/UIKit.h>
+#import "SGLyricsPassage.h"
+
+static NSUInteger sg_checks, sg_failures;
+
+static void check(NSString *name, BOOL right, NSString *detail) {
+    sg_checks++;
+    if (!right) sg_failures++;
+    NSLog(@"[harness] check %lu %@: %@ -- %@", (unsigned long)sg_checks, name, detail, right ? @"ok" : @"WRONG");
+    if (!right) NSLog(@"[harness] error: check %lu %@: %@", (unsigned long)sg_checks, name, detail);
+}
+
+static SGLyricsPassageLine *line(NSString *text, double start, double end) {
+    SGLyricsPassageLine *made = [SGLyricsPassageLine new];
+    made.text = text;
+    made.start = start;
+    made.end = end;
+    return made;
+}
+
+static NSArray<SGLyricsPassageLine *> *song(void) {
+    SGLyricsPassageLine *first = line(@"We drove out past the city lights", 10.0, 12.6);
+    // Timed words, as Spotify's syllable-synced lyrics give them.
+    NSArray *spans = @[@[@0, @2, @0.0, @0.3], @[@3, @5, @0.3, @0.7], @[@9, @3, @0.7, @1.0], @[@13, @4, @1.0, @1.4],
+                       @[@18, @3, @1.4, @1.7], @[@22, @4, @1.7, @2.1], @[@27, @6, @2.1, @2.6]];
+    NSMutableData *words = [NSMutableData data];
+    for (NSArray *span in spans) {
+        SGLyricsClipWord word = {[span[0] unsignedIntegerValue], [span[1] unsignedIntegerValue], [span[2] doubleValue], [span[3] doubleValue]};
+        [words appendBytes:&word length:sizeof(word)];
+    }
+    first.words = words;
+    return @[first,
+             line(@"Hold the light", 13.0, 14.6),
+             line(@"Every window turning gold", 15.0, 17.4),
+             line(@"Till the morning finds us here", 17.8, 20.4),
+             line(@"Say it slow", 21.0, 22.2),
+             line(@"Say it like you mean it", 22.6, 24.8),
+             // After a break of 15 s: the focus moves on 3 s after the last line ends.
+             line(@"One more time", 40.0, 41.5)];
+}
+
+// A cover: warm and busy, with a light patch, to show the veil keeps the words readable.
+static CGImageRef newCover(BOOL white) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(NULL, 600, 600, 8, 0, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (white) {
+        CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+        CGContextFillRect(context, CGRectMake(0, 0, 600, 600));
+    } else {
+        CGFloat colors[] = {0.95, 0.55, 0.25, 1, 0.55, 0.12, 0.30, 1, 0.12, 0.18, 0.45, 1};
+        CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 3);
+        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 600), CGPointMake(600, 0), 0);
+        CGGradientRelease(gradient);
+        CGContextSetRGBFillColor(context, 1, 0.92, 0.75, 1);
+        CGContextFillEllipseInRect(context, CGRectMake(330, 340, 190, 190));
+    }
+    CGImageRef cover = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    return cover;
+}
+
+// RGBA bytes of an image, top row first.
+static NSData *pixelsOf(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    NSMutableData *bytes = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(bytes.mutableBytes, width, height, 8, width * 4, space,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    return bytes;
+}
+
+// Pixels near white in the rows from `top` to `bottom` (top-down).
+static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
+    NSData *data = pixelsOf(image);
+    const uint8_t *bytes = data.bytes;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    NSUInteger count = 0;
+    for (size_t y = (size_t)MAX(top, 0); y < (size_t)MIN(bottom, height); y++) {
+        for (size_t x = 0; x < width; x++) {
+            const uint8_t *p = bytes + (y * width + x) * 4;
+            if (p[0] > 232 && p[1] > 232 && p[2] > 232) count++;
+        }
+    }
+    return count;
+}
+
+@interface HarnessDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@implementation HarnessDelegate {
+    SGLyricsPassage *_passage;
+    CGImageRef _backdrop;
+}
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UIViewController *root = [UIViewController new];
+    root.view.backgroundColor = UIColor.blackColor;
+    self.window.rootViewController = root;
+    [self.window makeKeyAndVisible];
+
+    // The lock screen's clip size on an iPhone 15 Pro: its screen's width in pixels and a little more, 3:4.
+    _passage = [[SGLyricsPassage alloc] initWithLines:song() size:CGSizeMake(1232, 1648)];
+    CGImageRef cover = newCover(NO);
+    _backdrop = SGLyricsPassageBackdrop(cover, _passage.size);
+    CGImageRelease(cover);
+
+    [self checkTimeline];
+    [self checkStack];
+    [self checkEnds];
+    [self checkMovie];
+    [self checkLook];
+    [self showLockScreenIn:root.view];
+    NSLog(@"[harness] keep the screenshot");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSLog(@"[harness] lockpassage checks: %lu of %lu right -- %@", (unsigned long)(sg_checks - sg_failures),
+              (unsigned long)sg_checks, sg_failures ? @"FAIL" : @"PASS");
+    });
+    return YES;
+}
+
+- (void)checkTimeline {
+    SGLyricsPassageState before = [_passage stateAt:5], sung = [_passage stateAt:10.75], moving = [_passage stateAt:13.1],
+                         still = [_passage stateAt:13.5], resting = [_passage stateAt:30], last = [_passage stateAt:40.2];
+    BOOL right = before.focus == 0 && before.waiting && before.lit == 0
+        && sung.focus == 0 && !sung.waiting && sung.lit == 3
+        && moving.focus == 1 && moving.from == 0 && moving.scroll > 0 && moving.scroll < 1
+        && still.focus == 1 && still.scroll == 1
+        && resting.focus == 6 && resting.waiting && resting.lit == 0
+        && last.focus == 6 && !last.waiting && last.lit == 1;
+    check(@"where the song is", right,
+          [NSString stringWithFormat:@"5 s: line %ld waiting %d; 10.75 s: line %ld, %lu words lit; 13.1 s: %ld to %ld, %.2f through; "
+                                     @"13.5 s: %.2f; 30 s: line %ld waiting %d; 40.2 s: line %ld, %lu lit",
+           (long)before.focus, before.waiting, (long)sung.focus, (unsigned long)sung.lit, (long)moving.from, (long)moving.focus,
+           moving.scroll, still.scroll, (long)resting.focus, resting.waiting, (long)last.focus, (unsigned long)last.lit]);
+}
+
+- (void)checkStack {
+    CGFloat anchor = round(_passage.size.height * SGLyricsPassageAnchor);
+    CGFloat atStart = [_passage topOfLine:1 at:13.0], during = [_passage topOfLine:1 at:13.12], settled = [_passage topOfLine:1 at:13.6];
+    CGFloat sungAbove = [_passage topOfLine:0 at:13.6], nextBelow = [_passage topOfLine:2 at:13.6];
+    BOOL right = atStart > during && during > settled && settled == anchor && sungAbove < anchor && nextBelow > anchor
+        && [_passage topOfLine:0 at:11] == anchor;
+    check(@"the stack's place", right,
+          [NSString stringWithFormat:@"line 1 at %.0f, %.0f, %.0f px (anchor %.0f); line 0 above at %.0f, line 2 below at %.0f",
+           atStart, during, settled, anchor, sungAbove, nextBelow]);
+}
+
+- (void)checkEnds {
+    double a = [_passage endFrom:10 least:6 most:26], b = [_passage endFrom:22 least:6 most:26], c = [_passage endFrom:41 least:6 most:26],
+           d = [_passage endFrom:0 least:6 most:8];
+    // From 22 the first move 6 s on is the break's (27.8 s is 5.8 s on, too soon), so the next line's, at 40.
+    BOOL right = a == 17.8 && b == 40 && c == 47 && d == 8;
+    check(@"where a passage ends", right, [NSString stringWithFormat:@"from 10: %.1f, from 22: %.1f, from 41: %.1f, from 0 at most 8: %.1f", a, b, c, d]);
+}
+
+- (void)checkMovie {
+    NSURL *file = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"passage.mov"]];
+    NSArray<NSNumber *> *times = [_passage frameTimesFrom:10 to:21.8];
+    BOOL written = SGLyricsPassageWrite(file, _passage, _backdrop, 10, 17.8, 4);
+    SGLyricsPassageWriteStats stats = SGLyricsPassageLastWrite;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
+    double seconds = CMTimeGetSeconds(asset.duration);
+    NSUInteger read = 0;
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (track) {
+        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+        AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+        if ([reader canAddOutput:output]) {
+            [reader addOutput:output];
+            [reader startReading];
+            CMSampleBufferRef sample;
+            while ((sample = [output copyNextSampleBuffer])) {
+                read++;
+                CFRelease(sample);
+            }
+        }
+    }
+    unsigned long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil] fileSize];
+    BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 20 && read < 90;
+    check(@"the movie written", right,
+          [NSString stringWithFormat:@"%.2f s long, %lu frames read, %lu written, %lu planned, %.0f ms to write, %.1f MB",
+           seconds, (unsigned long)read, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
+}
+
+- (void)checkLook {
+    // "One more time": waiting through the break, half sung, then all sung.
+    CGFloat top = [_passage topOfLine:6 at:30], bottom = top + _passage.fontSize * 1.3;
+    CGImageRef waiting = SGLyricsPassageFrame(_passage, _backdrop, 30);
+    CGImageRef half = SGLyricsPassageFrame(_passage, _backdrop, 40.6);
+    CGImageRef sung = SGLyricsPassageFrame(_passage, _backdrop, 41.45);
+    NSUInteger none = brightIn(waiting, top, bottom), some = brightIn(half, top, bottom), all = brightIn(sung, top, bottom);
+    CGImageRelease(waiting);
+    CGImageRelease(half);
+    CGImageRelease(sung);
+    check(@"words lit only once sung", none < 20 && some > 200 && all > some * 1.2,
+          [NSString stringWithFormat:@"near-white pixels in the line: %lu waiting, %lu half sung, %lu sung", (unsigned long)none,
+           (unsigned long)some, (unsigned long)all]);
+
+    CGImageRef white = newCover(YES);
+    CGImageRef veiled = SGLyricsPassageBackdrop(white, _passage.size);
+    CGImageRelease(white);
+    NSData *pixels = pixelsOf(veiled);
+    const uint8_t *middle = (const uint8_t *)pixels.bytes + ((size_t)(_passage.size.height * SGLyricsPassageAnchor) * (size_t)_passage.size.width
+                                                            + (size_t)_passage.size.width / 2) * 4;
+    CGImageRelease(veiled);
+    check(@"a white cover veiled dark navy", middle[0] < 125 && middle[2] > middle[0],
+          [NSString stringWithFormat:@"under the line: rgb %d %d %d", middle[0], middle[1], middle[2]]);
+}
+
+// The lock screen as iOS 26 lays it out: the clip at the screen's width, its middle at 0.4 of the height, the clock
+// above and the player's controls from 0.63 down.
+- (void)showLockScreenIn:(UIView *)page {
+    CGSize screen = page.bounds.size;
+    CGImageRef frame = SGLyricsPassageFrame(_passage, _backdrop, 13.75);
+    UIImageView *clip = [[UIImageView alloc] initWithImage:[UIImage imageWithCGImage:frame]];
+    CGImageRelease(frame);
+    CGFloat height = screen.width * 4 / 3;
+    clip.frame = CGRectMake(0, screen.height * 0.4 - height / 2, screen.width, height);
+    [page addSubview:clip];
+    UIView *below = [[UIView alloc] initWithFrame:CGRectMake(0, CGRectGetMaxY(clip.frame), screen.width, screen.height - CGRectGetMaxY(clip.frame))];
+    below.backgroundColor = [UIColor colorWithRed:0.02 green:0.03 blue:0.06 alpha:1];
+    [page addSubview:below];
+
+    UILabel *date = [UILabel new];
+    date.text = @"Friday 4 December";
+    date.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    date.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    date.textAlignment = NSTextAlignmentCenter;
+    date.frame = CGRectMake(0, screen.height * 0.07, screen.width, 24);
+    [page addSubview:date];
+    UILabel *clock = [UILabel new];
+    clock.text = @"9:41";
+    clock.font = [UIFont systemFontOfSize:86 weight:UIFontWeightBold];
+    clock.textColor = [UIColor colorWithWhite:1 alpha:0.92];
+    clock.textAlignment = NSTextAlignmentCenter;
+    clock.frame = CGRectMake(0, screen.height * 0.07 + 22, screen.width, 96);
+    [page addSubview:clock];
+
+    UIView *controls = [[UIView alloc] initWithFrame:CGRectMake(14, screen.height * 0.63, screen.width - 28, screen.height * 0.25)];
+    controls.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.55];
+    controls.layer.cornerRadius = 30;
+    controls.layer.cornerCurve = kCACornerCurveContinuous;
+    [page addSubview:controls];
+    UILabel *title = [UILabel new];
+    title.text = @"Hold the Light";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    title.textColor = UIColor.whiteColor;
+    title.frame = CGRectMake(20, 18, controls.bounds.size.width - 40, 22);
+    [controls addSubview:title];
+    UILabel *artist = [UILabel new];
+    artist.text = @"Night Drive";
+    artist.font = [UIFont systemFontOfSize:15];
+    artist.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    artist.frame = CGRectMake(20, 40, controls.bounds.size.width - 40, 20);
+    [controls addSubview:artist];
+    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(20, 76, controls.bounds.size.width - 40, 5)];
+    track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    track.layer.cornerRadius = 2.5;
+    [controls addSubview:track];
+    UIView *played = [[UIView alloc] initWithFrame:CGRectMake(0, 0, track.bounds.size.width * 0.32, 5)];
+    played.backgroundColor = [UIColor colorWithWhite:1 alpha:0.8];
+    played.layer.cornerRadius = 2.5;
+    [track addSubview:played];
+    NSArray *symbols = @[@"backward.fill", @"pause.fill", @"forward.fill"];
+    for (NSUInteger i = 0; i < symbols.count; i++) {
+        UIImageView *button = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbols[i]
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:i == 1 ? 34 : 26]]];
+        button.tintColor = UIColor.whiteColor;
+        button.center = CGPointMake(controls.bounds.size.width * (0.27 + 0.23 * i), 128);
+        [controls addSubview:button];
+    }
+}
+
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(HarnessDelegate.class));
+    }
+}
