@@ -9,7 +9,9 @@
 //     never done, the run stops saying so
 //   7 on video (allowed here; refused, as when the owner says no, for 1-6): each step says where in the video it began,
 //     a shot is the moment in it and no picture, and the results end naming the video
-// The log ends with "testrunner checks: n of 7 right -- PASS".
+//   8 a lockclips step sends the lock screen's newest clips (Caches/spoti.pw/Lyrics/*.mov), oldest first, as
+//     <id>-lock-<k>.mp4, and nothing else from that folder
+// The log ends with "testrunner checks: n of 8 right -- PASS".
 #import <UIKit/UIKit.h>
 #import "TestRunner.h"
 
@@ -185,6 +187,33 @@ static void check(BOOL right, NSString *what) {
         && moment >= 0.25 && moment < 2 && ![NSFileManager.defaultManager fileExistsAtPath:picture]
         && [out containsString:@"== done"] && [out containsString:@"== video: video-1-video.mp4, "];
     check(right, [NSString stringWithFormat:@"on video, a shot is the moment in it (%.2f s), no picture, the video named at the end", moment]);
+    // The lock screen's clips: three passages made 30, 20 and 10 s ago and a line clip (.mp4, not one of them).
+    NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *lyrics = [caches URLByAppendingPathComponent:@"spoti.pw/Lyrics" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:lyrics withIntermediateDirectories:YES attributes:nil error:nil];
+    NSArray<NSString *> *names = @[@"t-p100-w.mov", @"t-p200-w.mov", @"t-pb300-w.mov", @"t-line.mp4"];
+    NSArray<NSNumber *> *ages = @[@30, @20, @10, @5];
+    for (NSUInteger i = 0; i < names.count; i++) {
+        NSString *file = [lyrics URLByAppendingPathComponent:names[i]].path;
+        [[names[i] dataUsingEncoding:NSUTF8StringEncoding] writeToFile:file atomically:YES];
+        [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: [NSDate dateWithTimeIntervalSinceNow:-ages[i].doubleValue]}
+                                       ofItemAtPath:file error:nil];
+    }
+    [self put:@{@"id": @"lock-1", @"video": @NO, @"steps": @[@{@"do": @"lockclips", @"n": @2}]}];
+    [self performSelector:@selector(eighth) withObject:nil afterDelay:3];
+}
+
+- (void)eighth {
+    NSString *out = [self results:@"lock-1.txt"] ?: @"";
+    NSLog(@"[harness] lock-1 results:\n%@", out);
+    NSString *folder = [SGTestRunFolder() stringByAppendingPathComponent:@"test-results"];
+    NSString *first = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"lock-1-lock-1.mp4"] encoding:NSUTF8StringEncoding error:nil];
+    NSString *second = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"lock-1-lock-2.mp4"] encoding:NSUTF8StringEncoding error:nil];
+    BOOL third = [NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"lock-1-lock-3.mp4"]];
+    BOOL right = [out containsString:@"3 lock-screen clip(s) kept, the newest 2 sent"]
+        && [out containsString:@"lock 1: lock-1-lock-1.mp4 from t-p200-w.mov"] && [out containsString:@"lock 2: lock-1-lock-2.mp4 from t-pb300-w.mov"]
+        && [first isEqualToString:@"t-p200-w.mov"] && [second isEqualToString:@"t-pb300-w.mov"] && !third && [out containsString:@"== done"];
+    check(right, [NSString stringWithFormat:@"lockclips sends the newest clips, oldest first: %@, %@, a third %d", first ?: @"none", second ?: @"none", third]);
     NSLog(@"[harness] testrunner checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks,
           failures ? @"FAIL" : @"PASS");
 }

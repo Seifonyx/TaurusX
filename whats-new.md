@@ -6,6 +6,10 @@ Written for the people who use Vesper: what they will see or can now do, in a li
 A release (0.61, 0.62, ...) is the one everyone gets, so its section covers everything since the previous release;
 the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 
+## 0.61.0.6
+### New
+- Tests can send the lock screen's lyrics exactly as the lock screen plays them, so checking the lock screen needs no screen recording.
+
 ## 0.61.0.5
 ### New
 - Test runs (with Test builds on) are recorded as video instead of pictures, and a test can ask you for your own screen recording, lock screen included, which is sent with its results. iOS asks once to allow the recording.

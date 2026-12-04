@@ -17,7 +17,9 @@
 // open (the player, as the pill's tap opens it); next; previous; pause; resume; record {s [label]}; dump {label}; state; log {filter, n}: the app's log lines since the
 // run began that hold filter, the last n; shot {label}: a picture of the screen, saved beside the results as
 // <id>-shot-<n>.jpg and sent with them (3 December: to see Vesper's own screens, and as proof of a fix); recording
-// {text, then, s}: the owner's own screen recording, picked once made and sent as <id>-recording-<n>.mp4.
+// {text, then, s}: the owner's own screen recording, picked once made and sent as <id>-recording-<n>.mp4; lockclips {n}:
+// the lock screen's lyric clips for the song playing, the newest n, sent as <id>-lock-<k>.mp4 (what the lock screen
+// played, with no recording).
 //
 // A run is on video unless it says "video": false (4 December: videos instead of pictures): the app's screen from the
 // first step to the end, <id>-video.mp4 beside the results (TestVideo.m), each step's line saying where in it it began,
@@ -531,6 +533,52 @@ static NSArray<NSString *> *ownRecording(NSDictionary *step) {
     return lines;
 }
 
+// lockclips {n}: the lock screen's lyric clips for the song playing, the newest n (6 by default), oldest first, each
+// made smaller and sent as <id>-lock-<k>.mp4 (as it is when it cannot be). They are what the lock screen played, frame
+// by frame, with nobody recording it: on 4 December the owner found an iPhone's screen recording ends when the side
+// button is pressed, so the screen going dark and waking could not be recorded. LyricsArtwork.x keeps them in
+// Caches/spoti.pw/Lyrics as <track>-p<from>-<look>.mov (a bridge still: -pb), and clears it when the song changes.
+static NSUInteger sg_lockClips;
+
+static NSArray<NSString *> *lockClips(NSDictionary *step) {
+    if (!sg_resultPath) fail(@"no run to keep the clips with");
+    NSUInteger most = step[@"n"] ? MAX([step[@"n"] unsignedIntegerValue], 1) : 6;
+    NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *folder = [caches URLByAppendingPathComponent:@"spoti.pw/Lyrics" isDirectory:YES];
+    NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder
+        includingPropertiesForKeys:@[NSURLContentModificationDateKey] options:0 error:nil] ?: @[];
+    NSDate *(^made)(NSURL *) = ^NSDate *(NSURL *file) {
+        NSDate *date = nil;
+        [file getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
+        return date ?: NSDate.distantPast;
+    };
+    NSMutableArray<NSURL *> *clips = [NSMutableArray array];
+    for (NSURL *file in files)
+        if ([file.pathExtension isEqualToString:@"mov"]) [clips addObject:file];
+    NSUInteger kept = clips.count;
+    [clips sortUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) { return [made(b) compare:made(a)]; }];
+    if (clips.count > most) [clips removeObjectsInRange:NSMakeRange(most, clips.count - most)];
+    NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"  %lu lock-screen clip(s) kept, the newest %lu sent",
+                                                                         (unsigned long)kept, (unsigned long)clips.count]];
+    for (NSURL *file in clips.reverseObjectEnumerator) {
+        sg_lockClips++;
+        NSString *base = [sg_resultPath.stringByDeletingPathExtension stringByAppendingFormat:@"-lock-%lu", (unsigned long)sg_lockClips];
+        NSURL *to = [NSURL fileURLWithPath:[base stringByAppendingPathExtension:@"mp4"]];
+        double seconds = 0, ago = -[made(file) timeIntervalSinceNow];
+        BOOL shrunk = SGTestVideoShrink(file, to, 8ull * 1024 * 1024, &seconds);
+        BOOL copied = NO;
+        if (!shrunk) {
+            [NSFileManager.defaultManager removeItemAtURL:to error:nil];
+            copied = [NSFileManager.defaultManager copyItemAtURL:file toURL:to error:nil];
+        }
+        [lines addObject:[NSString stringWithFormat:@"  lock %lu: %@ from %@, made %.1f s ago%@", (unsigned long)sg_lockClips,
+                          to.lastPathComponent, file.lastPathComponent, ago,
+                          shrunk ? [NSString stringWithFormat:@", %.1f s", seconds] : copied ? @", sent as it is" : @", NOT kept"]];
+    }
+    SGLog(@"test runner: %lu lock-screen clip(s) kept for the run", (unsigned long)clips.count);
+    return lines;
+}
+
 static NSArray<NSString *> *runStep(NSDictionary *step) {
     NSString *what = step[@"do"];
     if ([what isEqualToString:@"ask"]) return ask(step);
@@ -581,6 +629,7 @@ static NSArray<NSString *> *runStep(NSDictionary *step) {
     }
     if ([what isEqualToString:@"shot"]) return shot();
     if ([what isEqualToString:@"recording"]) return ownRecording(step);
+    if ([what isEqualToString:@"lockclips"]) return lockClips(step);
     if ([what isEqualToString:@"dump"]) {
         NSString *tree = onMain(^id { return SGScreenTree(); });
         return [@[@"  --- screen ---"] arrayByAddingObjectsFromArray:[tree componentsSeparatedByString:@"\n"]];
@@ -703,6 +752,7 @@ static NSTimeInterval estimateOf(NSDictionary *step) {
     if ([what isEqualToString:@"wait"] || [what isEqualToString:@"record"]) return [step[@"s"] doubleValue];
     if ([what isEqualToString:@"swipe"]) return (step[@"duration"] ? [step[@"duration"] doubleValue] : 0.25) + 0.05;
     if ([what isEqualToString:@"log"]) return 0.35;
+    if ([what isEqualToString:@"lockclips"]) return 2;
     return 0.1;
 }
 
@@ -876,6 +926,7 @@ void SGTestRun(NSDictionary *run, NSString *resultPath) {
     sg_resultPath = resultPath;
     sg_shots = 0;
     sg_recordings = 0;
+    sg_lockClips = 0;
     writeLines(resultPath, @[[NSString stringWithFormat:@"== run %@, %lu step(s), build %s, at %@", run[@"id"] ?: @"?",
                               (unsigned long)steps.count, SG_VERSION, NSDate.date]]);
     sg_logStart = (SGLogContents() ?: @"").length;
