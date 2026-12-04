@@ -10,6 +10,8 @@ the test builds between (0.61.0.1, 0.61.0.2, ...) keep their own sections.
 ### New
 - Save Lyrics of This Playlist (or Album, or Liked Songs) is in the ⋯ menu on the playlist's or album's own page, as well as the player's ⋯.
 - Saved lyrics lists the songs whose lyrics are kept, by name and artist. Tap one to delete its lyrics.
+### Improved
+- Lyrics on the lock screen move the way Apple Music's do: each word fills white as it's sung instead of popping on, the lines glide up a moment before the next one is sung, rippling one after another, and the lines not being sung are softly blurred. The words are a little larger, and the clips are a fraction of the size, so they load in time.
 ### Fixed
 - Deleting saved lyrics asks first, for one song and for all of them. After deleting all, downloaded playlists save their lyrics again when you open them.
 

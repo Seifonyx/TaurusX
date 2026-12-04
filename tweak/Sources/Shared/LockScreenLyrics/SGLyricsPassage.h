@@ -1,12 +1,13 @@
 // The lock screen's lyrics as passages: one clip runs through a stretch of the song (about 20 s, a few lines), the
-// lines scrolling up inside it as they are sung and each word lit as it starts, the way Apple Music's lyrics read.
+// lines gliding up inside it a moment before each is sung and each word filling white as it is sung, the way Apple
+// Music's lyrics read.
 //
 // It replaces a clip per line for the full-screen words look. A clip per line meant the lock screen took new artwork
 // every 2 to 5 s, and every take was a chance to come late, flash the plain cover or not be taken at all. A passage
 // is handed over a few times a minute, always at a line's start, where the picture changes anyway.
 //
 // The look is Vesper's: the cover blurred far and held under a dark navy veil, the lines large, bold and left-aligned
-// across most of the width, the line being sung white and the rest dimmed. No glow, no blurred neighbours, no lift.
+// across most of the width, the line being sung sharp and filling white, the others dimmed and softly blurred.
 //
 // Core Graphics, Core Text, Core Image, ImageIO and AVFoundation only. Frames are stored as JPEG in a QuickTime movie,
 // so no video encoder is needed: the lock screen asks while the app is in the background, where iOS refuses one.
@@ -29,7 +30,8 @@ typedef struct {
     NSInteger from;      // the line the scroll comes from; focus when not scrolling
     double scroll;       // 0 to 1 through the scroll from `from` to `focus`, eased; 1 when still
     BOOL waiting;        // the focus line has not started yet (before the song's first line, or in a long break)
-    NSUInteger lit;      // words of the focus line lit
+    NSUInteger lit;      // words of the focus line started
+    double fill;         // how far the last one started has filled, 0 to 1
 } SGLyricsPassageState;
 
 @interface SGLyricsPassage : NSObject
@@ -48,7 +50,7 @@ typedef struct {
 - (double)endFrom:(double)from least:(double)least most:(double)most;
 // The top of line `index` from the top of the clip at time `t`, in pixels (for the harness).
 - (CGFloat)topOfLine:(NSInteger)index at:(double)t;
-// The moments a clip from `from` to `to` draws a new frame: a scroll's steps and each word's light.
+// The moments a clip from `from` to `to` draws a new frame: a scroll's steps and the fill's, while a line is sung.
 - (NSArray<NSNumber *> *)frameTimesFrom:(double)from to:(double)to;
 @end
 
@@ -68,6 +70,7 @@ typedef struct {
 } SGLyricsPassageWriteStats;
 extern SGLyricsPassageWriteStats SGLyricsPassageLastWrite;
 
-// The scroll's length in seconds, and the anchor: the focus line's top as a share of the clip's height.
+// The scroll's length in seconds (it starts a little before the line), and the anchor: the focus line's top as a
+// share of the clip's height.
 extern const double SGLyricsPassageScrollSeconds;
 extern const CGFloat SGLyricsPassageAnchor;

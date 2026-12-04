@@ -651,6 +651,14 @@ static void forgetPassages(void) {
     sg_joinFrom = -1;
 }
 
+// Two thirds of the screen's width in pixels, drawn up by the lock screen: the words are large and soft-edged enough
+// to stay crisp, and a clip of 20 s at the fill's frame rate stays a few MB, quick to write and quick to load.
+static CGSize passageSize(void) {
+    static CGSize size;
+    if (size.width <= 0) size = SGLyricsClipSize(round(UIScreen.mainScreen.nativeBounds.size.width * 0.66));
+    return size;
+}
+
 static SGLyricsPassage *passageModelFor(NSArray<SGKaraokeLine *> *lines) {
     if (sg_passageModel && sg_passageLines == lines) return sg_passageModel;
     NSMutableArray<SGLyricsPassageLine *> *made = [NSMutableArray arrayWithCapacity:lines.count];
@@ -679,7 +687,7 @@ static SGLyricsPassage *passageModelFor(NSArray<SGKaraokeLine *> *lines) {
         }
         [made addObject:one];
     }
-    sg_passageModel = [[SGLyricsPassage alloc] initWithLines:made size:lyricsClipSize()];
+    sg_passageModel = [[SGLyricsPassage alloc] initWithLines:made size:passageSize()];
     sg_passageLines = lines;
     return sg_passageModel;
 }

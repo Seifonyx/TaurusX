@@ -5,7 +5,7 @@
 #import <ImageIO/ImageIO.h>
 #import "SGLyricsPassage.h"
 
-const double SGLyricsPassageScrollSeconds = 0.34;
+const double SGLyricsPassageScrollSeconds = 0.55;
 // The line being sung sits at a third of the clip: the lock screen shows the 3:4 clip across the screen with its
 // middle at about 0.4 of the screen's height, so the clock ends near 0.08 of the clip and the player's controls
 // start near 0.87. A third leaves room for the line just sung above and three to come below.
@@ -13,20 +13,26 @@ const CGFloat SGLyricsPassageAnchor = 0.34;
 
 // Measures, as shares of the clip's width or height.
 static const CGFloat kColumn = 0.86;       // the lines' width
-static const CGFloat kFont = 0.068;        // the lines' size: about 27 pt on the lock screen
+static const CGFloat kFont = 0.074;        // the lines' size: about 29 pt on the lock screen
 static const CGFloat kGap = 0.5;           // between lines, as a share of the font size
 static const CGFloat kDim = 0.32;          // lines not being sung
 static const CGFloat kWaiting = 0.42;      // the line up next, not yet started, at the anchor
 static const CGFloat kUnsung = 0.40;       // the words of the line being sung, still to come
-static const CGFloat kNewWord = 0.72;      // a word just lit, for its first frame
-static const double kWordLight = 0.08;     // seconds a word takes to come to full white
+// A word fills white from its start to its end, behind a soft edge this share of the font size wide.
+static const CGFloat kEdge = 0.6;
+// The lines not being sung are blurred by this share of the font size, as Apple Music's are.
+static const CGFloat kBlur = 0.045;
+// The focus moves to a line this long before it is sung, so it has arrived as the singing starts; the lines below it
+// follow one after another, each this much later, the way Apple Music's lines ripple up.
+static const double kScrollLead = 0.22, kStagger = 0.035;
+// Frames a second while a line fills and while the lines move. Between them the picture holds and nothing is stored.
+static const double kFillRate = 12, kScrollRate = 24;
 // Lines fade out toward the clock and the controls: over these bands of the clip's height.
 static const CGFloat kFadeTopFrom = 0.07, kFadeTopTo = 0.18, kFadeBottomFrom = 0.76, kFadeBottomTo = 0.88;
 // A break between lines longer than this (seconds from one line's end to the next's start) moves the focus on to
 // the next line kRestAfter seconds after the last one ends, so the screen does not hold a sung line through it.
 static const double kLongBreak = 7, kRestAfter = 3;
-static const double kScrollSteps = 6;
-static const CGFloat kJPEGQuality = 0.88;
+static const CGFloat kJPEGQuality = 0.8;
 
 SGLyricsPassageWriteStats SGLyricsPassageLastWrite;
 
@@ -41,6 +47,7 @@ SGLyricsPassageWriteStats SGLyricsPassageLastWrite;
 @property (nonatomic, copy) NSArray<NSValue *> *rects;
 @property (nonatomic, copy) NSArray<NSNumber *> *rectWords;   // the word each rect belongs to
 @property (nonatomic, copy) NSArray<NSNumber *> *wordStarts;  // seconds from the line's start, in word order
+@property (nonatomic, copy) NSArray<NSNumber *> *wordEnds;    // when each has filled, the same way
 @end
 
 @implementation SGPassageLayout
@@ -52,6 +59,14 @@ static CGContextRef newContext(size_t width, size_t height) {
                                                  kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(space);
     return context;
+}
+
+// Core Image on the CPU: the lock screen asks while the app is in the background, where GPU work gets it killed.
+static CIContext *softwareRenderer(void) {
+    static CIContext *renderer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ renderer = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}]; });
+    return renderer;
 }
 
 static double easeOut(double u) {
@@ -111,8 +126,9 @@ static NSData *evenWords(NSString *text, double seconds) {
     NSArray<SGPassageLayout *> *_layouts;
     NSArray<NSNumber *> *_tops;           // each line's top in the stack, top-down, from the first line's top
     NSArray<NSNumber *> *_changeLines;    // the focus each change moves to, beside focusChanges
+    NSArray<NSNumber *> *_changeMoves;    // whether it moves the lines, beside focusChanges
     CGFloat _column, _left, _gap, _pad;
-    NSCache<NSNumber *, id> *_images;
+    NSCache<NSNumber *, id> *_images, *_blurred;
 }
 
 - (instancetype)initWithLines:(NSArray<SGLyricsPassageLine *> *)lines size:(CGSize)size {
@@ -126,6 +142,8 @@ static NSData *evenWords(NSString *text, double seconds) {
     _pad = round(_fontSize * 0.35);
     _images = [NSCache new];
     _images.countLimit = 14;
+    _blurred = [NSCache new];
+    _blurred.countLimit = 14;
 
     NSMutableArray<SGPassageLayout *> *layouts = [NSMutableArray arrayWithCapacity:lines.count];
     NSMutableArray<NSNumber *> *tops = [NSMutableArray arrayWithCapacity:lines.count];
@@ -139,21 +157,30 @@ static NSData *evenWords(NSString *text, double seconds) {
     _layouts = layouts;
     _tops = tops;
 
-    // The focus's moves: each line's start, and the start of a long break's rest.
+    // The focus's moves: to each line a moment before its start (never before halfway from the line before's), and
+    // to the line after a long break once its rest begins. A move to the line already in focus (the break's line as
+    // it starts) moves nothing, and stays at the line's start.
     NSMutableArray<NSArray *> *changes = [NSMutableArray array];
     for (NSUInteger i = 0; i < lines.count; i++) {
-        [changes addObject:@[@(lines[i].start), @(i)]];
-        if (i + 1 < lines.count && lines[i + 1].start - MAX(lines[i].end, lines[i].start) > kLongBreak)
-            [changes addObject:@[@(MAX(lines[i].end, lines[i].start) + kRestAfter), @(i + 1)]];
+        double at = lines[i].start;
+        if (i > 0) at = MAX(at - kScrollLead, (lines[i - 1].start + at) / 2);
+        [changes addObject:@[@(at), @(i), @(lines[i].start)]];
+        if (i + 1 < lines.count && lines[i + 1].start - MAX(lines[i].end, lines[i].start) > kLongBreak) {
+            double rest = MAX(lines[i].end, lines[i].start) + kRestAfter;
+            [changes addObject:@[@(rest), @(i + 1), @(rest)]];
+        }
     }
     [changes sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }];
-    NSMutableArray<NSNumber *> *times = [NSMutableArray array], *targets = [NSMutableArray array];
-    for (NSArray *change in changes) {
-        [times addObject:change[0]];
-        [targets addObject:change[1]];
+    NSMutableArray<NSNumber *> *times = [NSMutableArray array], *targets = [NSMutableArray array], *moves = [NSMutableArray array];
+    for (NSUInteger k = 0; k < changes.count; k++) {
+        BOOL moving = k > 0 && ![changes[k][1] isEqual:changes[k - 1][1]];
+        [times addObject:moving ? changes[k][0] : changes[k][2]];
+        [targets addObject:changes[k][1]];
+        [moves addObject:@(moving)];
     }
     _focusChanges = times;
     _changeLines = targets;
+    _changeMoves = moves;
     return self;
 }
 
@@ -169,7 +196,7 @@ static NSData *evenWords(NSString *text, double seconds) {
     NSData *wordData = line.words.length >= sizeof(SGLyricsClipWord) ? line.words : evenWords(text, MAX(line.end - line.start, 0));
     NSUInteger count = wordData.length / sizeof(SGLyricsClipWord);
     const SGLyricsClipWord *words = wordData.bytes;
-    NSMutableArray<NSNumber *> *starts = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray<NSNumber *> *starts = [NSMutableArray arrayWithCapacity:count], *ends = [NSMutableArray arrayWithCapacity:count];
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
     NSMutableArray<NSNumber *> *owners = [NSMutableArray array];
 
@@ -207,6 +234,12 @@ static NSData *evenWords(NSString *text, double seconds) {
             [owners addObject:@(kept)];
         }
         [starts addObject:@(word.start)];
+        // Filled by its end, never past the next word's start, and over a little time at least.
+        double finish = MAX(word.end, word.start + 0.12);
+        for (NSUInteger v = w + 1; v < count; v++) {
+            if (words[v].start > word.start) { finish = MIN(finish, words[v].start); break; }
+        }
+        [ends addObject:@(MAX(finish, word.start + 0.05))];
         kept++;
     }
     free(origins);
@@ -215,6 +248,7 @@ static NSData *evenWords(NSString *text, double seconds) {
     CFRelease(setter);
     layout.wordCount = kept;
     layout.wordStarts = starts;
+    layout.wordEnds = ends;
     layout.rects = rects;
     layout.rectWords = owners;
     return layout;
@@ -251,17 +285,38 @@ static NSData *evenWords(NSString *text, double seconds) {
     return image;
 }
 
-- (SGLyricsPassageState)stateAt:(double)t {
-    SGLyricsPassageState state = {0, 0, 1, YES, 0};
-    if (!_lines.count) {
-        state.focus = state.from = -1;
-        return state;
-    }
+// The line's image softly blurred, for the lines not being sung; kept like the sharp one, and released by the caller.
+- (CGImageRef)copyBlurredImageOfLine:(NSUInteger)index CF_RETURNS_RETAINED {
+    id kept = [_blurred objectForKey:@(index)];
+    if (kept) return CGImageRetain((__bridge CGImageRef)kept);
+    CGImageRef sharp = [self copyImageOfLine:index];
+    if (!sharp) return NULL;
+    CIImage *image = [CIImage imageWithCGImage:sharp];
+    CGRect extent = image.extent;
+    CIImage *soft = [image imageByApplyingGaussianBlurWithSigma:MAX(_fontSize * kBlur, 0.5)];
+    CGImageRef blurred = [softwareRenderer() createCGImage:soft fromRect:extent];
+    CGImageRelease(sharp);
+    if (!blurred) return NULL;
+    [_blurred setObject:(__bridge id)blurred forKey:@(index)];
+    return blurred;
+}
+
+- (NSInteger)changeAt:(double)t {
     NSInteger change = -1;
     for (NSUInteger k = 0; k < _focusChanges.count; k++) {
         if (_focusChanges[k].doubleValue <= t) change = (NSInteger)k;
         else break;
     }
+    return change;
+}
+
+- (SGLyricsPassageState)stateAt:(double)t {
+    SGLyricsPassageState state = {0, 0, 1, YES, 0, 0};
+    if (!_lines.count) {
+        state.focus = state.from = -1;
+        return state;
+    }
+    NSInteger change = [self changeAt:t];
     if (change >= 0) {
         state.focus = _changeLines[change].integerValue;
         state.from = change > 0 ? _changeLines[change - 1].integerValue : 0;
@@ -271,7 +326,12 @@ static NSData *evenWords(NSString *text, double seconds) {
     SGLyricsPassageLine *line = _lines[state.focus];
     state.waiting = t < line.start;
     if (!state.waiting) {
-        for (NSNumber *start in _layouts[state.focus].wordStarts) if (line.start + start.doubleValue <= t) state.lit++;
+        SGPassageLayout *layout = _layouts[state.focus];
+        for (NSNumber *start in layout.wordStarts) if (line.start + start.doubleValue <= t) state.lit++;
+        if (state.lit) {
+            double start = line.start + layout.wordStarts[state.lit - 1].doubleValue, end = line.start + layout.wordEnds[state.lit - 1].doubleValue;
+            state.fill = end > start ? MIN(MAX((t - start) / (end - start), 0.0), 1.0) : 1;
+        }
     }
     return state;
 }
@@ -289,38 +349,47 @@ static NSData *evenWords(NSString *text, double seconds) {
 - (CGFloat)topOfLine:(NSInteger)index at:(double)t {
     SGLyricsPassageState state = [self stateAt:t];
     if (state.focus < 0 || index < 0 || index >= (NSInteger)_tops.count) return 0;
+    double scroll = state.scroll;
+    if (state.from != state.focus && index > state.focus) {
+        // The lines below follow the one coming up, each a little later.
+        double at = _focusChanges[[self changeAt:t]].doubleValue + MIN(index - state.focus, 4) * kStagger;
+        scroll = easeOut((t - at) / SGLyricsPassageScrollSeconds);
+    }
     CGFloat focusTop = _tops[state.focus].doubleValue, fromTop = _tops[state.from].doubleValue;
-    CGFloat stackTop = fromTop + (focusTop - fromTop) * state.scroll;
+    CGFloat stackTop = fromTop + (focusTop - fromTop) * scroll;
     return round(_size.height * SGLyricsPassageAnchor + _tops[index].doubleValue - stackTop);
 }
 
 - (NSArray<NSNumber *> *)frameTimesFrom:(double)from to:(double)to {
     NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithObject:@(from)];
+    void (^add)(double) = ^(double when) {
+        if (when > from && when < to) [times addObject:@(when)];
+    };
+    // A move, its lines' ripple included, at the scroll's rate.
+    double travel = SGLyricsPassageScrollSeconds + 4 * kStagger;
     for (NSUInteger k = 0; k < _focusChanges.count; k++) {
         double at = _focusChanges[k].doubleValue;
-        if (at + SGLyricsPassageScrollSeconds <= from || at >= to) continue;
-        BOOL moves = k == 0 || _changeLines[k].integerValue != _changeLines[k - 1].integerValue;
-        if (!moves) {
-            if (at > from) [times addObject:@(at)];
+        if (at + travel <= from || at >= to) continue;
+        if (!_changeMoves[k].boolValue) {
+            add(at);
             continue;
         }
-        for (int step = 0; step <= kScrollSteps; step++) {
-            double when = at + SGLyricsPassageScrollSeconds * step / kScrollSteps;
-            if (when > from && when < to) [times addObject:@(when)];
-        }
+        for (double when = at; when < at + travel; when += 1.0 / kScrollRate) add(when);
+        add(at + travel);
     }
+    // Each line's fill, from its first word's start to its last word's end, at the fill's rate.
     for (NSUInteger i = 0; i < _lines.count; i++) {
-        double start = _lines[i].start;
-        for (NSNumber *word in _layouts[i].wordStarts) {
-            double at = start + word.doubleValue;
-            if (at > from && at < to) [times addObject:@(at)];
-            if (at + kWordLight > from && at + kWordLight < to) [times addObject:@(at + kWordLight)];
-        }
+        double start = _lines[i].start, finish = start;
+        for (NSNumber *end in _layouts[i].wordEnds) finish = MAX(finish, start + end.doubleValue);
+        if (finish + 0.1 <= from || start >= to) continue;
+        for (double when = start; when < finish; when += 1.0 / kFillRate) add(when);
+        add(finish);
     }
     [times sortUsingSelector:@selector(compare:)];
+    // Two moments closer than this are one frame: the fill's and the scroll's steps fall between each other.
     NSMutableArray<NSNumber *> *merged = [NSMutableArray arrayWithCapacity:times.count];
     for (NSNumber *time in times) {
-        if (merged.count && time.doubleValue - merged.lastObject.doubleValue < 1.0 / 60) continue;
+        if (merged.count && time.doubleValue - merged.lastObject.doubleValue < 1.0 / 40) continue;
         [merged addObject:time];
     }
     return merged;
@@ -330,6 +399,14 @@ static CGFloat fadeAt(CGFloat centre, CGFloat height) {
     CGFloat top = smoothStep((centre - height * kFadeTopFrom) / (height * (kFadeTopTo - kFadeTopFrom)));
     CGFloat bottom = smoothStep((height * kFadeBottomTo - centre) / (height * (kFadeBottomTo - kFadeBottomFrom)));
     return MIN(top, bottom);
+}
+
+static void drawImage(CGContextRef context, CGImageRef image, CGRect place, CGFloat alpha) {
+    if (!image || alpha <= 0.004) return;
+    CGContextSaveGState(context);
+    CGContextSetAlpha(context, alpha);
+    CGContextDrawImage(context, place, image);
+    CGContextRestoreGState(context);
 }
 
 // Draws the lines over what `context` holds. The context is the clip's size, Core Graphics' way up.
@@ -346,52 +423,92 @@ static CGFloat fadeAt(CGFloat centre, CGFloat height) {
         if (top > height || top + layout.height < 0) continue;
         CGFloat fade = fadeAt(top + layout.height / 2, height);
         if (fade <= 0.01) continue;
-        CGImageRef image = [self copyImageOfLine:(NSUInteger)i];
-        if (!image) continue;
         // Placed by its box: the image has _pad around the line's own box.
         CGRect place = CGRectMake(_left - _pad, height - top - layout.height - _pad, _column + 2 * _pad, layout.height + 2 * _pad);
-        CGFloat base = kDim;
+        // How bright, and how sharp: the line coming up sharpens as it arrives, the one just sung softens as it goes.
+        CGFloat base = kDim, sharp = 0;
         if (i == state.focus) {
             CGFloat own = state.waiting ? kWaiting : kUnsung;
             base = moving ? kDim + (own - kDim) * (CGFloat)state.scroll : own;
+            sharp = moving ? (CGFloat)state.scroll : 1;
         } else if (i == state.from && moving) {
-            // The line just sung goes back from white as the next one comes up.
             base = 1 - (1 - kDim) * (CGFloat)state.scroll;
+            sharp = 1 - (CGFloat)state.scroll;
         }
-        CGContextSaveGState(context);
-        CGContextSetAlpha(context, base * fade);
-        CGContextDrawImage(context, place, image);
-        CGContextRestoreGState(context);
-        if (i != state.focus || state.waiting || !state.lit) {
-            CGImageRelease(image);
+        if (sharp < 1) {
+            CGImageRef soft = [self copyBlurredImageOfLine:(NSUInteger)i];
+            drawImage(context, soft, place, base * fade * (1 - sharp));
+            CGImageRelease(soft);
+        }
+        if (sharp <= 0 && i != state.focus) continue;
+        CGImageRef image = [self copyImageOfLine:(NSUInteger)i];
+        if (!image) continue;
+        drawImage(context, image, place, base * fade * sharp);
+        if (i == state.focus && !state.waiting && state.lit) [self fill:layout image:image place:place top:top state:state fade:fade into:context];
+        CGImageRelease(image);
+    }
+}
+
+// The focus line's sung words white over it: the words before the last one started whole, that one as far as it has
+// filled, behind a soft edge.
+- (void)fill:(SGPassageLayout *)layout image:(CGImageRef)image place:(CGRect)place top:(CGFloat)top
+       state:(SGLyricsPassageState)state fade:(CGFloat)fade into:(CGContextRef)context {
+    CGFloat height = _size.height, edge = _fontSize * kEdge;
+    NSUInteger current = state.lit - 1;
+    CGFloat total = 0;
+    for (NSUInteger r = 0; r < layout.rects.count; r++) {
+        if (layout.rectWords[r].unsignedIntegerValue != current) continue;
+        CGRect box;
+        [layout.rects[r] getValue:&box size:sizeof box];
+        total += box.size.width;
+    }
+    CGFloat filled = total * (CGFloat)state.fill, used = 0;
+    CGMutablePathRef whole = CGPathCreateMutable();
+    // The soft edge: bands across it, each a little fainter.
+    static const int kBands = 6;
+    CGRect bands[kBands * 2];
+    int bandCount = 0;
+    for (NSUInteger r = 0; r < layout.rects.count; r++) {
+        NSUInteger word = layout.rectWords[r].unsignedIntegerValue;
+        if (word > current) continue;
+        CGRect box;
+        [layout.rects[r] getValue:&box size:sizeof box];
+        CGRect onClip = CGRectMake(_left + box.origin.x, height - top - CGRectGetMaxY(box), box.size.width, box.size.height);
+        if (word < current) {
+            CGPathAddRect(whole, NULL, onClip);
             continue;
         }
-        // The words sung so far, white; the one just reached a little less, for a frame.
-        SGLyricsPassageLine *line = _lines[i];
-        for (int pass = 0; pass < 2; pass++) {
-            CGMutablePathRef clip = CGPathCreateMutable();
-            BOOL any = NO;
-            for (NSUInteger r = 0; r < layout.rects.count; r++) {
-                NSUInteger word = layout.rectWords[r].unsignedIntegerValue;
-                if (word >= state.lit) continue;
-                BOOL fresh = t - (line.start + layout.wordStarts[word].doubleValue) < kWordLight;
-                if (fresh != (pass == 1)) continue;
-                CGRect box;
-                [layout.rects[r] getValue:&box size:sizeof box];
-                CGPathAddRect(clip, NULL, CGRectMake(_left + box.origin.x, height - top - CGRectGetMaxY(box), box.size.width, box.size.height));
-                any = YES;
-            }
-            if (any) {
-                CGContextSaveGState(context);
-                CGContextAddPath(context, clip);
-                CGContextClip(context);
-                CGContextSetAlpha(context, (pass == 1 ? kNewWord : 1) * fade);
-                CGContextDrawImage(context, place, image);
-                CGContextRestoreGState(context);
-            }
-            CGPathRelease(clip);
+        CGFloat here = MIN(MAX(filled - used, 0), box.size.width);
+        used += box.size.width;
+        if (here >= box.size.width - 0.5) {
+            CGPathAddRect(whole, NULL, onClip);
+            continue;
         }
-        CGImageRelease(image);
+        if (here <= 0) continue;
+        CGFloat solid = here - edge / 2;
+        if (solid > 0) CGPathAddRect(whole, NULL, CGRectMake(onClip.origin.x, onClip.origin.y, solid, onClip.size.height));
+        CGFloat from = onClip.origin.x + MAX(solid, 0), to = MIN(onClip.origin.x + here + edge / 2, CGRectGetMaxX(onClip));
+        if (to > from && bandCount <= kBands) {
+            bands[bandCount++] = CGRectMake(from, onClip.origin.y, to - from, onClip.size.height);
+        }
+    }
+    CGContextSaveGState(context);
+    CGContextAddPath(context, whole);
+    if (!CGPathIsEmpty(whole)) {
+        CGContextClip(context);
+        drawImage(context, image, place, fade);
+    }
+    CGContextRestoreGState(context);
+    CGPathRelease(whole);
+    for (int b = 0; b < bandCount; b++) {
+        CGRect band = bands[b];
+        for (int k = 0; k < kBands; k++) {
+            CGRect slice = CGRectMake(band.origin.x + band.size.width * k / kBands, band.origin.y, band.size.width / kBands, band.size.height);
+            CGContextSaveGState(context);
+            CGContextClipToRect(context, slice);
+            drawImage(context, image, place, fade * (1 - (k + 0.5) / kBands));
+            CGContextRestoreGState(context);
+        }
     }
 }
 
@@ -406,10 +523,7 @@ CGImageRef SGLyricsPassageBackdrop(CGImageRef cover, CGSize size) {
     CGContextSetRGBFillColor(context, 0.055, 0.065, 0.105, 1);
     CGContextFillRect(context, bounds);
     if (cover) {
-        static CIContext *renderer;
-        static dispatch_once_t once;
-        // On the CPU: the lock screen asks while the app is in the background, where GPU work gets it killed.
-        dispatch_once(&once, ^{ renderer = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}]; });
+        CIContext *renderer = softwareRenderer();
         // Blurred small and drawn large: the blur is wide enough that it looks the same either way.
         CGSize small = CGSizeMake(96, round(96 * size.height / size.width));
         CIImage *image = [CIImage imageWithCGImage:cover];

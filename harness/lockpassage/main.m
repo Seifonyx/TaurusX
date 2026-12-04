@@ -1,10 +1,10 @@
 // The lock screen's lyrics as passages (Shared/LockScreenLyrics/SGLyricsPassage.m), checked for what the lock screen
 // shows:
-//   - where the song is: the line at the anchor, the scroll to the next one, a long break moving on to the next line
-//     unlit, and the words lit as they start;
+//   - where the song is: the line at the anchor, the scroll to the next one (starting a moment before it is sung), a
+//     long break moving on to the next line unlit, and the words filling as they are sung;
 //   - the stack's place: the line being sung settles at the anchor, the next one coming up from below;
 //   - where a passage ends: at a line's start at least so far on, never past the most;
-//   - the movie written: as long as asked, one frame per change and no more;
+//   - the movie written: as long as asked, the frames planned (the fill's and the scroll's) and no more, a few MB;
 //   - the look: the words of a line lit white only once sung, the cover veiled dark navy even when it is white;
 //   - lyrics saved for offline (Shared/Lyrics/LyricsDownloadCore.m): which contexts, their Web API pages, and the
 //     songs read from each kind of answer.
@@ -120,8 +120,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
 
-    // The lock screen's clip size on an iPhone 15 Pro: its screen's width in pixels and a little more, 3:4.
-    _passage = [[SGLyricsPassage alloc] initWithLines:song() size:CGSizeMake(1232, 1648)];
+    // The passages' size on an iPhone 15 Pro: two thirds of its screen's width in pixels, 3:4 (LyricsArtwork.x).
+    _passage = [[SGLyricsPassage alloc] initWithLines:song() size:CGSizeMake(784, 1040)];
     CGImageRef cover = newCover(NO);
     _backdrop = SGLyricsPassageBackdrop(cover, _passage.size);
     CGImageRelease(cover);
@@ -146,17 +146,21 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
 
 - (void)checkTimeline {
     SGLyricsPassageState before = [_passage stateAt:5], sung = [_passage stateAt:10.75], moving = [_passage stateAt:13.1],
-                         still = [_passage stateAt:13.5], resting = [_passage stateAt:30], last = [_passage stateAt:40.2];
+                         still = [_passage stateAt:13.5], resting = [_passage stateAt:30], last = [_passage stateAt:40.2],
+                         early = [_passage stateAt:12.85];
     BOOL right = before.focus == 0 && before.waiting && before.lit == 0
-        && sung.focus == 0 && !sung.waiting && sung.lit == 3
+        && sung.focus == 0 && !sung.waiting && sung.lit == 3 && sung.fill > 0.1 && sung.fill < 0.25
+        && early.focus == 1 && early.waiting && early.from == 0
         && moving.focus == 1 && moving.from == 0 && moving.scroll > 0 && moving.scroll < 1
         && still.focus == 1 && still.scroll == 1
         && resting.focus == 6 && resting.waiting && resting.lit == 0
         && last.focus == 6 && !last.waiting && last.lit == 1;
     check(@"where the song is", right,
-          [NSString stringWithFormat:@"5 s: line %ld waiting %d; 10.75 s: line %ld, %lu words lit; 13.1 s: %ld to %ld, %.2f through; "
+          [NSString stringWithFormat:@"5 s: line %ld waiting %d; 10.75 s: line %ld, %lu words started, the last %.2f filled; "
+                                     @"12.85 s (before line 1): line %ld waiting %d; 13.1 s: %ld to %ld, %.2f through; "
                                      @"13.5 s: %.2f; 30 s: line %ld waiting %d; 40.2 s: line %ld, %lu lit",
-           (long)before.focus, before.waiting, (long)sung.focus, (unsigned long)sung.lit, (long)moving.from, (long)moving.focus,
+           (long)before.focus, before.waiting, (long)sung.focus, (unsigned long)sung.lit, sung.fill, (long)early.focus, early.waiting,
+           (long)moving.from, (long)moving.focus,
            moving.scroll, still.scroll, (long)resting.focus, resting.waiting, (long)last.focus, (unsigned long)last.lit]);
 }
 
@@ -175,7 +179,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
     double a = [_passage endFrom:10 least:6 most:26], b = [_passage endFrom:22 least:6 most:26], c = [_passage endFrom:41 least:6 most:26],
            d = [_passage endFrom:0 least:6 most:8];
     // From 22 the first move 6 s on is the break's (27.8 s is 5.8 s on, too soon), so the next line's, at 40.
-    BOOL right = a == 17.8 && b == 40 && c == 47 && d == 8;
+    // From 10, the first move 6 s on is to line 3, a moment (0.22 s) before its start at 17.8.
+    BOOL right = fabs(a - 17.58) < 0.001 && b == 40 && c == 47 && d == 8;
     check(@"where a passage ends", right, [NSString stringWithFormat:@"from 10: %.1f, from 22: %.1f, from 41: %.1f, from 0 at most 8: %.1f", a, b, c, d]);
 }
 
@@ -204,7 +209,8 @@ static NSUInteger brightIn(CGImageRef image, CGFloat top, CGFloat bottom) {
         }
     }
     unsigned long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil] fileSize];
-    BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 20 && read < 90;
+    BOOL right = written && fabs(seconds - 11.8) < 0.05 && read == stats.frames && read == times.count && read > 100 && read < 320
+        && bytes < 14e6;
     check(@"the movie written", right,
           [NSString stringWithFormat:@"%.2f s long, %lu frames read (%lu buffers), %lu written, %lu planned, %.0f ms to write, %.1f MB",
            seconds, (unsigned long)read, (unsigned long)buffers, (unsigned long)stats.frames, (unsigned long)times.count, stats.seconds * 1000, bytes / 1e6]);
