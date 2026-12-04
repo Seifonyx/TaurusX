@@ -3,6 +3,9 @@
 A Theos tweak (Objective-C + Logos) injected into the decrypted Spotify iOS app. The full guide is
 `docs/tweaks.md`; read it before changing code.
 
+If a `HANDOFF.md` sits next to this file, read it first: it is the owner's local note of the work in
+progress and how to reach their test phone, kept out of git on purpose. Keep it current, and never commit it.
+
 ## Two looks, never both
 
 **Redesigned UI** (Mod Settings → Appearance) picks one of two looks, read once at launch:
