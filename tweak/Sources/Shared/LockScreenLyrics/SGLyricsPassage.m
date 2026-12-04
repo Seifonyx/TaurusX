@@ -465,7 +465,7 @@ static void drawImage(CGContextRef context, CGImageRef image, CGRect place, CGFl
     CGFloat filled = total * (CGFloat)state.fill, used = 0;
     CGMutablePathRef whole = CGPathCreateMutable();
     // The soft edge: bands across it, each a little fainter.
-    static const int kBands = 6;
+    enum { kBands = 6 };
     CGRect bands[kBands * 2];
     int bandCount = 0;
     for (NSUInteger r = 0; r < layout.rects.count; r++) {
